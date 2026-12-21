@@ -558,10 +558,18 @@ describe("parseProjectSessionsQueryKey", () => {
       }
     },
   );
+  it("accepts optional projectId as fifth key element", () => {
+    expect(
+      parseProjectSessionsQueryKey(["project-sessions", "stryx", "updated_at", false, "proj_123"]),
+    ).toEqual({ project: "stryx", sortBy: "updated_at", archived: false, projectId: "proj_123" });
+  });
   it("rejects ambiguous keys", () => {
     expect(() => parseProjectSessionsQueryKey(["project-sessions", "folder", "archived"])).toThrow(
       "Invalid project sessions query key",
     );
+    expect(() =>
+      parseProjectSessionsQueryKey(["project-sessions", "folder", "updated_at", false, 123]),
+    ).toThrow("Invalid project sessions query key");
   });
 });
 
@@ -595,6 +603,7 @@ describe("overlayArchivedIntoCaches", () => {
     qc.setQueryData(["conversations", "", true], data([conv("a"), conv("b")]));
     // Project folder is non-archived — an archived row no longer belongs.
     qc.setQueryData(["project-sessions", "proj", "updated_at", false], data([conv("a")]));
+    qc.setQueryData(["project-sessions", "proj", "updated_at", false, "proj_1"], data([conv("a")]));
 
     overlayArchivedIntoCaches(qc, "a", true);
 
@@ -608,6 +617,14 @@ describe("overlayArchivedIntoCaches", () => {
       false,
     ])!;
     expect(folder.pages[0].data.map((c) => c.id)).toEqual([]);
+    const folderById = qc.getQueryData<ConversationsInfiniteData>([
+      "project-sessions",
+      "proj",
+      "updated_at",
+      false,
+      "proj_1",
+    ])!;
+    expect(folderById.pages[0].data.map((c) => c.id)).toEqual([]);
   });
 });
 

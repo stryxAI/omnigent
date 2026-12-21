@@ -576,22 +576,26 @@ export function collectConversationIds(datas: (ConversationsInfiniteData | undef
   return [...ids];
 }
 
-/** Decode `["project-sessions", project, sortBy, archived]`. */
+/** Decode `["project-sessions", project, sortBy, archived]` (with optional `projectId`). */
 export function parseProjectSessionsQueryKey(key: readonly unknown[]): {
   project: string;
   sortBy: SessionSortBy;
   archived: boolean;
+  projectId?: string;
 } {
-  const [prefix, project, sortBy, archived] = key;
+  const [prefix, project, sortBy, archived, projectId] = key;
   if (
-    key.length !== 4 ||
+    (key.length !== 4 && key.length !== 5) ||
     prefix !== "project-sessions" ||
     typeof project !== "string" ||
     (sortBy !== "updated_at" && sortBy !== "created_at") ||
-    typeof archived !== "boolean"
+    typeof archived !== "boolean" ||
+    (key.length === 5 && typeof projectId !== "string")
   )
     throw new Error("Invalid project sessions query key");
-  return { project, sortBy, archived };
+  return key.length === 5
+    ? { project, sortBy, archived, projectId: projectId as string }
+    : { project, sortBy, archived };
 }
 
 /** Membership filters for an unsearched project-folder query. */
