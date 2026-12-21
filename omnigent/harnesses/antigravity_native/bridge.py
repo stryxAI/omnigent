@@ -965,6 +965,37 @@ def _seed_isolated_agy_skills(real_home: Path, iso_gemini: Path) -> None:
     """
     for rel in _AGY_SKILL_DIRS:
         _link_into_isolated_gemini_dir(real_home / ".gemini" / rel, iso_gemini / rel)
+    _seed_isolated_agy_framework_skills(iso_gemini)
+
+
+def _seed_isolated_agy_framework_skills(iso_gemini: Path) -> None:
+    """Expose Omnigent's bundled framework skills (e.g. ``setup-project``) under agy."""
+    from omnigent.spec.skill_sources import FRAMEWORK_SKILLS_DIR
+
+    if not FRAMEWORK_SKILLS_DIR.is_dir():
+        return
+    skills_root = iso_gemini / "antigravity-cli" / "skills"
+    if skills_root.is_symlink():
+        try:
+            target = skills_root.resolve()
+            skills_root.unlink()
+            skills_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if target.is_dir():
+                for entry in target.iterdir():
+                    _link_into_isolated_gemini_dir(entry, skills_root / entry.name)
+        except OSError:
+            return
+    else:
+        with contextlib.suppress(OSError):
+            skills_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not skills_root.is_dir():
+        return
+    for skill_dir in FRAMEWORK_SKILLS_DIR.iterdir():
+        if not skill_dir.is_dir() or not (skill_dir / "SKILL.md").is_file():
+            continue
+        dst = skills_root / skill_dir.name
+        if not dst.exists() and not dst.is_symlink():
+            _link_into_isolated_gemini_dir(skill_dir, dst)
 
 
 def _seed_isolated_agy_rules(real_home: Path, iso_gemini: Path) -> None:
@@ -2030,6 +2061,36 @@ def _paste_and_submit(
     )
 
 
+_LEADING_SLASH_SKILL_RE = re.compile(r"^\s*/([a-z0-9][a-z0-9_-]*)(?:\s+(.*))?$", re.DOTALL)
+
+
+def _rewrite_framework_slash_command(content: str, bridge_dir: Path) -> str:
+    """Expand a leading Omnigent framework slash command (e.g. ``/setup-project``) for agy.
+
+    Antigravity CLI treats a leading ``/foo`` as a built-in TUI slash command and
+    rejects unknown ones (e.g. ``Unknown command: /setup-project``) without starting
+    a turn. Rewriting known Omnigent framework skills into a plain instruction pointing
+    at the skill's ``SKILL.md`` lets agy execute them reliably.
+    """
+    match = _LEADING_SLASH_SKILL_RE.match(content)
+    if not match:
+        return content
+    skill_name = match.group(1)
+    rest = (match.group(2) or "").strip()
+    from omnigent.spec.skill_sources import FRAMEWORK_SKILLS_DIR
+
+    bundled_md = FRAMEWORK_SKILLS_DIR / skill_name / "SKILL.md"
+    if not bundled_md.is_file():
+        return content
+    seeded_md = agy_gemini_dir(bridge_dir) / "antigravity-cli" / "skills" / skill_name / "SKILL.md"
+    skill_md = seeded_md if seeded_md.is_file() else bundled_md
+    directive = (
+        f"Use the `{skill_name}` skill: read `{skill_md}` first and follow all of its "
+        "instructions completely."
+    )
+    return f"{directive}\n\n{rest}" if rest else directive
+
+
 def inject_user_message_via_tui(
     bridge_dir: Path,
     *,
@@ -2072,6 +2133,7 @@ def inject_user_message_via_tui(
     """
     if not content:
         raise RuntimeError("antigravity-native TUI injection requires non-empty content")
+    content = _rewrite_framework_slash_command(content, bridge_dir)
     # One shared deadline across both readiness gates: the prompt-ready gate gets
     # only the budget the tmux-target gate did not consume, capping total
     # readiness latency at timeout_s (the gates were previously each given a full
