@@ -656,8 +656,24 @@ def create_auth_router(
             )
             return resp
 
-        # Normal browser login — redirect back to the app.
-        response = RedirectResponse(url=return_to, status_code=302)
+        # Normal browser login — if GitHub App integration is enabled and this
+        # user has not connected GitHub yet, chain straight into the GitHub App
+        # OAuth connect flow so sandboxes can clone private repos immediately.
+        target_url = return_to
+        gh_store = getattr(request.app.state, "github_store", None)
+        if gh_store is not None:
+            try:
+                gh_conn = await asyncio.to_thread(gh_store.get, email)
+            except Exception:
+                _logger.warning("Failed to check GitHub connection for %s", email, exc_info=True)
+                gh_conn = None
+            if gh_conn is None:
+                base_path = getattr(request.app.state, "base_path", "")
+                target_url = (
+                    f"{base_path}/v1/connections/github/connect"
+                    f"?return_to={quote(return_to, safe='')}"
+                )
+        response = RedirectResponse(url=target_url, status_code=302)
         response.set_cookie(
             key=_session_cookie,
             value=session_jwt,
