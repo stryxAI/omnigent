@@ -8408,3 +8408,21 @@ def test_default_project_agent_honors_picker_default_agent_name() -> None:
     )
     assert blocked == []
     assert fallback is not None and fallback.name == CLAUDE_NATIVE_AGENT_NAME
+
+
+def test_role_launch_allows_antigravity_implicit_approval_default_and_blocks_skip() -> None:
+    """antigravity-native asks for approval by default with no flag, while skip stays refused."""
+    from omnigent.errors import OmnigentError
+    from omnigent.factory.role_launch import role_permission_args, role_relaunch_args
+    from omnigent.stores.conversation_store import PROJECT_IDENTITY_LABEL_KEY
+
+    labels = {PROJECT_IDENTITY_LABEL_KEY: "00000000000000000000000000000001"}
+    assert role_permission_args("antigravity-native", None) is None
+    assert role_permission_args("antigravity-native", "default") is None
+    assert role_relaunch_args("antigravity-native", labels, None) is None
+    assert role_relaunch_args("antigravity-native", labels, []) is None
+
+    with pytest.raises(OmnigentError):
+        role_permission_args("antigravity-native", "skip")
+    with pytest.raises(OmnigentError):
+        role_relaunch_args("antigravity-native", labels, ["--dangerously-skip-permissions"])

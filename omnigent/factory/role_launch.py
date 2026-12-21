@@ -26,7 +26,14 @@ ROLE_CONTINUATION_SOURCE_LABEL_KEY = "omnigent.role_continuation_source"
 # User pass-through flags need an explicit policy before roles can accept them.
 ROLE_LAUNCH_FLAGS: frozenset[str] = frozenset()
 # Explicit defaults and re-launches without stored flags keep their original policy.
-_DEFAULT_MODES = {"claude-native": "default", "codex-native": "approve-for-me"}
+_DEFAULT_MODES = {
+    "claude-native": "default",
+    "codex-native": "approve-for-me",
+    "antigravity-native": "default",
+}
+# Harnesses whose safe approval-asking mode is their bare default (no CLI flag;
+# skipping approval requires an explicit opt-in flag such as --dangerously-skip-permissions).
+_IMPLICIT_APPROVAL_DEFAULT_HARNESSES: frozenset[str] = frozenset({"antigravity-native"})
 
 
 class MissingRolePermissionDefault(OmnigentError):
@@ -113,7 +120,10 @@ def role_permission_args(harness: str | None, mode: str | None) -> list[str] | N
         )
     try:
         args = created_session_launch_args(harness, selected)
-        if not args:
+        if not args and not (
+            harness in _IMPLICIT_APPROVAL_DEFAULT_HARNESSES
+            and selected == _DEFAULT_MODES.get(harness)
+        ):
             raise ValueError(f"{harness!r} has no explicit flag for mode {selected!r}")
     except ValueError as exc:
         raise UnsupportedRolePermissionMode(
