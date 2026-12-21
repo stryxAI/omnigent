@@ -79,7 +79,6 @@ import {
 import {
   AGY_NATIVE_DEFAULT_SKIP_MODE,
   AGY_NATIVE_SKIP_MODES,
-  AGY_NATIVE_SKIP_VALUE,
   CODEX_NATIVE_APPROVAL_MODES,
   CODEX_NATIVE_BYPASS_APPROVAL_OPTION,
   CODEX_NATIVE_BYPASS_APPROVAL_VALUE,
@@ -880,19 +879,6 @@ export function ForkRunConfig(props: ForkRunConfigProps) {
               componentId="fork_session.config.permission"
             />
           </ForkConfigRow>
-          {mode === AGY_NATIVE_SKIP_VALUE && (
-            <div
-              role="alert"
-              data-testid="fork-session-agy-skip-banner"
-              className="flex items-start gap-1.5 rounded-md border border-destructive bg-destructive/10 px-2 py-1.5 text-xs font-medium leading-relaxed text-destructive"
-            >
-              <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-              <span>
-                Danger: this session runs Antigravity with all tool permission prompts disabled. It
-                can edit any file and run any command without asking.
-              </span>
-            </div>
-          )}
         </>
       )}
     </div>

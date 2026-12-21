@@ -36,7 +36,6 @@ import {
 } from "@/lib/nativeCodingAgents";
 import {
   AGY_NATIVE_SKIP_MODES,
-  AGY_NATIVE_SKIP_VALUE,
   CODEX_NATIVE_BYPASS_APPROVAL_VALUE,
   CURSOR_NATIVE_EXEC_MODES,
 } from "@/lib/nativeHarnessModes";
@@ -538,11 +537,6 @@ export function SessionStartPickers({
       {config.isCodex && config.mode === CODEX_NATIVE_BYPASS_APPROVAL_VALUE && (
         <DangerNote testId={`${testIdPrefix}-codex-bypass`}>
           Codex runs with approvals and the command sandbox disabled.
-        </DangerNote>
-      )}
-      {config.hasAgySkip && config.mode === AGY_NATIVE_SKIP_VALUE && (
-        <DangerNote testId={`${testIdPrefix}-agy-skip`}>
-          Antigravity runs with all tool permission prompts disabled.
         </DangerNote>
       )}
     </>
