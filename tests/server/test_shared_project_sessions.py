@@ -24,12 +24,15 @@ OWNER = "henri@stryx.ai"
 EDITOR = "pierre-louis@stryx.ai"
 VIEWER = "alice@stryx.ai"
 OUTSIDER = "outsider@stryx.ai"
+AGENT_ID = "087b7cb7ac30abf4debfaa578d052ec6"
 
 
 def _build_app(db_uri: str, tmp_path: Path) -> FastAPI:
     artifacts = LocalArtifactStore(str(tmp_path / "artifacts"))
+    agent_store = SqlAlchemyAgentStore(db_uri)
+    agent_store.create(agent_id=AGENT_ID, name="test-agent", bundle_location=f"{AGENT_ID}/bundle")
     return create_app(
-        agent_store=SqlAlchemyAgentStore(db_uri),
+        agent_store=agent_store,
         file_store=SqlAlchemyFileStore(db_uri),
         conversation_store=SqlAlchemyConversationStore(db_uri),
         artifact_store=artifacts,
@@ -48,10 +51,7 @@ def _headers(user: str) -> dict[str, str]:
 async def _setup_shared_project(
     client: httpx.AsyncClient,
 ) -> tuple[str, str]:
-    agents = await client.get("/v1/agents", headers=_headers(OWNER))
-    assert agents.status_code == 200
-    agent_list = agents.json().get("data") or agents.json()
-    agent_id = agent_list[0]["id"]
+    agent_id = AGENT_ID
 
     created = await client.post(
         "/v1/projects",
@@ -86,76 +86,79 @@ async def test_shared_project_session_create_and_list(tmp_path: Path) -> None:
     db_uri = f"sqlite:///{tmp_path / 'shared.db'}"
     app = _build_app(db_uri, tmp_path)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        project_id, agent_id = await _setup_shared_project(client)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            project_id, agent_id = await _setup_shared_project(client)
 
-        # Shared GET /v1/projects/{id} exposes safe shareable defaults only.
-        proj_resp = await client.get(f"/v1/projects/{project_id}", headers=_headers(EDITOR))
-        assert proj_resp.status_code == 200, proj_resp.text
-        proj_cfg: dict[str, Any] = proj_resp.json()["config"]
-        assert proj_cfg.get("repository") == "https://github.com/stryxAI/stryx_monorepo"
-        assert proj_cfg.get("host_type") == "managed"
-        assert proj_cfg.get("model") == "gemini-4-neon-high"
-        assert "workspace" not in proj_cfg
-        assert "factory" not in proj_cfg
+            # Shared GET /v1/projects/{id} exposes safe shareable defaults only.
+            proj_resp = await client.get(f"/v1/projects/{project_id}", headers=_headers(EDITOR))
+            assert proj_resp.status_code == 200, proj_resp.text
+            proj_cfg: dict[str, Any] = proj_resp.json()["config"]
+            assert proj_cfg.get("repository") == "https://github.com/stryxAI/stryx_monorepo"
+            assert proj_cfg.get("host_type") == "managed"
+            assert proj_cfg.get("model") == "gemini-4-neon-high"
+            assert "workspace" not in proj_cfg
+            assert "factory" not in proj_cfg
 
-        # Owner creates a session in the project.
-        s_owner = await client.post(
-            "/v1/sessions",
-            headers=_headers(OWNER),
-            json={"agent_id": agent_id, "project_id": project_id, "title": "Owner chat"},
-        )
-        assert s_owner.status_code in (200, 201), s_owner.text
-        owner_sid = s_owner.json()["id"]
-        assert s_owner.json().get("project_id") == project_id
-
-        # Editor creates a session in the shared project.
-        s_editor = await client.post(
-            "/v1/sessions",
-            headers=_headers(EDITOR),
-            json={"agent_id": agent_id, "project_id": project_id, "title": "Editor chat"},
-        )
-        assert s_editor.status_code in (200, 201), s_editor.text
-        editor_sid = s_editor.json()["id"]
-        assert s_editor.json().get("project_id") == project_id
-        assert s_editor.json().get("owner") == EDITOR
-
-        # Viewer cannot create a session in the shared project (403).
-        s_viewer = await client.post(
-            "/v1/sessions",
-            headers=_headers(VIEWER),
-            json={"agent_id": agent_id, "project_id": project_id, "title": "Viewer chat"},
-        )
-        assert s_viewer.status_code == 403, s_viewer.text
-
-        # Outsider gets 404 (no project existence leak).
-        s_out = await client.post(
-            "/v1/sessions",
-            headers=_headers(OUTSIDER),
-            json={"agent_id": agent_id, "project_id": project_id, "title": "Outsider chat"},
-        )
-        assert s_out.status_code == 404, s_out.text
-
-        # Owner, Editor, and Viewer all see BOTH sessions via ?project_id=.
-        for caller in (OWNER, EDITOR, VIEWER):
-            listed = await client.get(
-                f"/v1/sessions?project_id={project_id}",
-                headers=_headers(caller),
+            # Owner creates a session in the project.
+            s_owner = await client.post(
+                "/v1/sessions",
+                headers=_headers(OWNER),
+                json={"agent_id": agent_id, "project_id": project_id, "title": "Owner chat"},
             )
-            assert listed.status_code == 200, (caller, listed.text)
-            ids = {item["id"] for item in listed.json()["data"]}
-            assert {owner_sid, editor_sid}.issubset(ids), (caller, ids)
+            assert s_owner.status_code in (200, 201), s_owner.text
+            owner_sid = s_owner.json()["id"]
+            assert s_owner.json().get("project_id") == project_id
 
-        # Outsider cannot list sessions by project_id.
-        out_list = await client.get(
-            f"/v1/sessions?project_id={project_id}",
-            headers=_headers(OUTSIDER),
-        )
-        assert out_list.status_code == 404, out_list.text
+            # Editor creates a session in the shared project.
+            s_editor = await client.post(
+                "/v1/sessions",
+                headers=_headers(EDITOR),
+                json={"agent_id": agent_id, "project_id": project_id, "title": "Editor chat"},
+            )
+            assert s_editor.status_code in (200, 201), s_editor.text
+            editor_sid = s_editor.json()["id"]
+            assert s_editor.json().get("project_id") == project_id
+            assert s_editor.json().get("owner") == EDITOR
 
-        # Owner can open the Editor's session directly.
-        owner_read = await client.get(f"/v1/sessions/{editor_sid}", headers=_headers(OWNER))
-        assert owner_read.status_code == 200, owner_read.text
+            # Viewer cannot create a session in the shared project (403).
+            s_viewer = await client.post(
+                "/v1/sessions",
+                headers=_headers(VIEWER),
+                json={"agent_id": agent_id, "project_id": project_id, "title": "Viewer chat"},
+            )
+            assert s_viewer.status_code == 403, s_viewer.text
+
+            # Outsider gets 404 (no project existence leak).
+            s_out = await client.post(
+                "/v1/sessions",
+                headers=_headers(OUTSIDER),
+                json={"agent_id": agent_id, "project_id": project_id, "title": "Outsider chat"},
+            )
+            assert s_out.status_code == 404, s_out.text
+
+            # Owner, Editor, and Viewer all see BOTH sessions via ?project_id=.
+            for caller in (OWNER, EDITOR, VIEWER):
+                listed = await client.get(
+                    f"/v1/sessions?project_id={project_id}",
+                    headers=_headers(caller),
+                )
+                assert listed.status_code == 200, (caller, listed.text)
+                ids = {item["id"] for item in listed.json()["data"]}
+                assert {owner_sid, editor_sid}.issubset(ids), (caller, ids)
+
+            # Outsider cannot list sessions by project_id.
+            out_list = await client.get(
+                f"/v1/sessions?project_id={project_id}",
+                headers=_headers(OUTSIDER),
+            )
+            assert out_list.status_code == 404, out_list.text
+
+            # Owner can open the Editor's session directly.
+            owner_read = await client.get(f"/v1/sessions/{editor_sid}", headers=_headers(OWNER))
+            assert owner_read.status_code == 200, owner_read.text
+    finally:
+        app.state.factory.close()
