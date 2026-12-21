@@ -32,6 +32,7 @@ from omnigent.db.db_models import (
     SqlSessionPermission,
     SqlUser,
     SqlWorkflow,
+    SqlSpaceShare,
     SqlWorkflowShare,
     current_workspace_id,
 )
@@ -49,6 +50,7 @@ from omnigent.entities import (
     ResolvedAccess,
     ScheduledTaskPermission,
     SessionPermission,
+    SpacePermission,
     WorkflowPermission,
 )
 from omnigent.errors import ErrorCode, OmnigentError
@@ -65,6 +67,7 @@ from omnigent.stores.permission_store import (
     MAX_GRANTEE_ID_CHARS,
     MAX_GRANTS_PAGE_SIZE,
     MAX_SHARED_SCHEDULED_TASKS_PAGE_SIZE,
+    MAX_SHARED_SPACES_PAGE_SIZE,
     MAX_SHARED_WORKFLOWS_PAGE_SIZE,
     PermissionStore,
     require_grantee_id_fits,
@@ -300,6 +303,21 @@ def _require_storable_workflow_grant(user_id: str, level: int) -> None:
         resource="A workflow",
         kinds="Workflows",
     )
+
+
+def _require_storable_space_grant(user_id: str, level: int) -> None:
+    """Refuse a space grant the share table cannot hold or the store must never hold."""
+    _require_storable_grant(
+        user_id,
+        level,
+        levels=session_sharing.SPACE_GRANT_LEVELS,
+        resource="A space",
+        kinds="Spaces",
+    )
+
+
+def _to_space_permission(row: SqlSpaceShare) -> SpacePermission:
+    return SpacePermission(user_id=row.user_id, space_id=row.space_id, level=row.level)
 
 
 def _lock_live_scheduled_task(session: Session, scheduled_task_id: str, grantee: str) -> None:
@@ -1769,3 +1787,140 @@ class SqlAlchemyPermissionStore(PermissionStore):
         return delete_workflow_grants(
             self._session_immediate, workflow_id, batch_size=self._cleanup_batch_size
         )
+
+    @property
+    def supports_space_grants(self) -> bool:
+        """Grants persist in ``space_shares``. See base class."""
+        return True
+
+    def grant_for_space(
+        self,
+        user_id: str,
+        space_id: str,
+        level: int,
+        *,
+        ensure_minimum: bool = False,
+    ) -> SpacePermission:
+        """Upsert a space grant. See base class for contract."""
+        _require_storable_space_grant(user_id, level)
+        effective_level = level
+
+        def write(session: Session) -> None:
+            nonlocal effective_level
+            require_active_account(session, user_id)
+            if ensure_minimum:
+                current = session.execute(
+                    select(SqlSpaceShare.level).where(
+                        SqlSpaceShare.workspace_id == current_workspace_id(),
+                        SqlSpaceShare.space_id == space_id,
+                        SqlSpaceShare.user_id == user_id,
+                    )
+                ).scalar_one_or_none()
+                if current is not None and current >= level:
+                    effective_level = current
+                    return
+            session.execute(
+                _upsert_grant(
+                    self._engine.dialect.name,
+                    SqlSpaceShare,
+                    {"space_id": space_id, "user_id": user_id},
+                    level,
+                )
+            )
+            effective_level = level
+
+        run_write_transaction(self._session_immediate, "grant_space_permission", write)
+        return SpacePermission(user_id=user_id, space_id=space_id, level=effective_level)
+
+    def revoke_for_space(self, user_id: str, space_id: str) -> bool:
+        """Remove a space grant. See base class for contract."""
+
+        def write(session: Session) -> bool:
+            result = cast(
+                CursorResult[tuple[object]],
+                session.execute(
+                    delete(SqlSpaceShare).where(
+                        SqlSpaceShare.workspace_id == current_workspace_id(),
+                        SqlSpaceShare.space_id == space_id,
+                        SqlSpaceShare.user_id == user_id,
+                    )
+                ),
+            )
+            return result.rowcount > 0
+
+        return run_write_transaction(self._session_immediate, "revoke_space_permission", write)
+
+    def list_for_space(
+        self,
+        space_id: str,
+        *,
+        limit: int = 100,
+        after_user_id: str | None = None,
+    ) -> tuple[list[SpacePermission], str | None]:
+        """Return a space's grants with cursor pagination. See base class."""
+        with self._session("list_space_permissions") as session:
+            return _grant_page(
+                session,
+                SqlSpaceShare,
+                SqlSpaceShare.space_id == space_id,
+                _to_space_permission,
+                limit=limit,
+                after_user_id=after_user_id,
+            )
+
+    def resolve_space_access(self, principals: Sequence[str], space_id: str) -> int | None:
+        """Return the highest level any principal holds on a space."""
+        if not principals:
+            return None
+        with self._session("resolve_space_access") as session:
+            return session.execute(
+                select(func.max(SqlSpaceShare.level)).where(
+                    SqlSpaceShare.workspace_id == current_workspace_id(),
+                    SqlSpaceShare.space_id == space_id,
+                    SqlSpaceShare.user_id.in_(list(principals)),
+                )
+            ).scalar_one()
+
+    def list_spaces_shared_with(
+        self,
+        principals: Sequence[str],
+        *,
+        limit: int = 50,
+        after_space_id: str | None = None,
+    ) -> tuple[list[str], str | None]:
+        """Page the space IDs shared with any principal."""
+        if not 1 <= limit <= MAX_SHARED_SPACES_PAGE_SIZE:
+            raise OmnigentError(
+                f"limit must be between 1 and {MAX_SHARED_SPACES_PAGE_SIZE}.",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        if not principals:
+            return [], None
+        with self._session("list_spaces_shared_with_caller") as session:
+            scanned, has_more = _shared_resource_ids(
+                session,
+                SqlSpaceShare.user_id,
+                SqlSpaceShare.space_id,
+                principals,
+                after=after_space_id,
+                limit=limit,
+            )
+        next_cursor = scanned[-1] if has_more else None
+        return scanned, next_cursor
+
+    def delete_for_space(self, space_id: str) -> int:
+        """Delete every grant on a space."""
+
+        def write(session: Session) -> int:
+            result = cast(
+                CursorResult[tuple[object]],
+                session.execute(
+                    delete(SqlSpaceShare).where(
+                        SqlSpaceShare.workspace_id == current_workspace_id(),
+                        SqlSpaceShare.space_id == space_id,
+                    )
+                ),
+            )
+            return int(result.rowcount or 0)
+
+        return run_write_transaction(self._session_immediate, "delete_space_permissions", write)

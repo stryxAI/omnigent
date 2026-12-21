@@ -12,6 +12,7 @@ import { SMART_ROUTING_LABEL } from "@/lib/agentLabels";
 import type { NativeModelOption } from "@/lib/types";
 import { useSessionModelLabel } from "@/hooks/useSessionModelLabel";
 import { MODEL_PICKER_KEYS } from "@/hooks/useModelPickerHotkey";
+import { ANTIGRAVITY_MODEL_OPTIONS, antigravityEffortLevelsForModel } from "@/lib/antigravityModels";
 import { codexEffortLevelsForModel, findNativeModelOption } from "@/lib/codexNativeModels";
 import { modelConfigurationSourceRows } from "@/lib/modelConfigurationSource";
 import { useChatStore } from "@/store/chatStore";
@@ -208,7 +209,9 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   const availableEfforts =
     modelPickerKind === "codex"
       ? codexEffortLevelsForModel(codexModelOptions, pickerSelectedModel)
-      : effortLevels;
+      : modelPickerKind === "antigravity"
+        ? antigravityEffortLevelsForModel(pickerSelectedModel)
+        : effortLevels;
   useEffect(() => {
     if (!openNonce || openNonce === appliedOpenNonce.current) return;
     appliedOpenNonce.current = openNonce;
@@ -382,7 +385,9 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
   const cycleEffortLevels =
     modelPickerKind === "codex" || modelPickerKind === "devin"
       ? codexEffortLevelsForModel(codexModelOptions, cycleModel)
-      : availableEfforts;
+      : modelPickerKind === "antigravity"
+        ? antigravityEffortLevelsForModel(cycleModel)
+        : availableEfforts;
   const stageModel = (
     key: string,
     id = key === appliedModelKey ? appliedModelId : modelValueForKey(key),
@@ -391,7 +396,9 @@ export const SessionHarnessPicker = memo(function SessionHarnessPicker({
     const levels =
       modelPickerKind === "codex" || modelPickerKind === "devin"
         ? codexEffortLevelsForModel(codexModelOptions, id)
-        : availableEfforts;
+        : modelPickerKind === "antigravity"
+          ? antigravityEffortLevelsForModel(id)
+          : availableEfforts;
     const effort = previous?.sessionId === conversationId ? previous.effort : undefined;
     const next = {
       sessionId: conversationId,
@@ -720,6 +727,7 @@ function useResolvedComposerModel(
     modelPickerKind === "pi" ||
     modelPickerKind === "opencode" ||
     modelPickerKind === "devin" ||
+    modelPickerKind === "antigravity" ||
     modelPickerKind === "acp" ||
     modelPickerKind === "configured";
   const modelOptions: readonly {
@@ -728,7 +736,12 @@ function useResolvedComposerModel(
     label?: string;
     displayName?: string;
     isDefault?: boolean;
-  }[] = usesServerModelOptions ? codexModelOptions : [];
+  }[] =
+    modelPickerKind === "antigravity"
+      ? ANTIGRAVITY_MODEL_OPTIONS
+      : usesServerModelOptions
+        ? codexModelOptions
+        : [];
   const isNativeModelPicker = modelPickerKind !== null;
 
   // The harness's own report is the display authority for claude-/codex-
@@ -747,7 +760,7 @@ function useResolvedComposerModel(
   const effectiveModel = sessionModelSeeded
     ? (sessionModelOverride ?? llmModel)
     : nativeVendorOwnsModel
-      ? modelPickerKind === "cursor" || modelPickerKind === "kiro"
+      ? modelPickerKind === "cursor" || modelPickerKind === "kiro" || modelPickerKind === "antigravity"
         ? sessionModelOverride
         : modelPickerKind === "opencode" || modelPickerKind === "pi" || modelPickerKind === "devin"
           ? (sessionModelOverride ?? llmModel)

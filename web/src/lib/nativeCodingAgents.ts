@@ -225,9 +225,8 @@ export const NATIVE_CODING_AGENTS = [
     iconKind: "antigravity",
     sortRank: 45,
     // agy's only pre-emptive control is the all-or-nothing
-    // `--dangerously-skip-permissions`, so it gets a two-value toggle rather
-    // than Claude's graded permissionMode selector.
-    capabilities: ["skipPermissions"],
+    // `--dangerously-skip-permissions`, paired with the Neon/Carbon model picker.
+    capabilities: ["skipPermissions", "modelPicker"],
   },
   {
     key: "goose",

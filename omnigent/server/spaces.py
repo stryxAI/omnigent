@@ -1977,6 +1977,11 @@ def create_spaces_router(
         {"name": "cursor", "in": "query", "schema": _STRING},
     ]
 
+    @router.get("/spaces/session-links")
+    async def space_session_links(request: Request) -> Response:
+        """Map of session_id -> list of linked Spaces for the viewer's sidebar badges."""
+        return _json(await run(request, lambda service: service.session_links()))
+
     @router.get("/spaces/shelf", openapi_extra={"parameters": _SHELF_PARAMETERS})
     async def shelf(request: Request) -> Response:
         """A page of the caller's pins, ``{"pinned": [{"id", "name"}], "has_owned",
