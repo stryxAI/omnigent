@@ -318,6 +318,8 @@ def default_project_agent(
 ) -> tuple[Agent | None, list[str]]:
     """Choose a registered default, sharing name lookups across hosts on one page."""
     suppressed = getattr(request.app.state, "suppressed_agent_names", ()) if request else ()
+    picker_curation = getattr(request.app.state, "picker_curation", None) if request else None
+    preferred_name = getattr(picker_curation, "default_agent_name", None)
     cache = by_name if by_name is not None else {}
 
     def lookup(name: str) -> Agent | None:
@@ -325,8 +327,14 @@ def default_project_agent(
             cache[name] = factory.agent_store.get_by_name(name) if factory.agent_store else None
         return cache[name]
 
+    candidates = list(NATIVE_CODING_AGENTS)
+    if preferred_name:
+        preferred = [n for n in candidates if n.agent_name == preferred_name]
+        if preferred:
+            candidates = preferred + [n for n in candidates if n.agent_name != preferred_name]
+
     unavailable = []
-    for native in NATIVE_CODING_AGENTS:
+    for native in candidates:
         if native.agent_name in suppressed:
             continue
         available, _ = harness_launch_availability(

@@ -8360,3 +8360,51 @@ async def test_an_automatic_copy_is_named_as_the_unset_role_it_inherits(
         started.json()["session_id"]
     )
     assert await labels() == before
+
+
+def test_default_project_agent_honors_picker_default_agent_name() -> None:
+    """default_project_agent prioritizes picker_curation.default_agent_name over NATIVE_CODING_AGENTS order."""
+    from types import SimpleNamespace
+
+    from omnigent.factory.identity_sessions import default_project_agent
+    from omnigent.native.native_coding_agents import ANTIGRAVITY_NATIVE_AGENT_NAME
+
+    agents = {
+        CLAUDE_NATIVE_AGENT_NAME: SimpleNamespace(
+            id="claude-id", name=CLAUDE_NATIVE_AGENT_NAME, operator_authored=True
+        ),
+        ANTIGRAVITY_NATIVE_AGENT_NAME: SimpleNamespace(
+            id="agy-id", name=ANTIGRAVITY_NATIVE_AGENT_NAME, operator_authored=True
+        ),
+    }
+    factory = SimpleNamespace(
+        agent_store=SimpleNamespace(get_by_name=lambda name: agents.get(name))
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                suppressed_agent_names=(),
+                picker_curation=SimpleNamespace(default_agent_name=ANTIGRAVITY_NATIVE_AGENT_NAME),
+            )
+        )
+    )
+
+    chosen, blocked = default_project_agent(
+        request,  # type: ignore[arg-type]
+        factory,  # type: ignore[arg-type]
+        None,
+        configured_harnesses=None,
+    )
+    assert blocked == []
+    assert chosen is not None and chosen.name == ANTIGRAVITY_NATIVE_AGENT_NAME
+
+    # Falls back to default order if preferred agent is suppressed.
+    request.app.state.suppressed_agent_names = (ANTIGRAVITY_NATIVE_AGENT_NAME,)
+    fallback, blocked = default_project_agent(
+        request,  # type: ignore[arg-type]
+        factory,  # type: ignore[arg-type]
+        None,
+        configured_harnesses=None,
+    )
+    assert blocked == []
+    assert fallback is not None and fallback.name == CLAUDE_NATIVE_AGENT_NAME
