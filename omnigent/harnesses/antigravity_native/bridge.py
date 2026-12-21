@@ -556,6 +556,74 @@ def write_agent_instructions(bridge_dir: Path, instructions: str | None) -> Path
     return path
 
 
+_MAX_FORK_HISTORY_RULE_CHARS = 24_000
+
+
+def write_fork_history_rule(bridge_dir: Path, preamble: str | None) -> Path | None:
+    """Write carried-over fork conversation history as a private, always-on agy rule.
+
+    Antigravity manages its trajectory via its own RPC server, so Omnigent cannot
+    seed a truncated local session file for ``--resume``. Writing the rendered
+    prior turns into the session's isolated ``<gemini_dir>/config/rules/`` avoids
+    large TUI bracketed pastes and keeps the user's first message clean in the UI.
+    If the transcript exceeds :data:`_MAX_FORK_HISTORY_RULE_CHARS`, the full
+    transcript is saved under ``<bridge_dir>/fork_history.md`` and the most
+    recent turns up to the fork point are embedded inline.
+    """
+    gemini_dir = agy_gemini_dir(bridge_dir)
+    path = gemini_dir / "config" / "rules" / "omnigent_fork_history.md"
+    try:
+        contained = gemini_dir.resolve().is_relative_to(bridge_dir.resolve()) and (
+            path.parent.resolve().is_relative_to(gemini_dir.resolve())
+        )
+    except RuntimeError:
+        contained = False
+    if not contained:
+        raise ValueError("Antigravity fork history rules must stay inside the isolated Gemini dir.")
+    if preamble is None or not preamble.strip():
+        path.unlink(missing_ok=True)
+        return None
+    body = preamble.strip()
+    truncated_note = ""
+    if len(body) > _MAX_FORK_HISTORY_RULE_CHARS:
+        full_path = bridge_dir / "fork_history.md"
+        bridge_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        full_path.write_text(body + "\n", encoding="utf-8")
+        tail = body[-_MAX_FORK_HISTORY_RULE_CHARS:]
+        nl = tail.find("\n")
+        if nl != -1 and nl < 2000:
+            tail = tail[nl + 1 :]
+        body = tail
+        truncated_note = (
+            f"[Earlier turns omitted for length; the full pre-fork transcript is saved at "
+            f"{full_path} if you need earlier details.]\n\n"
+        )
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix="omnigent_fork_history.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("---\ntrigger: always_on\n---\n\n")
+            handle.write("# Carried-over conversation history\n\n")
+            handle.write(
+                "This session continues from an earlier conversation up to the point where "
+                "it was forked. Treat the transcript below as prior turns that already "
+                "happened in this conversation:\n\n"
+            )
+            if truncated_note:
+                handle.write(truncated_note)
+            handle.write(body)
+            handle.write(
+                "\n\nContinue naturally from the user's next message without repeating "
+                "the transcript above unless asked.\n"
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
+    return path
+
+
 def write_mcp_bridge_config(bridge_dir: Path) -> None:
     """Write the token config the shared Omnigent MCP relay requires.
 

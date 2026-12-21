@@ -7643,6 +7643,7 @@ async def _auto_create_antigravity_terminal(
         seed_isolated_agy_home,
         write_agent_instructions,
         write_bridge_state,
+        write_fork_history_rule,
         write_mcp_config,
         write_tmux_target,
     )
@@ -7775,6 +7776,37 @@ async def _auto_create_antigravity_terminal(
             type(error).__name__,
             extra={"session_id": session_id},
         )
+    from omnigent.stores.conversation_store import FORK_CARRY_HISTORY_LABEL_KEY
+
+    fork_carry_history = (
+        isinstance(labels, dict) and labels.get(FORK_CARRY_HISTORY_LABEL_KEY) == "1"
+    )
+    if not resume and server_client is not None:
+        try:
+            from omnigent.harnesses.claude_native.main import (
+                _fetch_all_session_items_for_claude_resume,
+            )
+
+            carried_items = await _fetch_all_session_items_for_claude_resume(
+                server_client, session_id
+            )
+            if fork_carry_history or _devin_has_replayable_history(carried_items):
+                fork_preamble = _cursor_fork_history_preamble(carried_items)
+                if fork_preamble:
+                    await asyncio.to_thread(write_fork_history_rule, bridge_dir, fork_preamble)
+                    _logger.info(
+                        "antigravity-native: wrote fork history rule (%d chars) for session %s",
+                        len(fork_preamble),
+                        session_id,
+                        extra={"session_id": session_id},
+                    )
+        except Exception:  # context carry-over is best-effort
+            _logger.warning(
+                "antigravity-native: could not carry prior history for %s",
+                session_id,
+                exc_info=True,
+                extra={"session_id": session_id},
+            )
     # agy's periodic feedback survey shares its "esc to cancel" footer with the
     # running-turn marker, so a web turn injected while it is up is misread as an
     # active turn and lost (#1494). Disable it before launch. agy now runs under

@@ -120,6 +120,10 @@ const PREAMBLE_FORK_HARNESSES: ReadonlySet<string> = new Set([
   "native-devin",
   "opencode-native",
   "native-opencode",
+  "antigravity-native",
+  "native-antigravity",
+  "agy-native",
+  "native-agy",
 ]);
 
 /**

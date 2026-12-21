@@ -6939,7 +6939,10 @@ def register_core_routes(
             _agent_carries_native_fork_history, base_agent
         )
         if continue_source and not carry_history_into_native:
-            carry_history_into_native = continuation_harness in _FORK_HISTORY_NATIVE_HARNESSES
+            carry_history_into_native = (
+                continuation_harness in _FORK_HISTORY_NATIVE_HARNESSES
+                or continuation_harness in _CURSOR_FORK_HISTORY_HARNESSES
+            )
         # The source's native session id is only resumable by a target in the
         # SAME provider family — a Claude target can't clone a Codex rollout.
         # Cross-family, the store must skip the fork-source directive so the
