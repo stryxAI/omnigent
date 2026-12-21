@@ -4389,7 +4389,12 @@ function NewChatLandingContent({
         },
       ];
     }
-    if (supportsModelPicker && !supportsPermissionMode && !supportsCursorMode) {
+    if (
+      supportsModelPicker &&
+      !supportsPermissionMode &&
+      !supportsCursorMode &&
+      !supportsAgySkipPermissions
+    ) {
       const modelValue =
         piModelOptions.find((model) => model.id === pickedModel)?.displayName ??
         defaultModelLabel(piModelOptions);
@@ -7564,7 +7569,9 @@ function NewChatLandingContent({
           supportsAgySkipPermissions: agentSupportsAgySkip,
           supportsModelPicker: agentSupportsModelPicker || nativeAgent?.harness === "codex-native",
           supportsEffortPicker:
-            selectedNativeHarness === "pi-native" || selectedNativeHarness === "codex-native",
+            selectedNativeHarness === "pi-native" ||
+            selectedNativeHarness === "codex-native" ||
+            selectedNativeHarness === "antigravity-native",
           permissionMode,
           approvalMode,
           bypassSandbox,
