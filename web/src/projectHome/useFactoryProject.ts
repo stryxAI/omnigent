@@ -147,6 +147,11 @@ export function useFactoryProject(projectName: string): {
   });
   const unavailable = settings.error instanceof ApiError && settings.error.status === 404;
   const denied = isLastingRefusal(settings.error);
+  const canEdit =
+    featureOn &&
+    !denied &&
+    settings.data !== undefined &&
+    canEditBoard(settings.data.permission_level);
   return {
     owner: ownProject !== undefined,
     betaAvailable: featureOn && !denied && settings.data?.beta_available === true,
@@ -154,21 +159,18 @@ export function useFactoryProject(projectName: string): {
       featureOn && !denied && settings.data !== undefined && "home_space_id" in settings.data,
     initialStage: featureOn && !denied ? settings.data?.stages.stages[0] : undefined,
     projectId: featureOn && settings.data !== undefined && !denied ? candidateId : null,
-    // Session filing resolves personal project names, independently of ticket permissions.
+    // Owners and Editors/Managers on a shared Factory project can start sessions in it.
     canCreateSession:
       serverInfo !== "loading" &&
       ((!featureOn && !requestedId) ||
         ownProject !== undefined ||
+        canEdit ||
         (lookShared &&
           projects.isSuccess &&
           shared.isSuccess &&
           !shared.isFetching &&
           shared.data === null)),
-    canEdit:
-      featureOn &&
-      !denied &&
-      settings.data !== undefined &&
-      canEditBoard(settings.data.permission_level),
+    canEdit,
     permissionLevel:
       featureOn && !denied && settings.data !== undefined ? settings.data.permission_level : null,
     reviewWorkflow: featureOn && !denied && hasReviewWorkflow(settings.data?.review_stage),

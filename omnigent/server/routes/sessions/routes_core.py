@@ -3751,6 +3751,7 @@ def register_core_routes(
         include_archived: bool = Query(default=False),
         kind: str = Query(default="default", pattern="^(default|sub_agent|any)$"),
         project: str | None = Query(default=None),
+        project_id: str | None = Query(default=None),
         pinned: bool = Query(default=False),
         expand_families: bool = Query(default=False),
         visibility: str = Query(default="all", pattern="^(all|mine|shared|archived)$"),
@@ -3854,7 +3855,44 @@ def register_core_routes(
         effective_visibility = visibility
         if user_id is None and visibility in ("mine", "shared"):
             effective_visibility = "all"
-        if effective_visibility == "mine":
+        if project_id is not None:
+            # Project-scoped listing by first-class project_id: authorizes the
+            # project owner OR any Factory shared member (>= READ) and returns
+            # all sessions filed under that project_id across members.
+            if project_store is None:
+                raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+            owned_proj = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+            if owned_proj is None:
+                factory = getattr(request.app.state, "factory", None)
+                shared_ok = False
+                if factory is not None and user_id is not None and factory.may_be_enabled():
+                    def _can_read_shared_project() -> bool:
+                        candidate = project_store.get_for_access([project_id]).get(project_id)
+                        if candidate is None or not factory.enabled_for(candidate.user_id):
+                            return False
+                        return factory.project_level(candidate, user_id) is not None
+
+                    shared_ok = await asyncio.to_thread(_can_read_shared_project)
+                if not shared_ok:
+                    raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+            # Verify any pagination cursor belongs to this project to avoid leaking
+            # ordering of unrelated sessions.
+            for cursor_id in (after, before):
+                if cursor_id:
+                    cursor_conv = await asyncio.to_thread(
+                        conversation_store.get_conversation, cursor_id
+                    )
+                    if cursor_conv is None or cursor_conv.project_id != project_id:
+                        raise OmnigentError(
+                            f"Cursor conversation '{cursor_id}' not found",
+                            code=ErrorCode.NOT_FOUND,
+                        )
+            accessible_by_param: str | None = None
+            owned_by_param: str | None = None
+            shared_only_param = False
+            include_archived_param = include_archived or effective_visibility == "archived"
+            archived_only_param = effective_visibility == "archived"
+        elif effective_visibility == "mine":
             accessible_by_param: str | None = None
             owned_by_param: str | None = user_id
             shared_only_param = False
@@ -3911,7 +3949,8 @@ def register_core_routes(
                 search_scope=search_scope,
                 include_archived=include_archived_param,
                 archived_only=archived_only_param,
-                project=project,
+                project=None if project_id is not None else project,
+                project_id=project_id,
                 pinned=pinned,
                 # Pins are per-user: filter to the caller's own pin key.
                 pinned_owner=user_id,

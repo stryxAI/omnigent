@@ -1492,6 +1492,17 @@ async def _resolve_github_email(
         payload = _response_json(emails_resp)
         if not isinstance(payload, list):
             return None
+        preferred_domain = os.environ.get("OMNIGENT_GITHUB_PREFERRED_DOMAIN", "").strip().lower()
+        if preferred_domain:
+            suffix = preferred_domain if preferred_domain.startswith("@") else f"@{preferred_domain}"
+            for raw_entry in payload:
+                entry = _json_object(raw_entry)
+                if entry is None:
+                    continue
+                if entry.get("verified"):
+                    email = entry.get("email")
+                    if isinstance(email, str) and email.lower().endswith(suffix):
+                        return email
         for raw_entry in payload:
             entry = _json_object(raw_entry)
             if entry is None:

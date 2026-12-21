@@ -3331,7 +3331,7 @@ export async function fetchProjectSessionIds(project: string, limit = 2): Promis
   return page.data.map((conv) => conv.id);
 }
 
-/** One page of the viewer's sessions in a project, newest-first. */
+/** One page of sessions in a project, newest-first. */
 async function fetchProjectSessionsPage(
   project: string,
   after?: string,
@@ -3339,15 +3339,20 @@ async function fetchProjectSessionsPage(
   sortBy: SessionSortBy = "updated_at",
   archived = false,
   signal?: AbortSignal,
+  projectId?: string | null,
 ): Promise<ConversationsPage> {
   const params = new URLSearchParams({
     order: "desc",
     sort_by: sortBy,
     limit: String(limit),
     visibility: archived ? "all" : "mine",
-    project,
     expand_families: "true",
   });
+  if (projectId) {
+    params.set("project_id", projectId);
+  } else {
+    params.set("project", project);
+  }
   // The all+project path resolves owned first-class projects on older servers too.
   if (archived) params.set("include_archived", "true");
   if (after) params.set("after", after);
@@ -3386,8 +3391,11 @@ export function useProjectSessions(
   enabled: boolean,
   sortBy: SessionSortBy = "updated_at",
   archived = false,
+  projectId?: string | null,
 ) {
-  const queryKey = ["project-sessions", project, sortBy, archived];
+  const queryKey = projectId
+    ? ["project-sessions", project, sortBy, archived, projectId]
+    : ["project-sessions", project, sortBy, archived];
   const query = useInfiniteQuery({
     queryKey,
     // `signal` aborts a superseded refetch and its remaining page walk.
@@ -3399,6 +3407,7 @@ export function useProjectSessions(
         sortBy,
         archived,
         signal,
+        projectId,
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) =>

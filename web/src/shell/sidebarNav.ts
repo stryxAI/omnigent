@@ -201,8 +201,8 @@ export function sessionBelongsToProject(
   viewerId: string | null,
 ): boolean {
   return (
-    isOwnedByViewer(conversation, viewerId) &&
-    ((project.id !== null && conversation.project_id === project.id) ||
+    (project.id !== null && conversation.project_id === project.id) ||
+    (isOwnedByViewer(conversation, viewerId) &&
       conversation.labels?.[PROJECT_LABEL_KEY] === project.name)
   );
 }

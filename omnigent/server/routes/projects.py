@@ -134,10 +134,20 @@ def _opens_settings(request: Request, user_id: str | None) -> bool:
     return bool(callable(enabled_for) and enabled_for(user_id))
 
 
+_SHARED_SAFE_CONFIG_KEYS = frozenset(
+    {"agent_id", "repository", "sandbox_provider", "model", "effort"}
+)
+
+
 def shared_project_response(project: Project, level: int) -> dict[str, Any]:
-    """A project shared with the caller, without its owner's session defaults."""
+    """A project shared with the caller, exposing only safe shareable launch defaults."""
+    safe_config = {
+        k: v
+        for k, v in project.config.items()
+        if k in _SHARED_SAFE_CONFIG_KEYS or (k == "host_type" and v == "managed")
+    }
     return {
-        **_to_response(project, config={}),
+        **_to_response(project, config=safe_config),
         "shared": True,
         "permission_level": level,
         "owner_id": project.user_id,

@@ -93,7 +93,11 @@ export const useProjectComposerStore = create<ProjectComposerState>((set) => ({
   setOpen: (open) => set({ open }),
 }));
 
-function useOpenProjectComposer(projectName: string, canCreateSession: boolean) {
+function useOpenProjectComposer(
+  projectName: string,
+  canCreateSession: boolean,
+  projectId?: string | null,
+) {
   const isMobile = useIsMobileViewport();
   const navigate = useNavigate();
   const setOpen = useProjectComposerStore((state) => state.setOpen);
@@ -101,9 +105,12 @@ function useOpenProjectComposer(projectName: string, canCreateSession: boolean) 
   allowed.current = canCreateSession;
   return useCallback(() => {
     if (!allowed.current) return;
-    if (isMobile) void navigate(`/?project=${encodeURIComponent(projectName)}`);
-    else setOpen(true);
-  }, [isMobile, navigate, projectName, setOpen]);
+    if (isMobile) {
+      const qs = new URLSearchParams({ project: projectName });
+      if (projectId) qs.set("project_id", projectId);
+      void navigate(`/?${qs.toString()}`);
+    } else setOpen(true);
+  }, [isMobile, navigate, projectName, projectId, setOpen]);
 }
 
 interface ProjectBoardSearchState {
@@ -448,22 +455,35 @@ export function ProjectHomeHeaderActions({ projectName }: { projectName: string 
       <FactoryHeaderBoardActions
         key={projectId}
         projectId={projectId}
+        projectName={projectName}
         canEdit={canEdit}
+        canCreateSession={canCreateSession}
         boardOpen={boardOpen}
       />
     );
   } else if (projectId !== null && canEdit && !isPhone) {
     createAction = (
-      <FactoryProjectActions
-        key={projectId}
-        projectId={projectId}
-        compact={isMobile}
-        onNewTicket={() => useProjectComposerStore.getState().setOpen(false)}
-      />
+      <>
+        <ProjectNewSessionButton
+          projectName={projectName}
+          projectId={projectId}
+          canCreateSession={canCreateSession}
+        />
+        <FactoryProjectActions
+          key={projectId}
+          projectId={projectId}
+          compact={isMobile}
+          onNewTicket={() => useProjectComposerStore.getState().setOpen(false)}
+        />
+      </>
     );
   } else if (canCreateSession && !(projectId !== null && isPhone)) {
     createAction = (
-      <ProjectNewSessionButton projectName={projectName} canCreateSession={canCreateSession} />
+      <ProjectNewSessionButton
+        projectName={projectName}
+        projectId={projectId}
+        canCreateSession={canCreateSession}
+      />
     );
   }
   return (
@@ -500,11 +520,15 @@ export function ProjectHomeHeaderActions({ projectName }: { projectName: string 
 
 function FactoryHeaderBoardActions({
   projectId,
+  projectName,
   canEdit,
+  canCreateSession,
   boardOpen,
 }: {
   projectId: string;
+  projectName: string;
   canEdit: boolean;
+  canCreateSession: boolean;
   boardOpen: boolean;
 }) {
   const closeComposer = () => useProjectComposerStore.getState().setOpen(false);
@@ -546,6 +570,14 @@ function FactoryHeaderBoardActions({
             Chat with {lead.name}
           </TooltipContent>
         </Tooltip>
+      )}
+      {canCreateSession && (
+        <ProjectNewSessionButton
+          projectName={projectName}
+          projectId={projectId}
+          canCreateSession={canCreateSession}
+          secondary
+        />
       )}
       {canEdit && (
         <FactoryProjectActions
@@ -1155,13 +1187,17 @@ export function ProjectBoardSearch({
  */
 export function ProjectNewSessionButton({
   projectName,
+  projectId,
   canCreateSession,
+  secondary = false,
 }: {
   projectName: string;
+  projectId?: string | null;
   canCreateSession: boolean;
+  secondary?: boolean;
 }) {
   const isMobile = useIsMobileViewport();
-  const openComposer = useOpenProjectComposer(projectName, canCreateSession);
+  const openComposer = useOpenProjectComposer(projectName, canCreateSession, projectId);
   const open = useProjectComposerStore((state) => state.open);
   const setOpen = useProjectComposerStore((state) => state.setOpen);
   if (!canCreateSession) return null;
@@ -1181,6 +1217,8 @@ export function ProjectNewSessionButton({
   }
   return (
     <Button
+      variant={secondary ? "outline" : "default"}
+      size={secondary ? "sm" : "default"}
       aria-expanded={open}
       data-testid="project-new-session-button"
       onClick={() => (open ? setOpen(false) : openComposer())}

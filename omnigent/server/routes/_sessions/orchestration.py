@@ -14763,6 +14763,24 @@ async def _create_session_from_existing_agent(
         source_project = await asyncio.to_thread(
             project_store.get, created_by_project_id, user_id=user_id
         )
+        if (
+            source_project is None
+            and factory is not None
+            and user_id is not None
+            and factory.may_be_enabled()
+        ):
+            from omnigent.server.auth import LEVEL_EDIT
+
+            def _lookup_shared_source_project() -> Any | None:
+                candidate = project_store.get_for_access([created_by_project_id]).get(
+                    created_by_project_id
+                )
+                if candidate is None or not factory.enabled_for(candidate.user_id):
+                    return None
+                level = factory.project_level(candidate, user_id)
+                return candidate if level is not None and level >= LEVEL_EDIT else None
+
+            source_project = await asyncio.to_thread(_lookup_shared_source_project)
         if source_project is not None:
             project_id = created_by_project_id
             launch_project = source_project

@@ -6258,6 +6258,7 @@ class SqlAlchemyConversationStore(ConversationStore):
         include_archived: bool = False,
         archived_only: bool = False,
         project: str | None = None,
+        project_id: str | None = None,
         pinned: bool = False,
         pinned_owner: str | None = None,
         title: str | None = None,
@@ -6655,6 +6656,25 @@ class SqlAlchemyConversationStore(ConversationStore):
                             ),
                         )
                     )
+            if project_id is not None:
+                proj_member_stmt = select(SqlConversationMetadata.id).where(
+                    SqlConversationMetadata.workspace_id == current_workspace_id(),
+                    SqlConversationMetadata.project_id == project_id,
+                )
+                if self._conv_engine is self._engine:
+                    stmt = stmt.where(
+                        proj_member_stmt.where(
+                            SqlConversationMetadata.id == SqlConversation.id
+                        ).exists()
+                    )
+                else:
+                    if qualifying_ids is not None:
+                        proj_member_stmt = proj_member_stmt.where(
+                            SqlConversationMetadata.id.in_(qualifying_ids)
+                        )
+                    with self._session("list_conversations") as meta_sess:
+                        proj_member_ids = list(meta_sess.execute(proj_member_stmt).scalars())
+                    stmt = stmt.where(SqlConversation.id.in_(proj_member_ids))
             if pinned:
                 # Restrict to sessions the caller has pinned. Pins are per-user,
                 # so match the caller's own key (``omnigent.pinned.<user>``), not

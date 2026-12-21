@@ -468,6 +468,14 @@ def build_app(resolved_config: _ResolvedConfig | None = None) -> _BuiltApp:
 
     mcp_registry = build_mcp_registry_from_env(database_url)
 
+    from omnigent.server.feature_flags import Feature, resolve_feature_flags
+    from omnigent.stores.space_store.local import LocalSpaceStore
+
+    spaces_dir = os.environ.get("OMNIGENT_SPACES_DIR", "/data/spaces")
+    space_store = LocalSpaceStore(
+        spaces_dir, maintain=resolve_feature_flags().enabled(Feature.SPACES)
+    )
+
     app = create_app(
         host_session_recovery=True,
         agent_store=agent_store,
@@ -482,6 +490,7 @@ def build_app(resolved_config: _ResolvedConfig | None = None) -> _BuiltApp:
         scheduled_task_store=scheduled_task_store,
         project_store=project_store,
         memory_store=memory_store,
+        space_store=space_store,
         auth_provider=auth_provider,
         account_store=account_store,
         policy_modules=cfg.get("policy_modules"),

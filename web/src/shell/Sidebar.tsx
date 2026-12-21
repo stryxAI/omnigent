@@ -42,7 +42,7 @@ import { useSessionRowQuickActions } from "@/lib/sessionRowQuickActionsPreferenc
 import { useNestedAgentsPlacement } from "@/lib/nestedAgentsPlacementPreferences";
 import { FactoryAvatar } from "@/projectHome/FactoryAvatar";
 import { apiRoleId, personName } from "@/projectHome/factoryTicketLabels";
-import { LEAD_IDENTITY_ID } from "@/lib/factoryApi";
+import { canEditBoard, LEAD_IDENTITY_ID } from "@/lib/factoryApi";
 import {
   useFactorySessionRole,
   useSidebarTeamSessions,
@@ -2405,7 +2405,13 @@ function ProjectFolder({
   ) => void;
 }) {
   const { registerFolder, sortBy, customOrder, applyLocalResolutions, viewerId } = useSidebarData();
-  const query = useProjectSessions(name, expanded && !placeholder && !shared, sortBy, archived);
+  const query = useProjectSessions(
+    name,
+    expanded && (!placeholder || (!!shared && projectId !== null)),
+    sortBy,
+    archived,
+    projectId,
+  );
   const sharedRows = useSidebarSharedTeamSessions(
     shared ? projectId : null,
     expanded,
@@ -2442,7 +2448,14 @@ function ProjectFolder({
     return [...byId.values()];
   }, [query.data, windowConversations, applyLocalResolutions]);
   const ownedRows = useSidebarTeamSessions(shared ? EMPTY_CONVERSATIONS : mergedRows, viewerId);
-  const visibleRows = shared ? sharedRows.sessions : ownedRows;
+  const combinedSharedRows = useMemo(() => {
+    if (!shared) return EMPTY_CONVERSATIONS;
+    const byId = new Map<string, Conversation>();
+    for (const row of sharedRows.sessions) byId.set(row.id, row);
+    for (const row of mergedRows) byId.set(row.id, row);
+    return [...byId.values()];
+  }, [shared, sharedRows.sessions, mergedRows]);
+  const visibleRows = shared ? combinedSharedRows : ownedRows;
   const conversations = useMemo(() => {
     // Pins take precedence over live folders.
     return orderSessionFamilies(
@@ -2486,7 +2499,7 @@ function ProjectFolder({
     conversations,
     listScope,
     pageSize,
-    !shared && query.hasNextPage,
+    query.hasNextPage,
     query.fetchNextPage,
     expanded ? conversations.findIndex((c) => c.id === activeConversationId) : -1,
     isListed,
@@ -2573,7 +2586,9 @@ function ProjectFolder({
   // instead of the "No sessions" empty state. Gated on having no rows: the footer renders
   // BELOW the rows, so an ungated spinner reads as a stuck fetch under a loaded list.
   const loadingFirstPage =
-    expanded && (shared ? sharedRows.isLoading : query.isLoading) && conversations.length === 0;
+    expanded &&
+    (shared ? sharedRows.isLoading && query.isLoading : query.isLoading) &&
+    conversations.length === 0;
 
   // The whole folder (collapsed header included) is a drop target: releasing a
   // dragged session anywhere on it files the session into this project. The
@@ -2633,9 +2648,14 @@ function ProjectFolder({
   const orderedMenuActions = { ...menuActions, ordering };
 
   const enclosingFolder = useMemo(() => ({ id: projectId, name }), [projectId, name]);
-  const sessionError = shared ? sharedRows.isError : query.isError;
-  const sessionFetching = shared ? sharedRows.isFetching : query.isFetching;
-  const retrySessions = shared ? sharedRows.refetch : query.refetch;
+  const sessionError = shared ? sharedRows.isError && query.isError : query.isError;
+  const sessionFetching = shared ? sharedRows.isFetching || query.isFetching : query.isFetching;
+  const retrySessions = shared
+    ? () => {
+        void sharedRows.refetch();
+        void query.refetch();
+      }
+    : query.refetch;
   let footer: ReactNode = null;
   if (loadingFirstPage) {
     footer = (
@@ -2842,12 +2862,15 @@ function SharedProjectFolder({
   Parameters<typeof ProjectFolder>[0],
   "name" | "projectId" | "placeholder" | "shared" | "onToggleCollapsed"
 > & {
-  project: { id: string; name: string; owner_id?: string | null };
+  project: { id: string; name: string; owner_id?: string | null; permission_level?: number | null };
   temporary: boolean;
   onOwnerFilterChange: (value: SidebarOwnerFilter) => void;
   onOpenProjectHome?: (name: string, id?: string) => void;
   toggleExpanded: (key: string) => void;
 }) {
+  const canCreateSession =
+    project.permission_level != null && canEditBoard(project.permission_level);
+  const newSessionHref = `/?project=${encodeURIComponent(project.name)}&project_id=${encodeURIComponent(project.id)}`;
   const onToggleCollapsed = useCallback(
     () => toggleExpanded(`shared-project:${project.id}`),
     [toggleExpanded, project.id],
@@ -2941,7 +2964,38 @@ function SharedProjectFolder({
               <TooltipContent>Show projects shared with me</TooltipContent>
             </Tooltip>
           )}
-          <SharedProjectMenu projectName={project.name} projectId={project.id} />
+          {canCreateSession && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`New session in ${project.name}`}
+                  data-testid="shared-project-new-session"
+                  className="hidden text-muted-foreground transition-opacity md:flex md:opacity-0 md:focus-visible:opacity-100 md:group-hover/header:opacity-100 md:group-has-[[data-state=open]]/header:opacity-100"
+                >
+                  <Link
+                    to={newSessionHref}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onRowClick(event);
+                    }}
+                  >
+                    <MessageCirclePlusIcon className="size-3.5" data-icon-size="14" />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New session in project</TooltipContent>
+            </Tooltip>
+          )}
+          <SharedProjectMenu
+            projectName={project.name}
+            projectId={project.id}
+            canCreateSession={canCreateSession}
+            newSessionHref={newSessionHref}
+            onNavigate={onRowClick}
+          />
         </div>
       </div>
     );
@@ -2958,6 +3012,8 @@ function SharedProjectFolder({
     onOpenProjectHome,
     onRowClick,
     onToggleCollapsed,
+    canCreateSession,
+    newSessionHref,
   ]);
   return (
     <ProjectFolder
@@ -9034,7 +9090,19 @@ function ProjectCopyLinkMenuItem({
   );
 }
 
-function SharedProjectMenu({ projectName, projectId }: { projectName: string; projectId: string }) {
+function SharedProjectMenu({
+  projectName,
+  projectId,
+  canCreateSession,
+  newSessionHref,
+  onNavigate,
+}: {
+  projectName: string;
+  projectId: string;
+  canCreateSession: boolean;
+  newSessionHref: string;
+  onNavigate: (e: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -9051,6 +9119,20 @@ function SharedProjectMenu({ projectName, projectId }: { projectName: string; pr
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
+        {canCreateSession && (
+          <DropdownMenuItem asChild>
+            <Link
+              to={newSessionHref}
+              onClick={(event) => {
+                event.stopPropagation();
+                onNavigate(event);
+              }}
+            >
+              <MessageCirclePlusIcon className="size-4" />
+              New session
+            </Link>
+          </DropdownMenuItem>
+        )}
         <ProjectCopyLinkMenuItem
           components={dropdownBundle}
           projectName={projectName}

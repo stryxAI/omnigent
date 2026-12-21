@@ -2498,9 +2498,15 @@ function NewChatWorkspaceControls({ children }: { children: ReactNode }) {
  */
 export function NewChatLandingScreen({
   projectName,
+  projectId,
   onSessionStarted,
   onClose,
-}: { projectName?: string; onSessionStarted?: () => void; onClose?: () => void } = {}) {
+}: {
+  projectName?: string;
+  projectId?: string;
+  onSessionStarted?: () => void;
+  onClose?: () => void;
+} = {}) {
   const floating = useComposerPresentation().kind === "floating";
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -2545,6 +2551,7 @@ export function NewChatLandingScreen({
       siblingSourceId={siblingSourceId}
       siblingSource={source.data}
       projectHomeName={projectName}
+      projectHomeId={projectId}
       onSessionStarted={onSessionStarted}
       onClose={onClose}
     />
@@ -2564,12 +2571,14 @@ function NewChatLandingContent({
   siblingSourceId,
   siblingSource,
   projectHomeName,
+  projectHomeId,
   onSessionStarted,
   onClose,
 }: {
   siblingSourceId: string | null;
   siblingSource?: Awaited<ReturnType<typeof getSessionSlim>>;
   projectHomeName?: string;
+  projectHomeId?: string;
   onSessionStarted?: () => void;
   onClose?: () => void;
 }) {
@@ -2643,7 +2652,9 @@ function NewChatLandingContent({
   // configured agent can be pinned into discovery.
   const { data: projectList, isLoading: projectListLoading } = useProjects();
   const resolvedProject = useProjectNameResolution(projectParam, projectList);
-  const configProjectId = projectParam !== "" ? (resolvedProject?.id ?? null) : null;
+  const explicitProjectId = projectHomeId ?? searchParams.get("project_id") ?? null;
+  const configProjectId =
+    explicitProjectId ?? (projectParam !== "" ? (resolvedProject?.id ?? null) : null);
   const { data: storedProjectConfig, isLoading: projectConfigLoading } =
     useProjectConfig(configProjectId);
   // The project's last start wins until its stored defaults are saved after it;
@@ -2681,7 +2692,7 @@ function NewChatLandingContent({
     // A project-scoped visit must resolve name → id via the projects list
     // before we know whether there's a config to read — until it loads, the id
     // is falsely null, so wait rather than settle prematurely.
-    if (projectParam !== "" && projectListLoading) return undefined;
+    if (projectParam !== "" && explicitProjectId === null && projectListLoading) return undefined;
     if (configProjectId !== null && projectConfigLoading) return undefined;
     const c = storedProjectConfig;
     const stored: ProjectPrefillConfig = c

@@ -100,6 +100,7 @@ export function ProjectHomePage() {
       >
         <NewChatLandingScreen
           projectName={projectName}
+          projectId={projectId ?? undefined}
           onSessionStarted={() => setComposerOpen(false)}
           onClose={() => setComposerOpen(false)}
         />

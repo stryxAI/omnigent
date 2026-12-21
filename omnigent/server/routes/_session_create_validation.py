@@ -116,6 +116,26 @@ async def resolve_project_session_create(
             code=ErrorCode.NOT_FOUND,
         )
     project = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+    shared_create = False
+    if project is None and factory is not None and user_id is not None and factory.may_be_enabled():
+        from omnigent.server.auth import LEVEL_EDIT
+
+        def _lookup_shared_writable() -> tuple[Any | None, int | None]:
+            candidate = project_store.get_for_access([project_id]).get(project_id)
+            if candidate is None or not factory.enabled_for(candidate.user_id):
+                return None, None
+            level = factory.project_level(candidate, user_id)
+            return candidate, level
+
+        candidate, level = await asyncio.to_thread(_lookup_shared_writable)
+        if candidate is not None and level is not None:
+            if level < LEVEL_EDIT:
+                raise OmnigentError(
+                    "Editor access is required to start a session in this shared project",
+                    code=ErrorCode.FORBIDDEN,
+                )
+            project = candidate
+            shared_create = True
     if project is None:
         raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
 
@@ -126,7 +146,19 @@ async def resolve_project_session_create(
         return ProjectCreateResolution(body=body, project_id=project_id, project=project)
 
     # Nested agents inherit filing, while the composer or MCP chooses their placement.
-    config = {} if getattr(body, "sibling_source_id", None) else project.config
+    # For a non-owner creating a session in a shared project, only inherit safe
+    # shareable defaults (never another user's private local workspace/git path).
+    if getattr(body, "sibling_source_id", None):
+        config: dict[str, Any] = {}
+    elif shared_create:
+        config = {
+            k: v
+            for k, v in project.config.items()
+            if k in ("agent_id", "repository", "sandbox_provider", "model", "effort")
+            or (k == "host_type" and v == "managed")
+        }
+    else:
+        config = project.config
     # A child runs on its parent's host, so the project's new-target defaults don't apply.
     managed = (
         getattr(body, "host_type", None) == "managed"
