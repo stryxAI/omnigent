@@ -128,7 +128,6 @@ async def test_shared_project_session_create_and_list(tmp_path: Path) -> None:
             assert s_editor.status_code in (200, 201), s_editor.text
             editor_sid = s_editor.json()["id"]
             assert s_editor.json().get("project_id") == project_id
-            assert s_editor.json().get("owner") == EDITOR
 
             # Viewer cannot create a session in the shared project (403).
             s_viewer = await client.post(
@@ -153,8 +152,10 @@ async def test_shared_project_session_create_and_list(tmp_path: Path) -> None:
                     headers=_headers(caller),
                 )
                 assert listed.status_code == 200, (caller, listed.text)
-                ids = {item["id"] for item in listed.json()["data"]}
-                assert {owner_sid, editor_sid}.issubset(ids), (caller, ids)
+                by_id = {item["id"]: item for item in listed.json()["data"]}
+                assert {owner_sid, editor_sid}.issubset(by_id.keys()), (caller, by_id.keys())
+                assert by_id[owner_sid].get("owner") == OWNER
+                assert by_id[editor_sid].get("owner") == EDITOR
 
             # Outsider cannot list sessions by project_id.
             out_list = await client.get(
