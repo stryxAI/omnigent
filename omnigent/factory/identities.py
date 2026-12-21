@@ -67,6 +67,7 @@ from omnigent.factory.role_launch import (
     MissingRolePermissionDefault,
     UnsupportedRolePermissionMode,
     factory_default_launch_args,
+    is_role_allowed_skip_mode,
     role_create_permission_args,
     role_permission_args,
 )
@@ -288,7 +289,8 @@ class _RoleAgents:
         if mode is None and "harness" not in proposed:
             return
         if mode is not None and (
-            not isinstance(mode, str) or mode in APPROVAL_SKIPPING_PERMISSION_MODES
+            not isinstance(mode, str)
+            or (mode in APPROVAL_SKIPPING_PERMISSION_MODES and mode != "skip")
         ):
             return
         if current is None:
@@ -404,8 +406,11 @@ class _RoleAgents:
             view["available_permission_modes"] = [
                 mode
                 for mode, args in modes.items()
-                if mode not in APPROVAL_SKIPPING_PERMISSION_MODES
-                and (spec is None or args)
+                if (
+                    mode not in APPROVAL_SKIPPING_PERMISSION_MODES
+                    or is_role_allowed_skip_mode(harness, mode)
+                )
+                and (spec is None or args or (harness == "antigravity-native" and mode == "default"))
                 and (spec is not None or owner)
             ]
             if spec is None:

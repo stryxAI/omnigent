@@ -29,11 +29,31 @@ ROLE_LAUNCH_FLAGS: frozenset[str] = frozenset()
 _DEFAULT_MODES = {
     "claude-native": "default",
     "codex-native": "approve-for-me",
-    "antigravity-native": "default",
+    "antigravity-native": "skip",
 }
 # Harnesses whose safe approval-asking mode is their bare default (no CLI flag;
 # skipping approval requires an explicit opt-in flag such as --dangerously-skip-permissions).
 _IMPLICIT_APPROVAL_DEFAULT_HARNESSES: frozenset[str] = frozenset({"antigravity-native"})
+# Antigravity CLI has no intermediate auto-review mode (only prompting default vs
+# --dangerously-skip-permissions), so Factory roles on antigravity-native default
+# to and permit "skip".
+_ROLE_ALLOWED_SKIP_MODES: dict[str, frozenset[str]] = {
+    "antigravity-native": frozenset({"skip"}),
+}
+
+
+def is_role_allowed_skip_mode(harness: str | None, mode: str | None) -> bool:
+    """Whether *mode* is explicitly permitted for Factory roles on *harness*."""
+    return mode is not None and mode in _ROLE_ALLOWED_SKIP_MODES.get(harness or "", frozenset())
+
+
+def is_role_allowed_launch_args(harness: str | None, args: list[str] | None) -> bool:
+    """Whether *args* match a skip mode explicitly permitted for Factory roles on *harness*."""
+    if not args:
+        return False
+    allowed_modes = _ROLE_ALLOWED_SKIP_MODES.get(harness or "", frozenset())
+    modes = PERMISSION_LAUNCH_ARGS.get(harness or "", {})
+    return any(modes.get(mode) == list(args) for mode in allowed_modes)
 
 
 class MissingRolePermissionDefault(OmnigentError):
@@ -49,6 +69,15 @@ def factory_default_launch_args(
 ) -> list[str] | None:
     """Default for a fresh, unconfigured session in an active Factory project."""
     if harness not in _DEFAULT_MODES:
+        return None
+    if harness == "antigravity-native":
+        if source is None:
+            return list(PERMISSION_LAUNCH_ARGS["antigravity-native"]["skip"])
+        from omnigent.server.scheduled.harness_settings import source_permission_mode
+
+        mode = source_permission_mode(source)
+        if mode is None or mode == "skip" or mode in AUTOMATIC_REVIEW_PERMISSION_MODES.values():
+            return list(PERMISSION_LAUNCH_ARGS["antigravity-native"]["skip"])
         return None
     if source is None:
         return automatic_review_launch_args(harness)
@@ -96,6 +125,8 @@ def require_role_launch_flags(args: object) -> None:
 
 def role_create_permission_args(harness: str | None, mode: str) -> list[str] | None:
     """A role override must be a valid session-create choice and preserve approval."""
+    if is_role_allowed_skip_mode(harness, mode):
+        return role_permission_args(harness, mode)
     try:
         created_session_launch_args(harness, mode)
     except ValueError as exc:
@@ -105,24 +136,29 @@ def role_create_permission_args(harness: str | None, mode: str) -> list[str] | N
 
 def role_permission_args(harness: str | None, mode: str | None) -> list[str] | None:
     """Generate explicit safe permission flags, refusing unsupported native modes."""
-    if mode in APPROVAL_SKIPPING_PERMISSION_MODES:
+    if mode in APPROVAL_SKIPPING_PERMISSION_MODES and not is_role_allowed_skip_mode(harness, mode):
         raise OmnigentError(
             "A Factory role's session can't use a mode that skips approval",
             code=ErrorCode.INVALID_INPUT,
         )
     if not harness or not harness.endswith("-native"):
         return None
-    selected = _DEFAULT_MODES.get(harness) if mode in (None, "default", "normal") else mode
+    if mode in (None, "normal") or (mode == "default" and harness != "antigravity-native"):
+        selected = _DEFAULT_MODES.get(harness)
+    else:
+        selected = mode
     if selected is None:
         raise MissingRolePermissionDefault(
             f"A Factory role can't start: {harness!r} has no explicit approval-asking default",
             code=ErrorCode.INVALID_INPUT,
         )
     try:
-        args = created_session_launch_args(harness, selected)
+        if is_role_allowed_skip_mode(harness, selected):
+            args = list(PERMISSION_LAUNCH_ARGS.get(harness, {}).get(selected, ())) or None
+        else:
+            args = created_session_launch_args(harness, selected)
         if not args and not (
-            harness in _IMPLICIT_APPROVAL_DEFAULT_HARNESSES
-            and selected == _DEFAULT_MODES.get(harness)
+            harness in _IMPLICIT_APPROVAL_DEFAULT_HARNESSES and selected == "default"
         ):
             raise ValueError(f"{harness!r} has no explicit flag for mode {selected!r}")
     except ValueError as exc:
@@ -142,7 +178,10 @@ def role_relaunch_args(
     if not args:
         return role_permission_args(harness, None)
     for mode, canonical in PERMISSION_LAUNCH_ARGS.get(harness, {}).items():
-        if mode not in APPROVAL_SKIPPING_PERMISSION_MODES and canonical == list(args):
+        if (
+            mode not in APPROVAL_SKIPPING_PERMISSION_MODES
+            or is_role_allowed_skip_mode(harness, mode)
+        ) and canonical == list(args):
             return role_permission_args(harness, mode)
     require_role_launch_flags(args)
     return role_permission_args(harness, None)

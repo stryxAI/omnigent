@@ -255,7 +255,10 @@ def _overrides(overrides: Mapping[str, Any]) -> str | None:
     from omnigent.factory.role_launch import require_role_launch_flags
 
     require_role_launch_flags(overrides.get("terminal_launch_args"))
-    if overrides.get("permission_mode") in APPROVAL_SKIPPING_PERMISSION_MODES:
+    if (
+        overrides.get("permission_mode") in APPROVAL_SKIPPING_PERMISSION_MODES
+        and overrides.get("permission_mode") != "skip"
+    ):
         raise _invalid("an identity's sessions can't use a mode that skips approval")
     return _serialized_overrides(overrides)
 

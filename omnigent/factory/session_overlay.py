@@ -122,7 +122,7 @@ def identity_create_fields(
     mode = fields.get("permission_mode")
     if mode is not None and not isinstance(mode, str):
         raise _invalid("An identity session permission_mode must be a string or null")
-    if mode in APPROVAL_SKIPPING_PERMISSION_MODES:
+    if mode in APPROVAL_SKIPPING_PERMISSION_MODES and mode != "skip":
         raise _invalid("An identity's sessions can't use a mode that skips approval")
     return fields
 

@@ -14392,7 +14392,7 @@ def _factory_parent_harness_match(
     parent: Conversation, child_harness: str | None, *, spec_harness: str | None = None
 ) -> Literal["match", "mismatch", "needs-spec"]:
     """Use only the validated override or bound spec. Clients can edit presentation labels."""
-    if child_harness not in ("claude-native", "codex-native"):
+    if child_harness not in ("claude-native", "codex-native", "antigravity-native"):
         return "mismatch"
     if not parent.harness_override:
         if parent.agent_id is None:
@@ -15558,14 +15558,24 @@ async def _create_session_from_existing_agent(
             ) from exc
 
     if approval_required or inherits_factory_mode:
+        from omnigent.factory.role_launch import (
+            is_role_allowed_launch_args,
+            is_role_allowed_skip_mode,
+        )
         from omnigent.native.permission_modes import APPROVAL_SKIPPING_PERMISSION_MODES
         from omnigent.server.scheduled.fire import launch_args_skip_approval
 
         modes = {body.permission_mode, *automation_permission_labels.values()}
         modes |= set(creator_permission_labels.values())
-        if launch_args_skip_approval(validated_launch_args or [], harness=selected_harness) or (
-            modes & APPROVAL_SKIPPING_PERMISSION_MODES
-        ):
+        disallowed_modes = {
+            m
+            for m in (modes & APPROVAL_SKIPPING_PERMISSION_MODES)
+            if not is_role_allowed_skip_mode(selected_harness, m)
+        }
+        args_skip = launch_args_skip_approval(
+            validated_launch_args or [], harness=selected_harness
+        ) and not is_role_allowed_launch_args(selected_harness, validated_launch_args)
+        if args_skip or disallowed_modes:
             raise OmnigentError(
                 "An identity's session can't start in a mode that skips approval",
                 code=ErrorCode.INVALID_INPUT,
