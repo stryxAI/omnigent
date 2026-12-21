@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
 import { useUserSearch } from "@/hooks/useUserSearch";
 import {
   FACTORY_SHARE_LEVELS,
@@ -49,6 +50,8 @@ export const FACTORY_SHARE_LEVEL_LABELS: Record<FactoryShareLevel, string> = {
   editor: "Editor",
   manager: "Manager",
 };
+
+const PUBLIC_PROJECT_USER = "__public__";
 
 /** A share to set; a `null` level removes it. */
 interface ShareChange {
@@ -109,14 +112,18 @@ export function FactoryShareDialog({
     getNextPageParam: (page) => page.next_cursor,
     retry: false,
   });
-  const listed = shares.data?.pages.flatMap((page) => page.data) ?? [];
+  const allListed = shares.data?.pages.flatMap((page) => page.data) ?? [];
+  const publicShare = allListed.find((share) => share.user_id === PUBLIC_PROJECT_USER) ?? null;
+  const listed = allListed.filter((share) => share.user_id !== PUBLIC_PROJECT_USER);
   const [newUserId, setNewUserId] = useState("");
   const userSearch = useUserSearch(newUserId);
   const previousSuggestions = useRef<UserSuggestion[]>([]);
   const suggestions = useMemo(() => {
     const query = newUserId.trim().toLowerCase();
     const visibleIds =
-      shares.data?.pages.flatMap((page) => page.data.map((share) => share.user_id)) ?? [];
+      shares.data?.pages
+        .flatMap((page) => page.data.map((share) => share.user_id))
+        .filter((userId) => userId !== PUBLIC_PROJECT_USER) ?? [];
     const people = new Map<string, { userId: string; displayName?: string }>(
       visibleIds
         .filter((userId) => userId.toLowerCase().includes(query))
@@ -137,13 +144,16 @@ export function FactoryShareDialog({
   // Some sign-ins keep case, so a typed id that differs only in case may be the caller;
   // while the caller's id is unknown, any change may be theirs.
   const mayBeCaller = ({ userId, fromForm, current }: ShareChange) => {
-    if (owner) return false;
+    if (owner || userId === PUBLIC_PROJECT_USER) return false;
     // The unknown caller manages this project, so a listed Viewer or Editor isn't them.
     if (viewerId === null) return current === undefined || current === "manager";
     return fromForm ? userId.toLowerCase() === viewerId.toLowerCase() : userId === viewerId;
   };
-  const refreshShares = () =>
+  const refreshShares = () => {
     void queryClient.invalidateQueries({ queryKey: factorySharesKey(projectId) });
+    void queryClient.invalidateQueries({ queryKey: ["projects", "shared"] });
+    void queryClient.invalidateQueries({ queryKey: FACTORY_SHARED_PROJECT_KEY });
+  };
   // Writes share one project-wide key, so a write that outlives a closed dialog still
   // holds back the next one, and its refreshes still run.
   const writeKey = [...factorySharesKey(projectId), "write"];
@@ -259,6 +269,60 @@ export function FactoryShareDialog({
         showCloseButton={!busy}
       >
         {header}
+        <section
+          className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+          data-testid="project-visibility-section"
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Visible to everyone in workspace</p>
+            <p className="text-xs text-muted-foreground">
+              {publicShare
+                ? "Everyone in your workspace sees this project in their sidebar."
+                : "Private — only you and the selected members below have access."}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {publicShare && (
+              <Select
+                value={publicShare.level === "viewer" ? "viewer" : "editor"}
+                onValueChange={(next) =>
+                  apply({
+                    userId: PUBLIC_PROJECT_USER,
+                    level: next as FactoryShareLevel,
+                    fromForm: false,
+                    current: publicShare.level,
+                  })
+                }
+                disabled={busy}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-24"
+                  aria-label="Workspace-wide project access level"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" align="end">
+                  <SelectItem value="editor">Editor</SelectItem>
+                  <SelectItem value="viewer">Viewer</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+            <Switch
+              aria-label="Visible to everyone in workspace"
+              checked={publicShare !== null}
+              disabled={busy || shares.isPending}
+              onCheckedChange={(checked) =>
+                apply({
+                  userId: PUBLIC_PROJECT_USER,
+                  level: checked ? "editor" : null,
+                  fromForm: false,
+                  current: publicShare?.level,
+                })
+              }
+            />
+          </div>
+        </section>
         <form onSubmit={submit} className="flex items-end gap-2">
           <div className="min-w-0 flex-1">
             <label htmlFor={userFieldId} className="text-sm font-medium text-muted-foreground">

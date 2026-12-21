@@ -169,3 +169,153 @@ async def test_shared_project_session_create_and_list(tmp_path: Path) -> None:
             assert owner_read.status_code == 200, owner_read.text
     finally:
         app.state.factory.close()
+
+
+@pytest.mark.anyio
+async def test_workspace_wide_project_and_private_session_override(tmp_path: Path) -> None:
+    db_uri = f"sqlite:///{tmp_path / 'visibility.db'}"
+    app = _build_app(db_uri, tmp_path)
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            project_id, agent_id = await _setup_shared_project(client)
+
+            # __public__ cannot be granted Manager.
+            bad = await client.put(
+                f"/v1/projects/{project_id}/factory/shares/__public__",
+                headers=_headers(OWNER),
+                json={"level": "manager"},
+            )
+            assert bad.status_code == 400, bad.text
+
+            # Owner makes the project visible to everyone in workspace as Editor.
+            pub = await client.put(
+                f"/v1/projects/{project_id}/factory/shares/__public__",
+                headers=_headers(OWNER),
+                json={"level": "editor"},
+            )
+            assert pub.status_code == 200, pub.text
+
+            # Outsider (not explicitly invited) sees the project in shared-projects as Editor.
+            sp = await client.get("/v1/factory/shared-projects", headers=_headers(OUTSIDER))
+            assert sp.status_code == 200, sp.text
+            shared_map = {p["id"]: p for p in sp.json()["data"]}
+            assert project_id in shared_map
+            assert shared_map[project_id]["permission_level"] == 2
+
+            # Owner does NOT see their own public project duplicated in shared-projects.
+            sp_owner = await client.get("/v1/factory/shared-projects", headers=_headers(OWNER))
+            assert sp_owner.status_code == 200
+            assert all(p["id"] != project_id for p in sp_owner.json()["data"])
+
+            # Outsider can create a conversation in the workspace-wide project.
+            s_out = await client.post(
+                "/v1/sessions",
+                headers=_headers(OUTSIDER),
+                json={"agent_id": agent_id, "project_id": project_id, "title": "Team chat"},
+            )
+            assert s_out.status_code in (200, 201), s_out.text
+            out_sid = s_out.json()["id"]
+
+            # Default conversation visibility is "inherit": Owner & Viewer can see and open it.
+            perm_info = await client.get(
+                f"/v1/sessions/{out_sid}/permissions", headers=_headers(OUTSIDER)
+            )
+            assert perm_info.status_code == 200, perm_info.text
+            assert perm_info.json()["project_id"] == project_id
+            assert perm_info.json()["project_visibility"] == "inherit"
+            assert perm_info.json()["can_edit_project_visibility"] is True
+
+            assert (
+                await client.get(f"/v1/sessions/{out_sid}", headers=_headers(OWNER))
+            ).status_code == 200
+            assert (
+                await client.get(f"/v1/sessions/{out_sid}", headers=_headers(VIEWER))
+            ).status_code == 200
+
+            # Creator overrides conversation visibility to "private".
+            priv = await client.put(
+                f"/v1/sessions/{out_sid}/permissions/project-visibility",
+                headers=_headers(OUTSIDER),
+                json={"mode": "private"},
+            )
+            assert priv.status_code == 200, priv.text
+            assert priv.json()["project_visibility"] == "private"
+
+            # Owner & Viewer can no longer see it in project list or open it directly.
+            for other in (OWNER, VIEWER):
+                listed = await client.get(
+                    f"/v1/sessions?project_id={project_id}", headers=_headers(other)
+                )
+                assert listed.status_code == 200
+                assert out_sid not in {item["id"] for item in listed.json()["data"]}
+                assert (
+                    await client.get(f"/v1/sessions/{out_sid}", headers=_headers(other))
+                ).status_code == 404
+
+            # Creator still sees their own private session in the project folder.
+            creator_list = await client.get(
+                f"/v1/sessions?project_id={project_id}", headers=_headers(OUTSIDER)
+            )
+            assert creator_list.status_code == 200
+            assert out_sid in {item["id"] for item in creator_list.json()["data"]}
+
+            # Creator explicitly shares the private session with VIEWER -> VIEWER sees it, OWNER still does not.
+            grant = await client.put(
+                f"/v1/sessions/{out_sid}/permissions",
+                headers=_headers(OUTSIDER),
+                json={"user_id": VIEWER, "level": 1},
+            )
+            assert grant.status_code == 200, grant.text
+            viewer_list = await client.get(
+                f"/v1/sessions?project_id={project_id}", headers=_headers(VIEWER)
+            )
+            assert out_sid in {item["id"] for item in viewer_list.json()["data"]}
+            assert (
+                await client.get(f"/v1/sessions/{out_sid}", headers=_headers(VIEWER))
+            ).status_code == 200
+            assert (
+                await client.get(f"/v1/sessions/{out_sid}", headers=_headers(OWNER))
+            ).status_code == 404
+
+            # Creator restores "inherit" -> Owner sees & opens it again.
+            inh = await client.put(
+                f"/v1/sessions/{out_sid}/permissions/project-visibility",
+                headers=_headers(OUTSIDER),
+                json={"mode": "inherit"},
+            )
+            assert inh.status_code == 200, inh.text
+            assert (
+                await client.get(f"/v1/sessions/{out_sid}", headers=_headers(OWNER))
+            ).status_code == 200
+
+            # Owner lowers __public__ to viewer -> Outsider can read project but cannot create sessions.
+            pub_v = await client.put(
+                f"/v1/projects/{project_id}/factory/shares/__public__",
+                headers=_headers(OWNER),
+                json={"level": "viewer"},
+            )
+            assert pub_v.status_code == 200, pub_v.text
+            s_out_denied = await client.post(
+                "/v1/sessions",
+                headers=_headers(OUTSIDER),
+                json={"agent_id": agent_id, "project_id": project_id, "title": "Denied chat"},
+            )
+            assert s_out_denied.status_code == 403, s_out_denied.text
+
+            # Owner revokes __public__ -> project becomes private + selected members again.
+            rev = await client.delete(
+                f"/v1/projects/{project_id}/factory/shares/__public__",
+                headers=_headers(OWNER),
+            )
+            assert rev.status_code == 204, rev.text
+            assert (
+                await client.get(
+                    f"/v1/sessions?project_id={project_id}", headers=_headers(OUTSIDER)
+                )
+            ).status_code == 404
+    finally:
+        app.state.factory.close()

@@ -6259,6 +6259,7 @@ class SqlAlchemyConversationStore(ConversationStore):
         archived_only: bool = False,
         project: str | None = None,
         project_id: str | None = None,
+        project_visibility_viewer: str | None = None,
         pinned: bool = False,
         pinned_owner: str | None = None,
         title: str | None = None,
@@ -6675,6 +6676,46 @@ class SqlAlchemyConversationStore(ConversationStore):
                     with self._session("list_conversations") as meta_sess:
                         proj_member_ids = list(meta_sess.execute(proj_member_stmt).scalars())
                     stmt = stmt.where(SqlConversation.id.in_(proj_member_ids))
+                if project_visibility_viewer is not None:
+                    from omnigent.stores.conversation_store import (
+                        PROJECT_VISIBILITY_LABEL_KEY,
+                        PROJECT_VISIBILITY_PRIVATE,
+                    )
+
+                    is_private_override = (
+                        select(SqlConversationLabel.conversation_id)
+                        .where(
+                            SqlConversationLabel.workspace_id == current_workspace_id(),
+                            SqlConversationLabel.conversation_id == SqlConversation.id,
+                            SqlConversationLabel.key == PROJECT_VISIBILITY_LABEL_KEY,
+                            SqlConversationLabel.value == PROJECT_VISIBILITY_PRIVATE,
+                        )
+                        .exists()
+                    )
+                    if self._conv_engine is self._engine:
+                        has_direct_grant = (
+                            select(SqlSessionPermission.conversation_id)
+                            .where(
+                                SqlSessionPermission.workspace_id == SqlConversation.workspace_id,
+                                SqlSessionPermission.conversation_id == SqlConversation.id,
+                                SqlSessionPermission.user_id == project_visibility_viewer,
+                            )
+                            .exists()
+                        )
+                        stmt = stmt.where(or_(~is_private_override, has_direct_grant))
+                    else:
+                        with self._session("list_conversations") as meta_sess:
+                            direct_ids = list(
+                                meta_sess.execute(
+                                    select(SqlSessionPermission.conversation_id).where(
+                                        SqlSessionPermission.workspace_id == current_workspace_id(),
+                                        SqlSessionPermission.user_id == project_visibility_viewer,
+                                    )
+                                ).scalars()
+                            )
+                        stmt = stmt.where(
+                            or_(~is_private_override, SqlConversation.id.in_(direct_ids))
+                        )
             if pinned:
                 # Restrict to sessions the caller has pinned. Pins are per-user,
                 # so match the caller's own key (``omnigent.pinned.<user>``), not

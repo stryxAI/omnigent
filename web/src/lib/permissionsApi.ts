@@ -219,6 +219,9 @@ export interface ManagingAutomation {
   name: string;
 }
 
+/** Whether a session inside a project inherits the project's visibility or overrides it as private. */
+export type ProjectVisibilityMode = "inherit" | "private";
+
 /** Every grant on a session or an automation, as one list. */
 export interface GrantList<T extends ShareGrant = ShareGrant> {
   permissions: T[];
@@ -227,6 +230,12 @@ export interface GrantList<T extends ShareGrant = ShareGrant> {
    * on each run, or `null`; always `null` for an automation's own grants.
    */
   managedByAutomation: ManagingAutomation | null;
+  /** For sessions filed in a project, the project's id. */
+  projectId?: string | null;
+  /** Whether the session inherits its project's visibility or overrides it as private. */
+  projectVisibility?: ProjectVisibilityMode;
+  /** True when the caller owns the session and may toggle its project visibility override. */
+  canEditProjectVisibility?: boolean;
 }
 
 const PERMISSION_COLLECTIONS: Record<ShareTarget["kind"], string> = {
@@ -253,6 +262,9 @@ async function responseError(res: Response): Promise<Error> {
 async function listAllGrants<T extends ShareGrant>(target: ShareTarget): Promise<GrantList<T>> {
   const all: T[] = [];
   let managedByAutomation: ManagingAutomation | null = null;
+  let projectId: string | null | undefined;
+  let projectVisibility: ProjectVisibilityMode | undefined;
+  let canEditProjectVisibility: boolean | undefined;
   let after: string | null = null;
   // Each page provides the cursor for the next request.
   /* oxlint-disable no-await-in-loop */
@@ -264,13 +276,43 @@ async function listAllGrants<T extends ShareGrant>(target: ShareTarget): Promise
       permissions: T[];
       next_cursor: string | null;
       managed_by_automation?: ManagingAutomation | null;
+      project_id?: string | null;
+      project_visibility?: ProjectVisibilityMode;
+      can_edit_project_visibility?: boolean;
     };
-    if (after === null) managedByAutomation = data.managed_by_automation ?? null;
+    if (after === null) {
+      managedByAutomation = data.managed_by_automation ?? null;
+      projectId = data.project_id;
+      projectVisibility = data.project_visibility;
+      canEditProjectVisibility = data.can_edit_project_visibility;
+    }
     all.push(...data.permissions);
     after = data.next_cursor;
   } while (after !== null);
   /* oxlint-enable no-await-in-loop */
-  return { permissions: all, managedByAutomation };
+  return {
+    permissions: all,
+    managedByAutomation,
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(projectVisibility !== undefined ? { projectVisibility } : {}),
+    ...(canEditProjectVisibility !== undefined ? { canEditProjectVisibility } : {}),
+  };
+}
+
+export async function setSessionProjectVisibility(
+  sessionId: string,
+  mode: ProjectVisibilityMode,
+): Promise<{ project_visibility: ProjectVisibilityMode }> {
+  const res = await authenticatedFetch(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/permissions/project-visibility`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    },
+  );
+  if (!res.ok) throw await responseError(res);
+  return (await res.json()) as { project_visibility: ProjectVisibilityMode };
 }
 
 export async function listPermissions(sessionId: string): Promise<GrantList<Permission>> {

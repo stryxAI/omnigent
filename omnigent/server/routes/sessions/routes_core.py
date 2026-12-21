@@ -3951,6 +3951,7 @@ def register_core_routes(
                 archived_only=archived_only_param,
                 project=None if project_id is not None else project,
                 project_id=project_id,
+                project_visibility_viewer=user_id if project_id is not None else None,
                 pinned=pinned,
                 # Pins are per-user: filter to the caller's own pin key.
                 pinned_owner=user_id,

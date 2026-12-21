@@ -61,7 +61,11 @@ import { copyText } from "@/lib/clipboard";
 import { updateSession } from "@/lib/sessionsApi";
 import { getOmnigentUserSearch, type UserSuggestion } from "@/lib/host";
 import { getSessionSharePath, getShareableSessionLink } from "@/lib/shareLink";
-import { workspaceSharingBlocked } from "@/lib/permissionsApi";
+import {
+  type ProjectVisibilityMode,
+  setSessionProjectVisibility,
+  workspaceSharingBlocked,
+} from "@/lib/permissionsApi";
 import { useRebasePath } from "@/lib/routing";
 import { automationSharePath } from "@/lib/automationFromSession";
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
@@ -289,6 +293,9 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // The server names an automation only to its owner, while it replaces this
   // session's shares on each run.
   const managingAutomation = grantList?.managedByAutomation ?? null;
+  const sessionProjectId = grantList?.projectId ?? null;
+  const projectVisibility: ProjectVisibilityMode = grantList?.projectVisibility ?? "inherit";
+  const canEditProjectVisibility = grantList?.canEditProjectVisibility ?? false;
   const grant = useGrantPermission(target);
   const revoke = useRevokePermission(target);
 
@@ -304,6 +311,7 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // away, kept apart because 0 is a level too (Can use as template).
   const [selfChange, setSelfChange] = useState<{ level: number; remove?: true } | null>(null);
   const blockedNoticeId = useId();
+  const projectVisibilityHeadingId = useId();
   const generalAccessHeadingId = useId();
   const filesHeadingId = useId();
 
@@ -311,6 +319,20 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // Read from the (shared-cache) session snapshot; the toggle PATCHes it and
   // invalidates the snapshot so the rail's file surfaces appear/disappear.
   const queryClient = useQueryClient();
+  const updateProjectVisibility = useMutation({
+    mutationFn: async (mode: ProjectVisibilityMode) => {
+      if (sessionId === null) throw new Error("Not a session");
+      return await setSessionProjectVisibility(sessionId, mode);
+    },
+    onSuccess: () => {
+      void refreshPermissions();
+      void queryClient.invalidateQueries({ queryKey: ["project-sessions"] });
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    },
+    onError: (err: Error) => {
+      setError(err.message);
+    },
+  });
   const shareWorkspace = useMutation({
     // Only a session has workspace files, so `target` is that session.
     mutationFn: (next: boolean) => updateSession(target.id, { shareWorkspaceFiles: next }),
@@ -335,7 +357,11 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // Only the session's own Share dialog, or a file share allowed to, turns workspace files on.
   const mayEnableWorkspaceFiles = !filePath || enablesWorkspaceSharing;
   const shareBusy =
-    checkingPermissions || grant.isPending || revoke.isPending || shareWorkspace.isPending;
+    checkingPermissions ||
+    grant.isPending ||
+    revoke.isPending ||
+    shareWorkspace.isPending ||
+    updateProjectVisibility.isPending;
   const visibleError = error ?? (fileShareUnavailable ? sessionError?.message : null);
 
   // Where this dialog may not turn workspace files on, it rereads the session so a share made
@@ -847,6 +873,60 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
               {sessionId !== null ? "Invite" : "Grant"}
             </Button>
           </form>
+        )}
+
+        {!readOnlyShare && sessionProjectId !== null && (
+          <section
+            className="min-w-0 space-y-1.5"
+            aria-labelledby={projectVisibilityHeadingId}
+            data-testid="session-project-visibility"
+          >
+            <h3
+              id={projectVisibilityHeadingId}
+              className="text-sm font-medium text-muted-foreground"
+            >
+              Project visibility
+            </h3>
+            <div className="flex min-w-0 items-center justify-between gap-3 rounded-lg border px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-ui font-medium">
+                  {projectVisibility === "private"
+                    ? "Private (overrides project)"
+                    : "Inherits from project"}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {projectVisibility === "private"
+                    ? "Hidden from other project members — only you and people invited below have access."
+                    : "Project members inherit access to this conversation automatically."}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center">
+                <Select
+                  value={projectVisibility}
+                  onValueChange={(next) => {
+                    setError(null);
+                    const mode = next as ProjectVisibilityMode;
+                    updateProjectVisibility.mutate(mode, {
+                      onSuccess: () => {
+                        if (mode === "private" && publicGrant) {
+                          revoke.mutate(PUBLIC_USER);
+                        }
+                      },
+                    });
+                  }}
+                  disabled={isLoading || shareBusy || !canEditProjectVisibility}
+                >
+                  <SelectTrigger className="h-8 w-36" aria-label="Conversation project visibility">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="end">
+                    <SelectItem value="inherit">Inherit project</SelectItem>
+                    <SelectItem value="private">Private only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </section>
         )}
 
         {!readOnlyShare && (publicSharingEnabled || publicGrant) && (

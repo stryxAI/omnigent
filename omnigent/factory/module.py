@@ -387,8 +387,15 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
         if level is None:
             raise OmnigentError("Unknown project share level", code=ErrorCode.INVALID_INPUT)
         grantee = canonical_grantee_id(access.auth_provider, user_id)
-        if is_reserved_grantee(grantee):
+        from omnigent.server.auth import LEVEL_EDIT, RESERVED_USER_PUBLIC
+
+        if is_reserved_grantee(grantee) and grantee != RESERVED_USER_PUBLIC:
             raise OmnigentError("Name a person to share with", code=ErrorCode.INVALID_INPUT)
+        if grantee == RESERVED_USER_PUBLIC and level > LEVEL_EDIT:
+            raise OmnigentError(
+                "Workspace-wide project access supports viewer or editor only",
+                code=ErrorCode.INVALID_INPUT,
+            )
         factory = factory_for(request, caller.project.user_id)
         if caller.user_id is None:
             raise OmnigentError("Sharing needs a signed-in user", code=ErrorCode.FORBIDDEN)
@@ -398,7 +405,11 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
         return {
             "user_id": grantee,
             "level": body.level,
-            "factory_enabled": await asyncio.to_thread(factory.enabled_for, grantee),
+            "factory_enabled": (
+                True
+                if grantee == RESERVED_USER_PUBLIC
+                else await asyncio.to_thread(factory.enabled_for, grantee)
+            ),
         }
 
     @router.get("/projects/{project_id}/factory/shares")
@@ -415,6 +426,8 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
         factory = factory_for(request, caller.project.user_id)
 
         def listing() -> dict[str, Any]:
+            from omnigent.server.auth import RESERVED_USER_PUBLIC
+
             page = factory.project_grants(caller.project, after=after, limit=limit)
             return {
                 "object": "list",
@@ -423,7 +436,11 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
                         "user_id": grant.user_id,
                         "level": SHARE_LEVEL_NAMES[grant.level],
                         "granted_by": grant.granted_by,
-                        "factory_enabled": factory.enabled_for(grant.user_id),
+                        "factory_enabled": (
+                            True
+                            if grant.user_id == RESERVED_USER_PUBLIC
+                            else factory.enabled_for(grant.user_id)
+                        ),
                     }
                     for grant in page.items
                     if grant.user_id != caller.project.user_id and grant.level in SHARE_LEVEL_NAMES

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from omnigent.db.account_authority import require_active_account
 from omnigent.db.db_models import (
+    SqlConversationLabel,
     SqlConversationMetadata,
     SqlPreference,
     SqlProject,
@@ -43,6 +44,12 @@ from omnigent.factory.project_settings import (
 )
 from omnigent.factory.seen import seen_key
 from omnigent.factory.ticket_store import DELETE_BATCH
+from omnigent.server.auth import RESERVED_USER_PUBLIC
+from omnigent.stores.conversation_store import (
+    PROJECT_VISIBILITY_LABEL_KEY,
+    PROJECT_VISIBILITY_PRIVATE,
+)
+from omnigent.stores.project_store.access import LEVEL_EDIT
 from omnigent.stores.project_store.access import (
     GRANTABLE_LEVELS,
     LEVEL_MANAGE,
@@ -199,14 +206,34 @@ class SqlProjectShareProvider:
         return self._stored_level(session, project, user_id)
 
     @staticmethod
-    def _stored_level(session: Session, project: Project, user_id: str) -> int | None:
-        row = session.get(SqlProjectShare, (current_workspace_id(), project.id, user_id))
-        # MySQL may match another opaque identity under its default collation.
-        return (
-            row.level
-            if row is not None and row.user_id == user_id and row.level in GRANTABLE_LEVELS
+    def _effective_public_level(level: int | None) -> int | None:
+        """Workspace-wide project shares cap at Editor (never Manager)."""
+        if level in GRANTABLE_LEVELS:
+            return min(level, LEVEL_EDIT)
+        return None
+
+    @classmethod
+    def _stored_level(cls, session: Session, project: Project, user_id: str) -> int | None:
+        ws = current_workspace_id()
+        direct_row = session.get(SqlProjectShare, (ws, project.id, user_id))
+        direct = (
+            direct_row.level
+            if direct_row is not None
+            and direct_row.user_id == user_id
+            and direct_row.level in GRANTABLE_LEVELS
             else None
         )
+        public_row = session.get(SqlProjectShare, (ws, project.id, RESERVED_USER_PUBLIC))
+        public = (
+            cls._effective_public_level(public_row.level)
+            if public_row is not None and public_row.user_id == RESERVED_USER_PUBLIC
+            else None
+        )
+        if direct is None:
+            return public
+        if public is None:
+            return direct
+        return max(direct, public)
 
     def levels(self, project_ids: Sequence[str], user_id: str) -> dict[str, int]:
         ids = _batch(project_ids)
@@ -223,77 +250,89 @@ class SqlProjectShareProvider:
             .join(SqlProject, self._project_of_share())
             .where(
                 SqlProjectShare.workspace_id == current_workspace_id(),
-                SqlProjectShare.user_id == user_id,
+                SqlProjectShare.user_id.in_((user_id, RESERVED_USER_PUBLIC)),
                 SqlProjectShare.project_id.in_(ids),
             )
         )
+        best_by_project: dict[str, tuple[int, str | None, Any]] = {}
         with self._session("select_project_share_levels") as session:
-            rows = [
-                (project_id, level, owner_id, config)
-                for project_id, level, owner_id, config, grantee in session.execute(stmt)
-                if grantee == user_id
-            ]
+            for project_id, level, owner_id, config, grantee in session.execute(stmt):
+                if grantee == user_id:
+                    eff = level if level in GRANTABLE_LEVELS else None
+                elif grantee == RESERVED_USER_PUBLIC:
+                    eff = self._effective_public_level(level)
+                else:
+                    eff = None
+                if eff is None:
+                    continue
+                prev = best_by_project.get(project_id)
+                if prev is None or eff > prev[0]:
+                    best_by_project[project_id] = (eff, owner_id, config)
         turned_on = self._settings.projects_turned_on(
-            {project_id: decode_config(config) for project_id, _, _, config in rows}
+            {project_id: decode_config(config) for project_id, (_, _, config) in best_by_project.items()}
         )
         return {
             project_id: level
-            for project_id, stored, owner_id, config in rows
+            for project_id, (stored, owner_id, _config) in best_by_project.items()
             if (level := _granted(stored, owner_id, user_id, project_id in turned_on)) is not None
         }
 
     def shared_with_me(self, user_id: str, *, after: str | None, limit: int) -> Page[str]:
-        """Projects shared with *user_id* by id, served by ``ix_project_shares_user``.
-
-        A page can hold fewer than *limit* ids, since grants that don't apply are
-        skipped, including collation-only user matches. Keep reading while ``next_cursor`` is set.
-        """
+        """Projects shared with *user_id* directly or workspace-wide (``__public__``)."""
         limit = _page_limit(limit)
-        stmt = select(
-            SqlProjectShare.project_id,
-            SqlProjectShare.level,
-            SqlProjectShare.user_id,
-        ).where(
-            SqlProjectShare.workspace_id == current_workspace_id(),
-            SqlProjectShare.user_id == user_id,
+        stmt = (
+            select(
+                SqlProjectShare.project_id,
+                SqlProjectShare.level,
+                SqlProjectShare.user_id,
+                SqlProject.user_id,
+                SqlProject.config,
+            )
+            .join(SqlProject, self._project_of_share())
+            .where(
+                SqlProjectShare.workspace_id == current_workspace_id(),
+                SqlProjectShare.user_id.in_((user_id, RESERVED_USER_PUBLIC)),
+                SqlProject.user_id != user_id,
+            )
         )
         if after is not None:
             cursor = parse_id(after)
             if cursor is None:
                 raise ValueError("malformed cursor")
             stmt = stmt.where(SqlProjectShare.project_id > cursor)
-        stmt = stmt.order_by(SqlProjectShare.project_id).limit(limit + 1)
+        # Fetch enough rows to dedupe projects that carry both direct + __public__ shares.
+        stmt = stmt.order_by(SqlProjectShare.project_id).limit((limit + 1) * 2)
         with self._session("list_projects_shared_with_user") as session:
             rows = session.execute(stmt).all()
-            page = rows[:limit]
-            exact = [
-                (project_id, level) for project_id, level, grantee in page if grantee == user_id
-            ]
-            projects = (
-                {
-                    project_id: (owner_id, config)
-                    for project_id, owner_id, config in session.execute(
-                        select(SqlProject.id, SqlProject.user_id, SqlProject.config).where(
-                            SqlProject.workspace_id == current_workspace_id(),
-                            SqlProject.id.in_([project_id for project_id, _ in exact]),
-                        )
-                    )
-                }
-                if exact
-                else {}
-            )
+        ordered_ids: list[str] = []
+        best: dict[str, tuple[int, str | None, Any]] = {}
+        for project_id, level, grantee, owner_id, config in rows:
+            if grantee == user_id:
+                eff = level if level in GRANTABLE_LEVELS else None
+            elif grantee == RESERVED_USER_PUBLIC:
+                eff = self._effective_public_level(level)
+            else:
+                eff = None
+            if eff is None:
+                continue
+            if project_id not in best:
+                ordered_ids.append(project_id)
+                best[project_id] = (eff, owner_id, config)
+            elif eff > best[project_id][0]:
+                best[project_id] = (eff, owner_id, config)
+        has_more = len(ordered_ids) > limit
+        page_ids = ordered_ids[:limit]
         turned_on = self._settings.projects_turned_on(
-            {project_id: decode_config(config) for project_id, (_, config) in projects.items()}
+            {project_id: decode_config(best[project_id][2]) for project_id in page_ids}
         )
         return Page(
             [
                 project_id
-                for project_id, stored in exact
-                if project_id in projects
-                and _granted(stored, projects[project_id][0], user_id, project_id in turned_on)
+                for project_id in page_ids
+                if _granted(best[project_id][0], best[project_id][1], user_id, project_id in turned_on)
                 is not None
             ],
-            page[-1][0] if len(rows) > limit else None,
+            page_ids[-1] if has_more and page_ids else None,
         )
 
     def grants(self, project: Project, *, after: str | None, limit: int) -> Page[Grant]:
@@ -393,11 +432,16 @@ class SqlProjectShareProvider:
         run_write_transaction(self._session_immediate, "revoke_project_share", write)
 
     def session_levels(self, user_id: str, session_ids: Sequence[str]) -> dict[str, int]:
-        """Levels on sessions filed in projects that have turned Factory on."""
+        """Levels on sessions filed in projects that have turned Factory on.
+
+        Honors both per-user and workspace-wide (``__public__``) project grants,
+        and excludes sessions explicitly overridden to ``private`` visibility.
+        """
         ids = _batch(session_ids)
         if not ids:
             return {}
         metadata = SqlConversationMetadata
+        ws = current_workspace_id()
         stmt = (
             select(
                 metadata.id,
@@ -419,29 +463,46 @@ class SqlProjectShareProvider:
                 and_(
                     SqlProjectShare.workspace_id == metadata.workspace_id,
                     SqlProjectShare.project_id == metadata.project_id,
-                    SqlProjectShare.user_id == user_id,
+                    SqlProjectShare.user_id.in_((user_id, RESERVED_USER_PUBLIC)),
                 ),
             )
-            .where(metadata.workspace_id == current_workspace_id(), metadata.id.in_(ids))
+            .where(metadata.workspace_id == ws, metadata.id.in_(ids))
+        )
+        private_stmt = select(SqlConversationLabel.conversation_id).where(
+            SqlConversationLabel.workspace_id == ws,
+            SqlConversationLabel.conversation_id.in_(ids),
+            SqlConversationLabel.key == PROJECT_VISIBILITY_LABEL_KEY,
+            SqlConversationLabel.value == PROJECT_VISIBILITY_PRIVATE,
         )
         with self._session("select_project_session_levels") as session:
             rows = session.execute(stmt).all()
+            private_ids = set(session.execute(private_stmt).scalars())
         turned_on = self._settings.projects_turned_on(
             {project_id: decode_config(config) for _, project_id, _, config, _, _ in rows}
         )
         levels: dict[str, int] = {}
         for session_id, project_id, owner_id, _config, stored, grantee in rows:
+            if session_id in private_ids:
+                continue
             if owner_id == user_id:
                 project_level = LEVEL_MANAGE if project_id in turned_on else None
             else:
+                if grantee == user_id:
+                    eff_stored = stored if stored in GRANTABLE_LEVELS else None
+                elif grantee == RESERVED_USER_PUBLIC:
+                    eff_stored = self._effective_public_level(stored)
+                else:
+                    eff_stored = None
                 project_level = _granted(
-                    stored if grantee == user_id else None,
+                    eff_stored,
                     owner_id,
                     user_id,
                     project_id in turned_on,
                 )
             if (level := session_level_via_project(project_level)) is not None:
-                levels[session_id] = level
+                prev = levels.get(session_id)
+                if prev is None or level > prev:
+                    levels[session_id] = level
         return levels
 
     def on_project_created(self, project: Project) -> None:

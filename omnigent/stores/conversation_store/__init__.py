@@ -369,6 +369,9 @@ FACTORY_STOPPED_BY_LABEL_KEY = "omnigent.factory.stopped_by"
 ROLE_APPROVAL_REQUIRED_LABEL_KEY = "omnigent.role_approval_required"
 # Server-owned: the token count a Factory role session auto-compacts at, e.g. "250000".
 AUTO_COMPACT_WINDOW_LABEL_KEY = "omnigent.auto_compact_window"
+# Server-owned: per-session opt-out from shared project visibility ("private").
+PROJECT_VISIBILITY_LABEL_KEY = "omnigent.project_visibility"
+PROJECT_VISIBILITY_PRIVATE = "private"
 FAMILY_PIN_LABEL_PREFIX = "omnigent.family_pinned."
 MAX_SESSION_FAMILY_MEMBERS = 100
 
@@ -1583,6 +1586,7 @@ class ConversationStore(ABC):
         archived_only: bool = False,
         project: str | None = None,
         project_id: str | None = None,
+        project_visibility_viewer: str | None = None,
         pinned: bool = False,
         pinned_owner: str | None = None,
         title: str | None = None,

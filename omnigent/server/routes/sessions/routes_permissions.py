@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from fastapi import (
     APIRouter,
@@ -11,6 +11,7 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import Response
+from pydantic import BaseModel
 
 from omnigent.db.account_authority import target_account_scope
 from omnigent.debug_logging import add_audit_attrs
@@ -90,6 +91,13 @@ class _PermissionListResponse(TypedDict):
     next_cursor: str | None
     # The caller's automation that overwrites this session's sharing on each run.
     managed_by_automation: _ManagingAutomation | None
+    project_id: str | None
+    project_visibility: Literal["inherit", "private"]
+    can_edit_project_visibility: bool
+
+
+class _ProjectVisibilityRequest(BaseModel):
+    mode: Literal["inherit", "private"]
 
 
 def _session_workspace(conversation_store: ConversationStore, session_id: str) -> str | None:
@@ -363,6 +371,22 @@ def register_permissions_routes(
             # The marker only informs the share dialog; the grants list must still load.
             _logger.exception("could not find the automation managing session %s", session_id)
             managing = None
+        from omnigent.stores.conversation_store import (
+            PROJECT_VISIBILITY_LABEL_KEY,
+            PROJECT_VISIBILITY_PRIVATE,
+        )
+
+        conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+        is_owner = user_id is None
+        if not is_owner and user_id is not None:
+            caller_grant = await asyncio.to_thread(permission_store.get, user_id, session_id)
+            is_owner = caller_grant is not None and caller_grant.level == LEVEL_OWNER
+        project_visibility: Literal["inherit", "private"] = (
+            "private"
+            if conv is not None
+            and (conv.labels or {}).get(PROJECT_VISIBILITY_LABEL_KEY) == PROJECT_VISIBILITY_PRIVATE
+            else "inherit"
+        )
         return {
             "permissions": [
                 PermissionObject(
@@ -376,7 +400,47 @@ def register_permissions_routes(
             "managed_by_automation": (
                 {"id": managing.id, "name": managing.name} if managing is not None else None
             ),
+            "project_id": conv.project_id if conv is not None else None,
+            "project_visibility": project_visibility,
+            "can_edit_project_visibility": is_owner,
         }
+
+    @router.put(
+        "/sessions/{session_id}/permissions/project-visibility",
+        response_model=None,
+    )
+    async def set_project_visibility(
+        request: Request,
+        session_id: str,
+        body: _ProjectVisibilityRequest,
+    ) -> dict[str, str]:
+        """Set whether a conversation inherits its project's visibility or overrides it as private.
+
+        Owner-only so shared project members cannot lift a private override.
+        """
+        from omnigent.stores.conversation_store import (
+            PROJECT_VISIBILITY_LABEL_KEY,
+            PROJECT_VISIBILITY_PRIVATE,
+        )
+
+        user_id = _require_user(request, auth_provider)
+        await _require_access(
+            user_id, session_id, LEVEL_OWNER, permission_store, conversation_store
+        )
+        if body.mode == "private":
+            await asyncio.to_thread(
+                conversation_store.set_labels,
+                session_id,
+                {PROJECT_VISIBILITY_LABEL_KEY: PROJECT_VISIBILITY_PRIVATE},
+            )
+        else:
+            await asyncio.to_thread(
+                conversation_store.delete_label,
+                session_id,
+                PROJECT_VISIBILITY_LABEL_KEY,
+            )
+        add_audit_attrs(project_visibility=body.mode)
+        return {"project_visibility": body.mode}
 
 
 def _policy_type(spec: PolicySpec) -> str:
