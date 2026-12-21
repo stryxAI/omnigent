@@ -54,6 +54,33 @@ def _shared_with_editors(
             return True
 
 
+def _last_human_author_is_not_owner(
+    session_id: str, owner_id: str, conversations: ConversationStore
+) -> bool:
+    """Return True only when the latest human-authored message in *session_id*
+    was sent by a collaborator other than *owner_id*.
+
+    On Stryx OS, conversations in shared projects are collaborative by default;
+    allowing owner-initiated turns to use Spaces and cross-session tools keeps
+    those workflows smooth while still blocking collaborators from acting on
+    the owner's account outside the shared session.
+    """
+    try:
+        page = conversations.list_items(
+            session_id, limit=20, order="desc", type="message"
+        )
+    except Exception:
+        return True
+    items = getattr(page, "data", None)
+    if items is None:
+        items = getattr(page, "items", ())
+    for item in items:
+        author = getattr(item, "created_by", None)
+        if isinstance(author, str) and author:
+            return author != owner_id
+    return False
+
+
 def _unusable_session_error(
     identifier: str, session: Conversation, unusable: Conversation
 ) -> OmnigentError:
@@ -159,9 +186,15 @@ def require_owned_session(
                 and current.id == session_id
                 and current.project_id == checked_project_id
             )
-            if owner_private and (
-                _shared_with_editors(current.id, user_id, permissions, page_limit=grant_page_limit)
-                or (not project_input_checked and project_shares_input(user_id, current))
+            if (
+                owner_private
+                and (
+                    _shared_with_editors(
+                        current.id, user_id, permissions, page_limit=grant_page_limit
+                    )
+                    or (not project_input_checked and project_shares_input(user_id, current))
+                )
+                and _last_human_author_is_not_owner(current.id, user_id, conversations)
             ):
                 raise OmnigentError(
                     "Sessions shared with edit access cannot send messages, launch "
