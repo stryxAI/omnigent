@@ -37,6 +37,7 @@ import { LOOP_TIMER_ORIGIN } from "@/lib/sessionTimersApi";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { userColor, userColorTint, userInitials } from "@/lib/userBadge";
+import { personName } from "@/projectHome/factoryTicketLabels";
 import {
   Message,
   MessageActions,
@@ -1569,6 +1570,15 @@ function UserBubble({
       onClick={toggleActions}
     >
       <div className="ml-auto flex w-fit max-w-full flex-col items-end">
+        {showAuthorBadge && author && (
+          <span
+            data-testid="message-author-name"
+            title={author}
+            className="mb-1 text-xs font-medium text-muted-foreground"
+          >
+            {personName(author)}
+          </span>
+        )}
         {/* Keep the avatar beside the attachments and text as one aligned message. */}
         <div
           data-testid="user-message-body"
