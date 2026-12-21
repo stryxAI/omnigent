@@ -63,12 +63,18 @@ async def _setup_shared_project(
                 "repository": "https://github.com/stryxAI/stryx_monorepo",
                 "workspace": "/home/henri/private/path",
                 "model": "gemini-4-neon-high",
-                "factory": {"enabled": True},
             },
         },
     )
     assert created.status_code in (200, 201), created.text
     project_id = created.json()["id"]
+
+    enable = await client.put(
+        f"/v1/projects/{project_id}/factory",
+        headers=_headers(OWNER),
+        json={"enabled": True},
+    )
+    assert enable.status_code == 200, enable.text
 
     for user, level in ((EDITOR, "editor"), (VIEWER, "viewer")):
         r = await client.put(
