@@ -1492,6 +1492,8 @@ async def _resolve_github_email(
         payload = _response_json(emails_resp)
         if not isinstance(payload, list):
             return None
+        import os
+
         preferred_domain = os.environ.get("OMNIGENT_GITHUB_PREFERRED_DOMAIN", "").strip().lower()
         if preferred_domain:
             suffix = preferred_domain if preferred_domain.startswith("@") else f"@{preferred_domain}"
