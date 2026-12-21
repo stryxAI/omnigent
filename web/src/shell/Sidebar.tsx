@@ -42,6 +42,7 @@ import { useSessionRowQuickActions } from "@/lib/sessionRowQuickActionsPreferenc
 import { useNestedAgentsPlacement } from "@/lib/nestedAgentsPlacementPreferences";
 import { FactoryAvatar } from "@/projectHome/FactoryAvatar";
 import { apiRoleId, personName } from "@/projectHome/factoryTicketLabels";
+import { StryxOwlIcon } from "@/components/icons/StryxOwlIcon";
 import { canEditBoard, LEAD_IDENTITY_ID } from "@/lib/factoryApi";
 import {
   useFactorySessionRole,
@@ -185,7 +186,6 @@ import {
   useRebasePath,
 } from "@/lib/routing";
 import { SidebarHeaderActions, SidebarSearchButton } from "./SidebarHeaderActions";
-import omnigentWordmark from "@/assets/omnigent-wordmark.svg";
 import { Button } from "@/components/ui/button";
 import { OmniGlassSurface } from "@/components/OmniGlassSurface";
 import {
@@ -1984,17 +1984,21 @@ function SidebarImpl({
                 componentId="sidebar.home"
                 className="sidebar-brand rounded-none transition-opacity duration-200 ease-[var(--ease-otto)] hover:opacity-70"
               >
-                {branding.app_name ? (
-                  <span className="text-[15px] font-semibold tracking-tight">
+                {branding.app_name && branding.app_name !== "Stryx OS" ? (
+                  <span className="inline-flex items-center gap-2 text-[15px] font-semibold tracking-tight">
+                    <StryxOwlIcon className="h-4 w-auto shrink-0" aria-hidden />
                     {branding.app_name}
                   </span>
                 ) : (
-                  <img
-                    src={omnigentWordmark}
-                    alt="Omnigent"
+                  <span
                     data-testid="sidebar-wordmark"
-                    className="h-[15px] w-auto shrink-0 translate-y-px max-md:h-[18px] dark:invert"
-                  />
+                    className="inline-flex items-center gap-2 text-[15px] font-bold tracking-[0.06em] uppercase"
+                  >
+                    <StryxOwlIcon className="h-[18px] w-auto shrink-0" aria-hidden />
+                    <span>
+                      STRYX <span className="text-brand-accent">OS</span>
+                    </span>
+                  </span>
                 )}
               </Link>
               {isMacElectronShell() && (

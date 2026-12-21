@@ -24,10 +24,10 @@ export interface CustomTheme {
 
 export const DEFAULT_CUSTOM_THEME: CustomTheme = {
   basePalette: "omni",
-  accent: "#df3c85",
-  darkAccent: "#df3c85",
-  tint: "#ffffff",
-  darkTint: "#0e0b19",
+  accent: "#e00010",
+  darkAccent: "#e00010",
+  tint: "#f5f4f8",
+  darkTint: "#100028",
   contrast: 50,
   translucentSidebar: false,
 };

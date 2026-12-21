@@ -14,10 +14,10 @@
     <base href="/" />
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
-    <meta name="theme-color" content="#0d1218" />
+    <meta name="theme-color" content="#100028" />
     <link rel="apple-touch-icon" href="%BASE_URL%apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Omnigent</title>
+    <title>Stryx OS</title>
     <style>
       #boot-loading {
         position: fixed;
@@ -49,11 +49,11 @@
         /* The canvas matches the splash until the theme provider sets .light or .dark. */
         html:not(.light, .dark),
         html:not(.light, .dark) body {
-          background: #0d1218;
+          background: #100028;
         }
         #boot-loading {
-          background: #0d1218;
-          color: #92a4b3;
+          background: #100028;
+          color: #b8b3c4;
         }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -83,7 +83,7 @@
   <body>
     <div id="root">
       <div id="boot-loading" role="status" aria-busy="true">
-        <span aria-hidden="true"></span>Loading Omnigent…
+        <span aria-hidden="true"></span>Loading Stryx OS…
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
