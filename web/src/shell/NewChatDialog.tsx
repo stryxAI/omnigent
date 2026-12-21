@@ -7416,8 +7416,12 @@ function NewChatLandingContent({
                 ? (CODEX_NATIVE_APPROVAL_MODES.find((m) => m.value === approvalMode)?.args ?? [])
                 : agentSupportsCursorMode && cursorExecMode !== CURSOR_NATIVE_DEFAULT_EXEC_MODE
                   ? (CURSOR_NATIVE_EXEC_MODES.find((m) => m.value === cursorExecMode)?.args ?? [])
-                  : agentSupportsAgySkip && agySkipMode !== AGY_NATIVE_DEFAULT_SKIP_MODE
-                    ? (AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.args ?? [])
+                  : agentSupportsAgySkip
+                    ? (() => {
+                        const args =
+                          AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.args ?? [];
+                        return args.length > 0 ? args : undefined;
+                      })()
                     : agentSupportsDevinPermission &&
                         devinPermissionMode !== DEVIN_NATIVE_DEFAULT_PERMISSION_MODE
                       ? (DEVIN_NATIVE_PERMISSION_MODES.find((m) => m.value === devinPermissionMode)

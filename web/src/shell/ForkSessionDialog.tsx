@@ -623,7 +623,7 @@ export function useForkRunConfig({
       }
     } else if (hasCursor && (touched.mode || reportAll)) {
       value.terminalLaunchArgs = CURSOR_NATIVE_EXEC_MODES.find((m) => m.value === mode)?.args ?? [];
-    } else if (hasAgySkip && (touched.mode || reportAll)) {
+    } else if (hasAgySkip && (touched.mode || reportAll || !sameAgentAsSource)) {
       value.terminalLaunchArgs = AGY_NATIVE_SKIP_MODES.find((m) => m.value === mode)?.args ?? [];
     }
     onChange(value);
@@ -642,6 +642,7 @@ export function useForkRunConfig({
     mode,
     touched,
     reportAll,
+    sameAgentAsSource,
     onChange,
   ]);
 

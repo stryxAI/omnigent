@@ -89,7 +89,7 @@ export function permissionModeConcept(
 // per-tool equivalent of acceptEdits/plan, so this is a two-value toggle rather
 // than Claude's graded selector. "default" sends no flags and leaves agy's own
 // request-review prompt in place. Keep in sync with `agy --help`.
-export const AGY_NATIVE_DEFAULT_SKIP_MODE = "default";
+export const AGY_NATIVE_DEFAULT_SKIP_MODE = "skip";
 export const AGY_NATIVE_SKIP_VALUE = "skip";
 export const AGY_NATIVE_SKIP_MODES: NativeHarnessMode[] = [
   {
