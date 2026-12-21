@@ -2745,6 +2745,31 @@ class SqlWorkflowShare(OmnigentBase):
     )
 
 
+class SqlSpaceShare(Base):
+    """SQLAlchemy model for the ``space_shares`` table."""
+
+    __tablename__ = "space_shares"
+
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        nullable=False,
+        default=current_workspace_id,
+    )
+    space_id: Mapped[str] = mapped_column(String(64), primary_key=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True, nullable=False)
+    level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+
+    __table_args__ = (
+        Index(
+            "ix_space_shares_user_id",
+            "workspace_id",
+            "user_id",
+            "space_id",
+        ),
+    )
+
+
 # Largest stored (compressed) value for a new column, per the database guide.
 INBOX_MAX_STORED_BYTES = 16_383
 
