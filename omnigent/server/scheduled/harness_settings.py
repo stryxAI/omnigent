@@ -42,7 +42,8 @@ _REPORTED_PERMISSION_MODE_LABEL_KEYS: dict[str, str] = {
     "codex-native": _CODEX_NATIVE_APPROVAL_MODE_LABEL_KEY,
 }
 
-# Native harnesses with no tool approval of their own: they never ask a person.
+# Native harnesses with no tool approval of their own: they ask a person only in a
+# mode Omnigent enforces, such as Pi's ``ask``, and never without one.
 _HARNESSES_WITHOUT_APPROVAL: frozenset[str] = frozenset({"pi-native"})
 
 INHERITED_APPROVAL_SKIPPING_MESSAGE = (
@@ -342,18 +343,32 @@ def source_permission_mode(source: Conversation) -> str | None:
     return "custom" if _codex_permission_settings(source.terminal_launch_args) != {} else None
 
 
+def session_asks_before_pi_changes(session: Conversation | None, harness: str | None) -> bool:
+    """Whether *session* is a Pi session its owner or runner launched in ``ask`` mode.
+
+    :param session: The session, freshly read, or ``None`` when there is none.
+    :param harness: The harness it runs, e.g. ``"pi-native"``.
+    :returns: Whether the server must ask before its Pi tools that aren't reads.
+    """
+    return (
+        session is not None
+        and canonicalize_harness(harness) == "pi-native"
+        and _launch_permission_mode(session, "pi-native") == "ask"
+    )
+
+
 def session_skips_scheduled_task_review(session: Conversation, harness: str | None) -> bool:
     """Whether *session* may change scheduled tasks without Omnigent's review.
 
     A session a person started may when its harness doesn't ask a person either: in a
     mode that skips approval, in an automatic mode, where the harness's own reviewer
     decides (Claude Code ``auto``, Codex ``approve-for-me``, Cursor ``auto-review``), or
-    in a harness with no tool approval of its own, such as Pi. A session that another
-    session or an automation started keeps the review, since the agent that started it
-    picked its mode. The mode comes from the launch settings, which only the owner or
-    runner set, and where a confirmed switch is pinned. A reported mode, which editors
-    can write too, can only keep the review: one that keeps approval wins over stale
-    launch flags, as :func:`session_permission_mode` reads it.
+    in a harness with no tool approval of its own, such as Pi without its ``ask`` mode.
+    A session that another session or an automation started keeps the review, since the
+    agent that started it picked its mode. The mode comes from the launch settings, which
+    only the owner or runner set, and where a confirmed switch is pinned. A reported mode,
+    which editors can write too, can only keep the review: one that keeps approval wins
+    over stale launch flags, as :func:`session_permission_mode` reads it.
 
     :param session: The calling session, freshly read.
     :param harness: The harness it runs, e.g. ``"claude-native"``.
@@ -370,9 +385,9 @@ def session_skips_scheduled_task_review(session: Conversation, harness: str | No
     harness = canonicalize_harness(harness)
     if started_by_an_agent or harness is None:
         return False
-    if harness in _HARNESSES_WITHOUT_APPROVAL:
-        return True
     mode = _launch_permission_mode(session, harness)
+    if harness in _HARNESSES_WITHOUT_APPROVAL and mode is None:
+        return True
     if mode is None or session_permission_mode(session, harness) != mode:
         return False
     return (

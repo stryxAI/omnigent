@@ -23,5 +23,20 @@ describe("fetchHarnessCatalog", () => {
     const catalog = await fetchHarnessCatalog();
 
     expect(catalog.fileMentionHarnesses).toEqual(new Set(["claude-sdk"]));
+    // A server that declares no role modes offers none.
+    expect(catalog.factoryRoleModes).toEqual({});
+  });
+
+  it("reads each native harness's declared Factory role mode", async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(
+      Response.json({
+        data: [],
+        factory_role_modes: { "claude-native": "default", "pi-native": "ask", bad: 1 },
+      }),
+    );
+
+    const catalog = await fetchHarnessCatalog();
+
+    expect(catalog.factoryRoleModes).toEqual({ "claude-native": "default", "pi-native": "ask" });
   });
 });

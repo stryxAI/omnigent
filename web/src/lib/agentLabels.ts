@@ -59,6 +59,8 @@ interface HarnessCatalogWire {
   // Setup steps keyed by EVERY harness spelling a session may declare (native
   // wrappers + installable non-picker ids), not just the picker rows in `data`.
   setup_steps?: Record<string, SetupStepWire[]>;
+  // Each native harness's default Factory role mode, keyed by spelling like setup_steps.
+  factory_role_modes?: Record<string, string>;
 }
 
 export interface HarnessCatalog {
@@ -72,6 +74,8 @@ export interface HarnessCatalog {
   effortFamilies: Record<string, string>;
   /** ids the server declares ``workspace_file_mentions`` for. */
   fileMentionHarnesses: ReadonlySet<string>;
+  /** native harness → its default Factory role mode, e.g. ``pi-native`` → ``ask``. */
+  factoryRoleModes: Readonly<Record<string, string>>;
 }
 
 /** Pull each row's declared effort family; rows without one are skipped. */
@@ -103,12 +107,17 @@ export async function fetchHarnessCatalog(): Promise<HarnessCatalog> {
   // so the dialog resolves whatever harness the session declares.
   const setupSteps =
     body.setup_steps && typeof body.setup_steps === "object" ? body.setup_steps : {};
+  const factoryRoleModes: Record<string, string> = {};
+  for (const [harness, mode] of Object.entries(body.factory_role_modes ?? {})) {
+    if (typeof mode === "string") factoryRoleModes[harness] = mode;
+  }
   return {
     labels,
     setupSteps,
     acpHarnesses,
     effortFamilies: effortFamiliesFromCatalog(body.data ?? []),
     fileMentionHarnesses,
+    factoryRoleModes,
   };
 }
 
@@ -212,6 +221,16 @@ const NO_FILE_MENTION_HARNESSES: ReadonlySet<string> = new Set<string>();
  */
 export function useFileMentionHarnesses(enabled = true): ReadonlySet<string> {
   return useHarnessCatalog((c) => c.fileMentionHarnesses, NO_FILE_MENTION_HARNESSES, enabled);
+}
+
+const NO_FACTORY_ROLE_MODES: Readonly<Record<string, string>> = {};
+
+/**
+ * Native harness → the default mode its Factory roles launch in, as the server
+ * declares it. Empty until the catalog loads, and on a server that declares none.
+ */
+export function useFactoryRoleModes(enabled = true): Readonly<Record<string, string>> {
+  return useHarnessCatalog((c) => c.factoryRoleModes, NO_FACTORY_ROLE_MODES, enabled);
 }
 
 const NO_EFFORT_FAMILIES: Record<string, string> = {};

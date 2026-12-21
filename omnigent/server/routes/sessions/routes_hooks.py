@@ -46,6 +46,7 @@ from omnigent.runtime.agent_cache import AgentCache
 from omnigent.runtime.caps import RuntimeCaps
 from omnigent.runtime.policies.approval import _ELICITATION_MODE
 from omnigent.runtime.policies.builder import (
+    ASK_BEFORE_PI_CHANGES_POLICY,
     any_policies_apply,
     build_policy_engine,
     policy_specs_cache_age,
@@ -396,6 +397,21 @@ async def _write_policy_state_serialized(
     :param args: Positional arguments for ``write``.
     """
     await _build_policy_engine_serialized(session_id, write, *args)
+
+
+def _pi_ask_ack(phase: Phase, engine: PolicyEngine) -> dict[str, str]:
+    """Tell a Pi ``ask`` session's extension that this server asked before its tool.
+
+    Its extension blocks a tool that isn't a read when an ALLOW lacks this, as from
+    a server that doesn't know the mode.
+
+    :param phase: The evaluated phase.
+    :param engine: The engine that decided it.
+    :returns: ``{"permission_mode": "ask"}`` when the engine holds the Pi guard, else ``{}``.
+    """
+    if phase == Phase.TOOL_CALL and engine.spec_for(ASK_BEFORE_PI_CHANGES_POLICY) is not None:
+        return {"permission_mode": "ask"}
+    return {}
 
 
 def _no_policy_allow_body(
@@ -1357,6 +1373,7 @@ def register_hooks_routes(
             # spec inside this bundle; without the row the check would
             # fast-path skip a bundle whose only policies are child-declared.
             conversation=conv,
+            native_tool_hook=True,
         ):
             return Response(
                 content=json.dumps(
@@ -1402,6 +1419,7 @@ def register_hooks_routes(
                 policy_store=get_policy_store(),
                 server_llm=_caps.llm,
                 host_connection=_host_conn,
+                native_tool_hook=True,
             )
 
         # The build makes several synchronous store reads.
@@ -1524,7 +1542,7 @@ def register_hooks_routes(
                                 media_type="application/json",
                             )
                         approval_body: dict[str, Any] = (
-                            {"result": "POLICY_ACTION_ALLOW"}
+                            {"result": "POLICY_ACTION_ALLOW", **_pi_ask_ack(phase, engine)}
                             if approved
                             else {
                                 "result": "POLICY_ACTION_DENY",
@@ -1554,6 +1572,7 @@ def register_hooks_routes(
 
         resp_body: dict[str, Any] = {
             "result": _PHASE_TO_PROTO_ACTION.get(result.action, "POLICY_ACTION_UNSPECIFIED"),
+            **_pi_ask_ack(phase, engine),
         }
         if result.action == PolicyAction.DENY:
             resp_body["reason"] = result.denial_reason

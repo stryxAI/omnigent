@@ -145,6 +145,10 @@ class HarnessCapabilities:
         ``[Attached: <path>]`` marker in a user message with its own file tools.
         Enables the web composer's ``@``-file mentions and the file viewer's
         "Attach to agent" action. ``None`` makes no claim.
+    :param factory_role_mode: The permission mode a Factory role's native session
+        launches in by default, e.g. ``"ask"`` for Pi; ``None`` when the harness has
+        none. It describes native launches only: a harness that isn't native, such as
+        ``claude-sdk``, takes no launch mode and can still run a role.
     """
 
     integration_mode: IntegrationMode
@@ -165,6 +169,7 @@ class HarnessCapabilities:
     shell_tool_prompt: str | None = None
     instruction_delivery: InstructionDelivery = InstructionDelivery.UNKNOWN
     workspace_file_mentions: bool | None = None
+    factory_role_mode: str | None = None
 
     def as_dict(self) -> dict[str, str | bool | None]:
         """Return a JSON-serializable view for the ``/v1/harnesses`` catalog."""
@@ -187,4 +192,5 @@ class HarnessCapabilities:
             "shell_tool_prompt": self.shell_tool_prompt,
             "instruction_delivery": self.instruction_delivery.value,
             "workspace_file_mentions": self.workspace_file_mentions,
+            "factory_role_mode": self.factory_role_mode,
         }
