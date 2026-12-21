@@ -974,6 +974,10 @@ def build_job_manifest(
             "name": HOST_TOKEN_ENV_VAR,
             "valueFrom": {"secretKeyRef": {"name": token_secret_name, "key": HOST_TOKEN_ENV_VAR}},
         },
+        {
+            "name": "POD_IP",
+            "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}},
+        },
     ]
     host_env.extend({"name": name, "value": value} for name, value in env_literals.items())
 
