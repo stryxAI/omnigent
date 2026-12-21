@@ -4,7 +4,6 @@
 
 import { toast } from "sonner";
 
-import { isNativeShell } from "./nativeBridge";
 import { isSessionWindow } from "./sessionWindow";
 
 /** Loopback ports the desktop app may listen on, tried in order. Mirrors the app's own list. */
@@ -164,13 +163,9 @@ function workspaceSelector(): { pageUrl?: string } {
   return { pageUrl: `${window.location.origin}/?${new URLSearchParams({ o: workspace })}` };
 }
 
-function isMobileBrowser(): boolean {
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-}
-
-/** Whether this page can hand over at all: an ordinary browser on a desktop. */
+/** Disabled in Stryx OS web-only deployment (no Omnigent Electron desktop app). */
 export function desktopAppHandoffSupported(): boolean {
-  return !isNativeShell() && !isMobileBrowser();
+  return false;
 }
 
 /** True while a hand-off is being decided, so a repeated call can't ask twice. */
