@@ -419,6 +419,7 @@ import { useNativeServerSwitcherForMainSurface } from "@/hooks/useNativeServerSw
 import type { WorkspaceFile } from "@/hooks/useWorkspaceChangedFiles";
 import type { Conversation } from "@/hooks/useConversations";
 import type { NativeModelOption } from "@/lib/types";
+import { ANTIGRAVITY_MODEL_OPTIONS, antigravityEffortLevelsForModel, resolveAntigravityLaunchModel } from "@/lib/antigravityModels";
 import { codexEffortLevelsForModel } from "@/lib/codexNativeModels";
 import {
   currentFusionCombo,
@@ -4489,7 +4490,26 @@ function NewChatLandingContent({
     if (supportsAgySkipPermissions) {
       const skipValue =
         AGY_NATIVE_SKIP_MODES.find((m) => m.value === agySkipMode)?.label ?? agySkipMode;
-      return [{ label: "Permission mode", value: skipValue }, ...routingRow];
+      const pickedAgyRow = ANTIGRAVITY_MODEL_OPTIONS.find((m) => m.id === pickedModel);
+      const modelRows = [
+        {
+          label: "Model",
+          value: visibleModelLabel(
+            pickedAgyRow
+              ? nativeModelLabel(pickedAgyRow)
+              : defaultModelLabel(ANTIGRAVITY_MODEL_OPTIONS),
+          ),
+        },
+      ];
+      const effortRows = pickedEffort
+        ? [{ label: "Effort", value: normalizeEffortLabel(pickedEffort) }]
+        : [];
+      return [
+        ...modelRows,
+        ...effortRows,
+        { label: "Permission mode", value: skipValue },
+        ...routingRow,
+      ];
     }
     if (supportsDevinPermission) {
       const devinValue =
@@ -4553,9 +4573,11 @@ function NewChatLandingContent({
           ? piModelOptions
           : selectedNativeHarness === "cursor-native"
             ? cursorModelOptions
-            : selectedNativeHarness === "codex-native"
-              ? codexModelOptions
-              : [];
+            : selectedNativeHarness === "antigravity-native"
+              ? ANTIGRAVITY_MODEL_OPTIONS
+              : selectedNativeHarness === "codex-native"
+                ? codexModelOptions
+                : [];
   const pickerModelsLoading =
     sandboxCatalogPending ||
     (!sandboxSelected &&
@@ -4763,11 +4785,15 @@ function NewChatLandingContent({
       ? picked
       : picked || codexModelOptions.find((option) => option.isDefault)?.id;
     const effort =
-      (sandboxDefaultModelsEnabled || selectedNativeHarness === "codex-native") &&
+      (sandboxDefaultModelsEnabled ||
+        selectedNativeHarness === "codex-native" ||
+        selectedNativeHarness === "antigravity-native") &&
       !(
         sandboxDefaultModelsEnabled
           ? sandboxEffortLevels(pickerModelOptions, effortModel)
-          : codexEffortLevelsForModel(codexModelOptions, effortModel)
+          : selectedNativeHarness === "antigravity-native"
+            ? antigravityEffortLevelsForModel(picked)
+            : codexEffortLevelsForModel(codexModelOptions, effortModel)
       ).includes(pickedEffort)
         ? ""
         : pickedEffort;
@@ -5049,7 +5075,9 @@ function NewChatLandingContent({
                 ? devinModelOptions
                 : native.iconKind === "cursor"
                   ? cursorModelOptions
-                  : [];
+                  : native.iconKind === "antigravity"
+                    ? ANTIGRAVITY_MODEL_OPTIONS
+                    : [];
       const savedFusion = fusionOption(catalog)?.fusion;
       // Preserve saved IDs while host data is absent; an empty result is authoritative.
       const hostCatalogUnavailable =
@@ -5249,9 +5277,11 @@ function NewChatLandingContent({
           ? devinModelOptions
           : selectedNativeHarness === "cursor-native"
             ? cursorModelOptions
-            : selectedNativeHarness === "codex-native"
-              ? codexModelOptions
-              : [];
+            : selectedNativeHarness === "antigravity-native"
+              ? ANTIGRAVITY_MODEL_OPTIONS
+              : selectedNativeHarness === "codex-native"
+                ? codexModelOptions
+                : [];
   const projectDefaultModelValid =
     projectDefaultModel != null && projectModelVocab.some((m) => m.id === projectDefaultModel)
       ? projectDefaultModel
@@ -6912,17 +6942,6 @@ function NewChatLandingContent({
       fusionSelected && pickerFusion !== undefined
         ? currentFusionCombo(pickerFusion, fusionModelUid).modelUid
         : pickedModel;
-    const normalizedModelOverride =
-      !smartRoutingHarnessSelected &&
-      !routingOwnsModel &&
-      // Codex and Devin pick models outside `modelPicker`, so their pick is pinned by harness.
-      (sandboxHasModelCatalog ||
-        nativeAgentHasCapability(agent, "modelPicker") ||
-        nativeHarness === "codex-native" ||
-        nativeHarness === "devin-native") &&
-      submittedModel
-        ? submittedModel
-        : null;
     const normalizedReasoningEffort =
       !smartRoutingHarnessSelected &&
       !routingOwnsModel &&
@@ -6930,9 +6949,22 @@ function NewChatLandingContent({
         nativeAgentHasCapability(agent, "permissionMode") ||
         selectedNativeHarness === "pi-native" ||
         nativeHarness === "codex-native" ||
-        nativeHarness === "devin-native") &&
+        nativeHarness === "devin-native" ||
+        nativeHarness === "antigravity-native") &&
       pickedEffort
         ? pickedEffort
+        : null;
+    const normalizedModelOverride =
+      !smartRoutingHarnessSelected && !routingOwnsModel
+        ? nativeHarness === "antigravity-native"
+          ? resolveAntigravityLaunchModel(submittedModel, normalizedReasoningEffort)
+          : (sandboxHasModelCatalog ||
+              nativeAgentHasCapability(agent, "modelPicker") ||
+              nativeHarness === "codex-native" ||
+              nativeHarness === "devin-native") &&
+            submittedModel
+            ? submittedModel
+            : null
         : null;
     return {
       costControlOverride,

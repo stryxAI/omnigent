@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { agentDisplayLabel } from "@/components/AgentInfo";
 import { isCostRoutingSession } from "@/components/CostRoutingControl";
 import { useConversationEntryValue } from "@/hooks/useConversationEntryState";
+import { ANTIGRAVITY_MODEL_OPTIONS } from "@/lib/antigravityModels";
 import { useHostModelOptions, useHosts } from "@/hooks/useHosts";
 import {
   BRAIN_HARNESS_LABELS,
@@ -120,6 +121,7 @@ export function composerHarnessLabel(
   if (modelPickerKind === "kiro") return "Kiro";
   if (modelPickerKind === "opencode") return "OpenCode";
   if (modelPickerKind === "devin") return "Devin";
+  if (modelPickerKind === "antigravity") return "Antigravity";
   const display = agentName ? agentDisplayLabel(agentName) : null;
   const harness = sessionHarness ? (harnessLabels[sessionHarness] ?? null) : null;
   if (display && harness) return `${display} (${harness})`;
@@ -242,9 +244,11 @@ export function useSessionPickerInputs(
     !session?.inferenceConfigured && hostProbeHarness !== null && sessionModelOptions.length === 0,
   );
   const preLaunchOptions =
-    hostProbeOptions != null && hostProbeOptions.length > 0
-      ? hostProbeOptions
-      : options.launchPreviewOptions;
+    fallbackPickerKind === "antigravity"
+      ? ANTIGRAVITY_MODEL_OPTIONS
+      : hostProbeOptions != null && hostProbeOptions.length > 0
+        ? hostProbeOptions
+        : options.launchPreviewOptions;
   // Keep the store's array reference unless pre-launch rows exist: a fresh []
   // would re-render every options consumer on each streaming/liveness tick.
   const codexModelOptions =

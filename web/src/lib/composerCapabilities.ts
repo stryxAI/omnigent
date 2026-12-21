@@ -1,5 +1,6 @@
 import type { NativeModelOption } from "./types";
 import { nativeCodingAgentForHarness } from "./nativeCodingAgents";
+import { antigravityEffortLevelsForModel, parseAntigravityModelId } from "./antigravityModels";
 import { codexEffortLevelsForModel } from "./codexNativeModels";
 import { findModelLabelOption } from "./composerModelLabel";
 import { effortLevelsForFamily, supportsEffortControl } from "./sessionCapabilities";
@@ -21,7 +22,7 @@ const PI_NATIVE_EFFORT_LEVELS = [
 ] as const;
 
 export type NativeModelPickerKind =
-  "claude" | "codex" | "cursor" | "kiro" | "opencode" | "pi" | "devin" | "acp" | "configured";
+  "claude" | "codex" | "cursor" | "kiro" | "opencode" | "pi" | "devin" | "antigravity" | "acp" | "configured";
 
 /** Preserve inherited effort; clear an explicit choice that the new model cannot use. */
 export function effortAfterModelChange(
@@ -41,6 +42,10 @@ export function selectedModelForPicker(
   if (kind === "claude" || kind === "codex") {
     const model = reportedModel || requestedModel;
     return model ? (findModelLabelOption(options, model)?.id ?? model) : null;
+  }
+  if (kind === "antigravity") {
+    const parsed = parseAntigravityModelId(requestedModel ?? reportedModel);
+    return parsed.family ?? requestedModel ?? null;
   }
   return requestedModel ?? (kind === "configured" ? reportedModel : null);
 }
@@ -94,6 +99,8 @@ export function effortLevelsForConv(
       return codexEffortLevelsForModel(codexModelOptions, currentModel);
     case "pi-native-ui":
       return PI_NATIVE_EFFORT_LEVELS;
+    case "antigravity-native-ui":
+      return antigravityEffortLevelsForModel(currentModel);
     default:
       // A non-native harness offers its declared family's ladder (claude-sdk →
       // anthropic, codex → openai); with no family the shared default holds.
@@ -145,6 +152,9 @@ export function modelPickerKindForConv(
     case "pi-native-ui":
       // Pi applies switches through setModel and mirrors /model picks to model_override.
       return "pi";
+    case "antigravity-native-ui":
+      // Launch-only model + effort selection (Neon/Carbon passed via agy --model).
+      return "antigravity";
     default:
       if (conv?.inferenceConfigured) return "configured";
       // ACP sessions carry no wrapper label; the server canonicalizes

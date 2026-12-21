@@ -2745,7 +2745,7 @@ class SqlWorkflowShare(OmnigentBase):
     )
 
 
-class SqlSpaceShare(Base):
+class SqlSpaceShare(OmnigentBase):
     """SQLAlchemy model for the ``space_shares`` table."""
 
     __tablename__ = "space_shares"

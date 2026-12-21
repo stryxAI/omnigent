@@ -6,6 +6,7 @@
 // the harness config controls, and the store can all depend on one source of
 // truth without a circular import.
 
+import { formatAntigravityModelLabel } from "@/lib/antigravityModels";
 import { findNativeModelOption } from "@/lib/codexNativeModels";
 import { fusionModelLabel, isFusionModelUid } from "@/lib/devinFusion";
 import type { NativeModelOption } from "@/lib/types";
@@ -86,6 +87,8 @@ export function formatStatusModelLabel(
     const descriptor = codexModelOptions.find((candidate) => candidate.fusion)?.fusion;
     if (descriptor) return fusionModelLabel(descriptor, raw);
   }
+  const agyLabel = formatAntigravityModelLabel(raw);
+  if (agyLabel) return agyLabel;
   const option = findModelLabelOption(codexModelOptions, raw);
   return option ? nativeModelLabel(option) : raw;
 }
