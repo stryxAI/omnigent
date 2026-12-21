@@ -2199,6 +2199,43 @@ class SpaceService:
             "next_cursor": _encode_position(following) if following < len(everything) else None,
         }
 
+    def session_links(self) -> dict:
+        """Return ``{"links": {session_id: [{"id", "name"}, ...]}}`` for every session
+        showing at least one readable space for the viewer."""
+        links: dict[str, list[dict[str, str]]] = {}
+        resolved_names: dict[str, str | None] = {}
+        cursor: str | None = None
+        for _ in range(10):
+            try:
+                page = self._shelf.list("sessions", limit=100, cursor=cursor)
+            except (NotFound, CorruptData):
+                break
+            for doc in page.items:
+                val = doc.value if isinstance(doc.value, dict) else {}
+                sid = val.get("session_id")
+                if not isinstance(sid, str) or not sid:
+                    continue
+                shown = _ids(val.get("spaces"))
+                if not shown:
+                    continue
+                entries: list[dict[str, str]] = []
+                for app_id in shown:
+                    if app_id not in resolved_names:
+                        try:
+                            space, _ = self._resolve(app_id)
+                            resolved_names[app_id] = space.name
+                        except (NotFound, CorruptData):
+                            resolved_names[app_id] = None
+                    name = resolved_names[app_id]
+                    if name is not None:
+                        entries.append({"id": app_id, "name": name})
+                if entries:
+                    links[sid] = entries
+            if page.next_cursor is None:
+                break
+            cursor = page.next_cursor
+        return {"links": links}
+
     def session_spaces(
         self, session_id: str, limit: Any = MAX_SESSION_SPACES, cursor: Any = None
     ) -> dict:

@@ -400,7 +400,7 @@ import {
   SpaceSidebarNav,
   useFullScreenSpaceId,
 } from "@/spaces/ui/SpaceSidebarNav";
-import { useSpacesEnabled } from "@/spaces/ui/spaceQueries";
+import { useSpacesEnabled, useSpaceSessionLinks } from "@/spaces/ui/spaceQueries";
 import {
   PromotedNavCustomization,
   PromotedNavItemMenu,
@@ -6374,6 +6374,8 @@ function ConversationSection({
 
   const groupingEmptyState = isFeatureEnabled(useContext(ServerInfoContext), "sidebar_grouping_ui");
   const grids = useGridSessions();
+  const spaceLinksQuery = useSpaceSessionLinks();
+  const spaceLinks = spaceLinksQuery.data;
   const gridMembers = new Set(grids?.activeGrid ? gridSessionIds(grids.activeGrid.layout) : []);
   const renderRow = (conv: Conversation, placement?: VirtualRowPlacement) => (
     <ConversationRow
@@ -6386,6 +6388,7 @@ function ConversationSection({
       familyParentId={familyParentId(conv)}
       familyExpanded={familyExpandedState(conv)}
       familyMenuCount={familyMenuCount(conv) || undefined}
+      linkedSpaceTitle={spaceLinks?.[conv.id]?.map((s) => s.name).join(", ") || undefined}
       alignTitleWithFamilies={!headsOnly}
       onToggleFamily={() => onToggleFamily(conv.family!.id)}
       isActive={isRowActive(conv)}
@@ -7650,6 +7653,7 @@ function ConversationRowImpl({
   alignTitleWithFamilies = false,
   familyNestedCount,
   familyMenuCount,
+  linkedSpaceTitle,
   familyParentTitle,
   familyParentId,
   onToggleFamily,
@@ -7682,6 +7686,8 @@ function ConversationRowImpl({
   familyNestedCount?: number;
   /** Nested sessions reached from the session title menu, badged on their hidden family's head. */
   familyMenuCount?: number;
+  /** Comma-joined names of Spaces attached to this session. */
+  linkedSpaceTitle?: string;
   /** The family parent's title, for a nested session's tooltip. */
   familyParentTitle?: string;
   /** The family parent's id, so a card that names it as creator can skip "Nested in". */
@@ -8263,6 +8269,16 @@ function ConversationRowImpl({
           {hasUnseenMessages && <span className="sr-only"> (unread)</span>}
           {isIdleStopped && <span className="sr-only">Agent stopped after being idle</span>}
         </span>
+        {linkedSpaceTitle && (
+          <span
+            data-testid="session-row-space-indicator"
+            title={`Space : ${linkedSpaceTitle}`}
+            className="ml-1.5 inline-flex shrink-0 items-center text-primary/80"
+          >
+            <AppWindowIcon className="size-3.5" aria-hidden="true" />
+            <span className="sr-only">Space attached: {linkedSpaceTitle}</span>
+          </span>
+        )}
         {familyMenuCount !== undefined && (
           <span
             data-testid="session-row-family-count"
@@ -9036,6 +9052,7 @@ const ConversationRow = memo(ConversationRowImpl, (prev, next) => {
     prev.alignTitleWithFamilies === next.alignTitleWithFamilies &&
     prev.familyNestedCount === next.familyNestedCount &&
     prev.familyMenuCount === next.familyMenuCount &&
+    prev.linkedSpaceTitle === next.linkedSpaceTitle &&
     prev.familyParentTitle === next.familyParentTitle &&
     prev.familyParentId === next.familyParentId &&
     prev.isActive === next.isActive &&

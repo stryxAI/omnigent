@@ -1007,6 +1007,31 @@ const SHELF_PAGE_SIZE = 50;
 const SESSION_SPACES_PAGE_SIZE = 20;
 
 /** The viewer's pinned spaces, for the sidebar, every page of them. */
+export interface SpaceLinkSummary {
+  id: string;
+  name: string;
+}
+
+/** Map of session_id -> linked Spaces shown beside that session for the viewer. */
+export async function getSpaceSessionLinks(
+  signal?: AbortSignal,
+): Promise<Record<string, SpaceLinkSummary[]>> {
+  const body = await spaceRequest(`${SPACES_PATH}/session-links`, { signal });
+  if (!isRecord(body) || !isRecord(body.links)) return {};
+  const out: Record<string, SpaceLinkSummary[]> = {};
+  for (const [sid, rawList] of Object.entries(body.links)) {
+    if (!Array.isArray(rawList)) continue;
+    const items: SpaceLinkSummary[] = [];
+    for (const entry of rawList) {
+      if (isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string") {
+        items.push({ id: entry.id, name: entry.name });
+      }
+    }
+    if (items.length > 0) out[sid] = items;
+  }
+  return out;
+}
+
 export async function getSpaceShelf(signal?: AbortSignal): Promise<SpaceShelf> {
   const { items, first } = await everyPage(`${SPACES_PATH}/shelf`, {}, signal, "space shelf", {
     key: "pinned",

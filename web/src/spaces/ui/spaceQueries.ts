@@ -25,6 +25,7 @@ import {
   getSpace,
   getSpaceContent,
   getSpaceSession,
+  getSpaceSessionLinks,
   getSpaceShelf,
   linkSpaceToSession,
   listSharedSpaces,
@@ -48,6 +49,7 @@ export const SPACES_KEY = ["spaces"] as const;
 export const SPACE_LIST_KEY = [...SPACES_KEY, "list"] as const;
 export const SHARED_SPACES_KEY = [...SPACES_KEY, "shared"] as const;
 export const SPACE_SHELF_KEY = [...SPACES_KEY, "shelf"] as const;
+export const SPACE_SESSION_LINKS_KEY = [...SPACES_KEY, "session-links"] as const;
 
 export function spaceKey(spaceId: string) {
   return [...SPACES_KEY, "space", spaceId] as const;
@@ -248,6 +250,7 @@ export function useLinkedSpacesSync(): void {
       onSessionSpacesChanged((sessionId, spaces) => {
         queryClient.setQueryData(sessionSpacesKey(sessionId), spaces);
         void queryClient.invalidateQueries({ queryKey: sessionSpaceChoicesKey(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: SPACE_SESSION_LINKS_KEY });
       }),
     [queryClient],
   );
@@ -363,6 +366,7 @@ export function useRevealSpaceInSession(sessionId: string) {
     onSuccess: (spaces, { sessionId: target }) => {
       if (spaces !== null) queryClient.setQueryData(sessionSpacesKey(target), spaces);
       void queryClient.invalidateQueries({ queryKey: sessionSpaceChoicesKey(target) });
+      void queryClient.invalidateQueries({ queryKey: SPACE_SESSION_LINKS_KEY });
     },
   });
   const { mutateAsync } = reveal;
@@ -447,5 +451,16 @@ export function useDiscardDraftSpace() {
       queryClient.removeQueries({ queryKey: spaceKey(spaceId) });
       invalidateSpaces(queryClient);
     },
+  });
+}
+
+/** Map of session_id -> linked Spaces for sidebar badges (one shared query). */
+export function useSpaceSessionLinks(enabled = true) {
+  const spacesOn = useSpacesEnabled();
+  return useQuery({
+    queryKey: SPACE_SESSION_LINKS_KEY,
+    queryFn: ({ signal }) => getSpaceSessionLinks(signal),
+    enabled: enabled && spacesOn,
+    staleTime: 30_000,
   });
 }
