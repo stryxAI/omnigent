@@ -2759,6 +2759,8 @@ export interface ProjectSummary {
   /** Chosen emoji icon (a unicode grapheme), or null/absent for the default
       folder glyph. Sourced from the project's `config.icon`. */
   icon?: string | null;
+  /** Free-form component group name from `config.component`. */
+  component?: string | null;
   /** Whether the viewer muted every session in the project (`config.muted`). */
   muted?: boolean;
 }

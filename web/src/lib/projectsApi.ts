@@ -40,6 +40,8 @@ export interface ProjectConfig {
   permission_mode?: string;
   /** Chosen emoji icon (a unicode grapheme, e.g. "🔥"). Unset → default folder. */
   icon?: string;
+  /** Free-form component group name for organizing projects in the sidebar. */
+  component?: string;
   /**
    * The owner muted every session in the project: no notifications, unread
    * dots, or badge counts, as if each were muted. Unset = not muted.
@@ -88,8 +90,12 @@ export interface Project {
   config?: ProjectConfig;
   /** True when another user owns this Factory project and has shared it with the caller. */
   shared?: boolean;
+  /** Caller's permission level on an authorized shared-project response. */
+  permission_level?: number | null;
   /** Owner user id on an authorized shared-project response. */
   owner_id?: string | null;
+  /** Free-form component group name from `config.component`. */
+  component?: string | null;
 }
 
 interface ProjectListResponse {

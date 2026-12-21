@@ -135,7 +135,7 @@ def _opens_settings(request: Request, user_id: str | None) -> bool:
 
 
 _SHARED_SAFE_CONFIG_KEYS = frozenset(
-    {"agent_id", "repository", "sandbox_provider", "model", "effort"}
+    {"agent_id", "component", "repository", "sandbox_provider", "model", "effort"}
 )
 
 
@@ -146,11 +146,18 @@ def shared_project_response(project: Project, level: int) -> dict[str, Any]:
         for k, v in project.config.items()
         if k in _SHARED_SAFE_CONFIG_KEYS or (k == "host_type" and v == "managed")
     }
+    raw_component = project.config.get("component")
+    component = (
+        raw_component.strip()
+        if isinstance(raw_component, str) and raw_component.strip()
+        else None
+    )
     return {
         **_to_response(project, config=safe_config),
         "shared": True,
         "permission_level": level,
         "owner_id": project.user_id,
+        "component": component,
     }
 
 

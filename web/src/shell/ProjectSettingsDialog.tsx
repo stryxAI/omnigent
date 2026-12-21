@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
   Dialog,
@@ -26,7 +27,7 @@ import {
 import { identityPermissionModes } from "@/projectHome/FactoryIdentitySettings";
 import { FactoryOptInField } from "@/projectHome/FactoryOptInField";
 import { Switch } from "@/components/ui/switch";
-import { useProjectConfig, useUpdateProjectConfig } from "@/hooks/useConversations";
+import { useProjectConfig, useProjects, useUpdateProjectConfig } from "@/hooks/useConversations";
 import { useAvailableAgents } from "@/hooks/useAvailableAgents";
 import { useAgentModelChoices } from "@/hooks/useAgentModelChoices";
 import { useStableCallback } from "@/hooks/useStableCallback";
@@ -137,6 +138,15 @@ export function ProjectSettingsDialog({
   );
   const queryClient = useQueryClient();
   const updateConfig = useUpdateProjectConfig();
+  const allProjects = useProjects({ enabled: open });
+  const existingComponents = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of allProjects.data ?? []) {
+      const comp = p.component?.trim();
+      if (comp) set.add(comp);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [allProjects.data]);
   const hosts = useHosts();
   // Pin the stored default agent into discovery so an already-configured
   // session-scoped agent (archived / paginated out of the scan) still
@@ -153,6 +163,7 @@ export function ProjectSettingsDialog({
 
   // Draft fields. Seeded from the stored config each time the dialog opens (or
   // the fetched config arrives); local until saved.
+  const [component, setComponent] = useState("");
   const [hostId, setHostId] = useState<string>(NONE);
   const [workspace, setWorkspace] = useState("");
   const [workspaceHostId, setWorkspaceHostId] = useState<string | null>(null);
@@ -252,6 +263,7 @@ export function ProjectSettingsDialog({
     // clobbering the fields would risk sending `{}` if the guard ever regressed.
     if (loadFailed) return;
     const c: ProjectConfig = projectConfigWithLaunch(stored ?? {}, launch);
+    setComponent(stored?.component ?? "");
     setHostId(c.host_type === "managed" ? SANDBOX_HOST_CHOICE : (c.host_id ?? NONE));
     setWorkspace(c.workspace ?? "");
     setWorkspaceHostId(c.workspace ? (c.host_id ?? null) : null);
@@ -327,6 +339,10 @@ export function ProjectSettingsDialog({
       if (ws) config.workspace = ws;
       else delete config.workspace;
     }
+    const comp = trimOrUndef(component);
+    if (comp) config.component = comp;
+    else delete config.component;
+
     if (savedAgentId) config.agent_id = savedAgentId;
     else delete config.agent_id;
     // Store the worktree choice only when it overrides the user-global default;
@@ -397,6 +413,8 @@ export function ProjectSettingsDialog({
       { id: projectId, name: projectName, config },
       {
         onSuccess: (project) => {
+          void queryClient.invalidateQueries({ queryKey: ["projects"] });
+          void queryClient.invalidateQueries({ queryKey: ["projects", "shared"] });
           if (modeEdited)
             void queryClient.invalidateQueries({ queryKey: factoryKeys.identities(project.id) });
           // The saved settings replace the last start, even when they match the
@@ -549,6 +567,26 @@ export function ProjectSettingsDialog({
           )}
         </DialogHeader>
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
+          <Field
+            label="Component"
+            hint="Optional sidebar group (free-form, e.g. Detection, Drones, Infra)"
+            htmlFor="project-settings-component"
+          >
+            <Input
+              id="project-settings-component"
+              data-testid="project-settings-component"
+              list="project-component-suggestions"
+              placeholder="e.g. Detection, Firmware, Infra…"
+              value={component}
+              onChange={(e) => setComponent(e.target.value)}
+              disabled={isLoading}
+            />
+            <datalist id="project-component-suggestions">
+              {existingComponents.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </Field>
           <Field label="Host" hint="Where new sessions run by default">
             <Select
               value={factoryEnabled && hostId === NONE ? "" : hostId}

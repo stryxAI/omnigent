@@ -3621,6 +3621,7 @@ function ConversationList({
       id: string | null;
       name: string;
       icon?: string | null;
+      component?: string | null;
       /** Shown for shared automation runs; the viewer has no such project yet. */
       placeholder: boolean;
       conversations: Conversation[];
@@ -3639,6 +3640,7 @@ function ConversationList({
         id,
         name,
         icon: "placeholder" in folder ? null : folder.icon,
+        component: "placeholder" in folder ? null : (folder.component ?? null),
         placeholder: "placeholder" in folder,
         conversations: orderSessionFamilies(
           sortConversations(inProject, activeOverride, frozenKeys, sortBy, customOrder),
@@ -3978,6 +3980,42 @@ function ConversationList({
     () => (temporarySharedProject ? [temporarySharedProject] : sharedProjects.projects),
     [temporarySharedProject, sharedProjects.projects],
   );
+  const [collapsedComponents, setCollapsedComponents] = useState<string[]>([]);
+  const toggleComponentCollapsed = useCallback((key: string) => {
+    setCollapsedComponents((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
+  }, []);
+  const projectComponentGroups = useMemo(() => {
+    const hasAnyComponent =
+      sections.projectGroups.some((g) => Boolean(g.component?.trim())) ||
+      visibleSharedProjects.some((p) => Boolean(p.component?.trim()));
+    if (!hasAnyComponent) return null;
+    type ComponentBucket = {
+      key: string;
+      label: string;
+      owned: typeof sections.projectGroups;
+      shared: typeof visibleSharedProjects;
+    };
+    const buckets = new Map<string, ComponentBucket>();
+    const getBucket = (raw: string | null | undefined): ComponentBucket => {
+      const trimmed = raw?.trim() || "";
+      const key = trimmed ? trimmed.toLowerCase() : "__ungrouped__";
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { key, label: trimmed || "Other", owned: [], shared: [] };
+        buckets.set(key, bucket);
+      }
+      return bucket;
+    };
+    for (const group of sections.projectGroups) getBucket(group.component).owned.push(group);
+    for (const project of visibleSharedProjects) getBucket(project.component).shared.push(project);
+    return [...buckets.values()].sort((a, b) => {
+      if (a.key === "__ungrouped__") return 1;
+      if (b.key === "__ungrouped__") return -1;
+      return a.label.localeCompare(b.label);
+    });
+  }, [sections.projectGroups, visibleSharedProjects]);
   // An id in the URL names the shared project even under a stale name.
   const sharedProjectHomeActive = (project: { name: string; id: string }) =>
     projectHomeName !== null &&
@@ -5035,11 +5073,8 @@ function ConversationList({
                         ) : undefined
                       }
                     >
-                      <SortableContext
-                        items={projects.map((p) => projectDragId(p.name))}
-                        strategy={verticalListSortingStrategy}
-                      >
-                        {sections.projectGroups.map((group) => {
+                      {(() => {
+                        const renderOwnedProject = (group: (typeof sections.projectGroups)[number]) => {
                           // Its place among the viewer's projects; a placeholder has none.
                           const index = projects.findIndex((p) => p.name === group.name);
                           return (
@@ -5100,49 +5135,110 @@ function ConversationList({
                               reorderable={reorderable}
                             />
                           );
-                        })}
-                      </SortableContext>
+                        };
+                        const renderSharedProject = (
+                          project: (typeof visibleSharedProjects)[number],
+                        ) => (
+                          <SharedProjectFolder
+                            key={project.id}
+                            project={project}
+                            temporary={!!temporarySharedProject}
+                            onOwnerFilterChange={onOwnerFilterChange}
+                            onOpenProjectHome={onOpenProjectHome}
+                            toggleExpanded={toggleProjectExpanded}
+                            includeSharedRuns={false}
+                            windowConversations={mergedRows.filter(
+                              (row) => row.project_id === project.id,
+                            )}
+                            archived={false}
+                            expanded={expandedProjects.includes(`shared-project:${project.id}`)}
+                            active={false}
+                            homeActive={sharedProjectHomeActive(project)}
+                            activeConversationId={displayedActiveId}
+                            collapsedFamilies={collapsedFamilies}
+                            onToggleFamily={toggleFamily}
+                            pinnedSet={pinnedSet}
+                            sessionShortcutSlots={sessionShortcutSlots}
+                            activeOverride={activeOverride}
+                            frozenSortKeys={frozenKeys}
+                            onRowClick={onRowClick}
+                            onTogglePinned={onTogglePinned}
+                            selectionMode={false}
+                            selectedIds={selectedIds}
+                            onToggleSelected={onToggleSelected}
+                            reorderable={false}
+                            ordering={{
+                              disabled: true,
+                              first: true,
+                              last: true,
+                              move: () => {},
+                            }}
+                            scrollRoot={scrollContainerRef}
+                            pageSize={projectFolderCollapse ? projectFolderPageSize : undefined}
+                          />
+                        );
+                        if (projectComponentGroups && !effectiveCollapsedSections.includes("Projects")) {
+                          return (
+                            <SortableContext
+                              items={projects.map((p) => projectDragId(p.name))}
+                              strategy={verticalListSortingStrategy}
+                            >
+                              <div className="flex flex-col gap-1.5">
+                                {projectComponentGroups.map((bucket) => {
+                                  const isCollapsed = collapsedComponents.includes(bucket.key);
+                                  const count = bucket.owned.length + bucket.shared.length;
+                                  return (
+                                    <div
+                                      key={bucket.key}
+                                      data-testid="project-component-group"
+                                      className="flex flex-col"
+                                    >
+                                      <button
+                                        type="button"
+                                        aria-expanded={!isCollapsed}
+                                        onClick={() => toggleComponentCollapsed(bucket.key)}
+                                        className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase transition-colors hover:text-foreground"
+                                      >
+                                        <ChevronRightIcon
+                                          aria-hidden
+                                          className={cn(
+                                            "size-3 shrink-0 transition-transform",
+                                            !isCollapsed && "rotate-90",
+                                          )}
+                                        />
+                                        <span className="truncate">{bucket.label}</span>
+                                        <span className="ml-auto text-[10px] font-normal opacity-60">
+                                          {count}
+                                        </span>
+                                      </button>
+                                      {!isCollapsed && (
+                                        <div className="pl-1">
+                                          {bucket.owned.map(renderOwnedProject)}
+                                          {bucket.shared.map(renderSharedProject)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </SortableContext>
+                          );
+                        }
+                        return (
+                          <>
+                            <SortableContext
+                              items={projects.map((p) => projectDragId(p.name))}
+                              strategy={verticalListSortingStrategy}
+                            >
+                              {sections.projectGroups.map(renderOwnedProject)}
+                            </SortableContext>
+                            {!effectiveCollapsedSections.includes("Projects") &&
+                              visibleSharedProjects.map(renderSharedProject)}
+                          </>
+                        );
+                      })()}
                       {!effectiveCollapsedSections.includes("Projects") && (
                         <>
-                          {visibleSharedProjects.map((project) => (
-                            <SharedProjectFolder
-                              key={project.id}
-                              project={project}
-                              temporary={!!temporarySharedProject}
-                              onOwnerFilterChange={onOwnerFilterChange}
-                              onOpenProjectHome={onOpenProjectHome}
-                              toggleExpanded={toggleProjectExpanded}
-                              includeSharedRuns={false}
-                              windowConversations={mergedRows.filter(
-                                (row) => row.project_id === project.id,
-                              )}
-                              archived={false}
-                              expanded={expandedProjects.includes(`shared-project:${project.id}`)}
-                              active={false}
-                              homeActive={sharedProjectHomeActive(project)}
-                              activeConversationId={displayedActiveId}
-                              collapsedFamilies={collapsedFamilies}
-                              onToggleFamily={toggleFamily}
-                              pinnedSet={pinnedSet}
-                              sessionShortcutSlots={sessionShortcutSlots}
-                              activeOverride={activeOverride}
-                              frozenSortKeys={frozenKeys}
-                              onRowClick={onRowClick}
-                              onTogglePinned={onTogglePinned}
-                              selectionMode={false}
-                              selectedIds={selectedIds}
-                              onToggleSelected={onToggleSelected}
-                              reorderable={false}
-                              ordering={{
-                                disabled: true,
-                                first: true,
-                                last: true,
-                                move: () => {},
-                              }}
-                              scrollRoot={scrollContainerRef}
-                              pageSize={projectFolderCollapse ? projectFolderPageSize : undefined}
-                            />
-                          ))}
                           {sharedProjects.hasNextPage && (
                             <Button
                               variant="ghost"

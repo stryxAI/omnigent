@@ -6789,6 +6789,7 @@ class SessionProjectSummary(BaseModel):
     id: str | None = None
     name: str
     icon: str | None = None
+    component: str | None = None
     muted: bool = False
 
 
