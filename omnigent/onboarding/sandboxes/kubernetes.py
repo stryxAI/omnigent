@@ -475,6 +475,38 @@ def _token_secret_name(job_name: str) -> str:
     return f"{job_name}-token"
 
 
+def _home_pvc_name(job_name: str) -> str:
+    """Derive the per-sandbox persistent HOME PVC name (<=63 chars DNS-1123)."""
+    return f"{job_name[:58].rstrip('-')}-home"
+
+
+def build_home_pvc_manifest(
+    *,
+    pvc_name: str,
+    namespace: str,
+    sandbox_id: str,
+    size: str = _HOME_SIZE_LIMIT_DEFAULT,
+) -> dict[str, object]:
+    """Build a ReadWriteOnce PVC manifest for a sandbox's persistent HOME."""
+    return {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+            "name": pvc_name,
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/managed-by": "omnigent",
+                "omnigent.ai/role": "sandbox-home",
+                "omnigent.ai/sandbox-id": sandbox_id,
+            },
+        },
+        "spec": {
+            "accessModes": ["ReadWriteOnce"],
+            "resources": {"requests": {"storage": size}},
+        },
+    }
+
+
 def _render_workspace_prep_command(
     workspace: str,
     repos: Sequence[RepoWorkspace],
@@ -729,6 +761,7 @@ def build_job_manifest(
     ttl_seconds_after_finished: int = _JOB_TTL_SECONDS_AFTER_FINISHED,
     runtime_class: str | None = None,
     home_size_limit: str | None = _HOME_SIZE_LIMIT_DEFAULT,
+    home_pvc_name: str | None = None,
 ) -> dict[str, object]:
     """
     Build the sandbox Job manifest as a plain dict.
@@ -855,9 +888,15 @@ def build_job_manifest(
     :returns: The Job manifest dict.
     """
     pod_resources = _resolve_pod_resources(resources)
-    home_volume: dict[str, object] = {"name": "home", "emptyDir": {}}
-    if home_size_limit is not None:
-        home_volume["emptyDir"] = {"sizeLimit": home_size_limit}
+    if home_pvc_name is not None:
+        home_volume: dict[str, object] = {
+            "name": "home",
+            "persistentVolumeClaim": {"claimName": home_pvc_name},
+        }
+    else:
+        home_volume = {"name": "home", "emptyDir": {}}
+        if home_size_limit is not None:
+            home_volume["emptyDir"] = {"sizeLimit": home_size_limit}
     container_security = {
         "allowPrivilegeEscalation": False,
         "capabilities": {"drop": ["ALL"]},
@@ -1652,6 +1691,24 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         )
         try:
             try:
+                home_pvc_name = _home_pvc_name(sandbox_id)
+                try:
+                    core.create_namespaced_persistent_volume_claim(
+                        namespace,
+                        cast(
+                            "k8s_client.V1PersistentVolumeClaim",
+                            build_home_pvc_manifest(
+                                pvc_name=home_pvc_name,
+                                namespace=namespace,
+                                sandbox_id=sandbox_id,
+                                size=self._home_size_limit or _HOME_SIZE_LIMIT_DEFAULT,
+                            ),
+                        ),
+                        _request_timeout=_POD_READY_REQUEST_TIMEOUT_S,
+                    )
+                except ApiException as pvc_exc:
+                    if pvc_exc.status != 409:
+                        raise
                 manifest = build_job_manifest(
                     job_name=sandbox_id,
                     namespace=namespace,
@@ -1674,6 +1731,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
                     agent_name=agent_name,
                     runtime_class=self._runtime_class,
                     home_size_limit=self._home_size_limit,
+                    home_pvc_name=home_pvc_name,
                 )
                 # Secret before Job so the Pod's secretKeyRef resolves
                 # immediately.
@@ -2069,7 +2127,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
             except HTTPError as exc:
                 _warn(kind, _api_reason(exc))
 
-    def terminate(self, sandbox_id: str) -> None:
+    def _delete_compute(self, sandbox_id: str, *, delete_pvc: bool = False) -> None:
         """
         Delete a sandbox Job (cascading to its Pods) and its token Secret,
         releasing compute.
@@ -2128,6 +2186,21 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
                         _request_timeout=_POD_READY_REQUEST_TIMEOUT_S,
                     ),
                 ),
+                *(
+                    (
+                        (
+                            "pvc",
+                            _home_pvc_name(sandbox_id),
+                            lambda: self._load_core().delete_namespaced_persistent_volume_claim(
+                                _home_pvc_name(sandbox_id),
+                                namespace,
+                                _request_timeout=_POD_READY_REQUEST_TIMEOUT_S,
+                            ),
+                        ),
+                    )
+                    if delete_pvc
+                    else ()
+                ),
             ):
                 try:
                     self._delete_with_retry(kind, name, delete)
@@ -2139,22 +2212,20 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         if first_error is not None:
             raise first_error
 
+    def terminate(self, sandbox_id: str) -> None:
+        """Delete a sandbox Job, token Secret, and its persistent HOME PVC."""
+        self._delete_compute(sandbox_id, delete_pvc=True)
+
     def resume(self, sandbox_id: str) -> None:
         """
         Prepare a dormant Kubernetes sandbox for recreation in place.
 
-        Kubernetes Jobs cannot be restarted after their host process exits.
-        Remove the old Job and launch-token Secret so the shared managed-host
-        wake path can call :meth:`start_host` with the same sandbox id and a
-        freshly armed token. Operator-managed PVCs are external resources and
-        are not touched.
-
-        :param sandbox_id: The dormant Job name to recreate.
-        :raises click.ClickException: On an API delete failure other than
-            not-found, or when Job deletion cannot be confirmed in time.
+        Removes the old Job and launch-token Secret while preserving the
+        sandbox's persistent HOME PVC so the woken Pod re-attaches its
+        workspace, git state, virtualenvs, and harness trajectories intact.
         """
-        click.echo(f"▸ Resuming Kubernetes sandbox '{sandbox_id}'")
-        self.terminate(sandbox_id)
+        click.echo(f"▸ Resuming Kubernetes sandbox '{sandbox_id}' (preserving HOME PVC)")
+        self._delete_compute(sandbox_id, delete_pvc=False)
         self._wait_for_job_deleted(sandbox_id)
 
     def _wait_for_job_deleted(self, sandbox_id: str) -> None:
