@@ -27,7 +27,7 @@ export const DEFAULT_CUSTOM_THEME: CustomTheme = {
   accent: "#e00010",
   darkAccent: "#e00010",
   tint: "#f5f4f8",
-  darkTint: "#100028",
+  darkTint: "#0a0018",
   contrast: 50,
   translucentSidebar: false,
 };

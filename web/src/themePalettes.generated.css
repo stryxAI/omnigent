@@ -43,13 +43,13 @@
 }
 
 .dark:not([data-theme]) {
-  --background: #100028;
+  --background: #0a0018;
   --foreground: #f8f8f8;
-  --card: rgba(26, 18, 64, 0.72);
-  --card-solid: #181230;
+  --card: rgba(20, 14, 42, 0.78);
+  --card-solid: #140e28;
   --card-foreground: #f8f8f8;
-  --tray: rgba(26, 18, 64, 0.72);
-  --popover: rgba(16, 0, 40, 0.92);
+  --tray: rgba(20, 14, 42, 0.78);
+  --popover: rgba(14, 8, 30, 0.94);
   --popover-foreground: #f8f8f8;
   --primary: #e00010;
   --link: #ff3b4a;
@@ -57,12 +57,12 @@
   --selection-background: rgba(224, 0, 16, 0.22);
   --selection-foreground: #f8f8f8;
   --code-selection: rgba(224, 0, 16, 0.28);
-  --secondary: #1a1240;
+  --secondary: #16102c;
   --secondary-foreground: #e6e4ec;
   --muted: rgba(255, 255, 255, 0.08);
   --muted-foreground: #b8b3c4;
-  --code-bg: #0a0018;
-  --accent: #221a4d;
+  --code-bg: #130c24;
+  --accent: #1d1638;
   --accent-foreground: #f8f8f8;
   --border: rgba(255, 255, 255, 0.12);
   --border-strong: rgba(255, 255, 255, 0.24);
@@ -74,7 +74,7 @@
   --sidebar-foreground: #f8f8f8;
   --sidebar-primary: #ff1a2c;
   --sidebar-primary-foreground: #f8f8f8;
-  --sidebar-accent: #1a1240;
+  --sidebar-accent: #16102c;
   --sidebar-accent-foreground: #f8f8f8;
   --sidebar-border: rgba(255, 255, 255, 0.1);
   --sidebar-ring: rgba(224, 0, 16, 0.45);
