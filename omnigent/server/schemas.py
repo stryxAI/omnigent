@@ -4497,6 +4497,7 @@ class SessionUsage(BaseModel):
     updated_at: int
     title: str | None = None
     cost_usd: float = 0.0
+    cost_estimated: bool = False
     models: dict[str, float] = Field(default_factory=dict)
     input_tokens: int = 0
     output_tokens: int = 0

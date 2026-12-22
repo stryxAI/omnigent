@@ -120,17 +120,27 @@ export function UsagePage() {
     let cacheReadTokens = 0;
     let totalTokens = 0;
     let sessionCost = 0;
+    let estimatedCost = 0;
     for (const s of filteredSessions) {
       inputTokens += s.inputTokens;
       outputTokens += s.outputTokens;
       cacheReadTokens += s.cacheReadTokens;
       totalTokens += s.totalTokens;
       sessionCost += s.costUsd;
+      if (s.costEstimated) estimatedCost += s.costUsd;
     }
     const fromDaily = filteredCosts.reduce((sum, d) => sum + d.costUsd, 0);
     const costUsd = fromDaily > 0 ? Math.max(fromDaily, sessionCost) : sessionCost;
     const cacheShare = totalTokens > 0 ? (cacheReadTokens / totalTokens) * 100 : 0;
-    return { inputTokens, outputTokens, cacheReadTokens, totalTokens, costUsd, cacheShare };
+    return {
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      totalTokens,
+      costUsd,
+      estimatedCost,
+      cacheShare,
+    };
   }, [filteredCosts, filteredSessions]);
 
   const groupLabel = USAGE_GROUP_OPTIONS.find((o) => o.key === groupBy)?.label ?? groupBy;
@@ -299,12 +309,15 @@ export function UsagePage() {
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-card p-4">
-                <p className="text-xs text-muted-foreground">Reported cost</p>
+                <p className="text-xs text-muted-foreground">Total cost</p>
                 <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {totals.estimatedCost > 0 && totals.estimatedCost >= totals.costUsd ? "~" : ""}
                   {formatSessionCostUsd(totals.costUsd)}
                 </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  OpenRouter / priced harnesses
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {totals.estimatedCost > 0
+                    ? `incl. ~${formatSessionCostUsd(totals.estimatedCost)} est. (Gemini API)`
+                    : "Reported + catalog rates"}
                 </p>
               </div>
             </div>
@@ -329,6 +342,7 @@ export function UsagePage() {
                 dailyCosts={filteredCosts}
                 sessions={tableSessions}
                 metric={metric}
+                filteredByGroup={selectedGroup !== null}
               />
             </section>
 

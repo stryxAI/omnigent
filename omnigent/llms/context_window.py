@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -213,6 +214,21 @@ class ModelPricing:
     cache_write_per_token: float | None = None
 
 
+_DISPLAY_NAME_PAREN_RE = re.compile(r"\s*\([^()]*\)\s*")
+
+
+def _normalize_catalog_model_id(model: str) -> str | None:
+    """Normalize a display-style model label (e.g. ``"Gemini 4 Neon (High)"``)
+    to its catalog slug (``"gemini-4-neon"``), or ``None`` if unchanged."""
+    cleaned = _DISPLAY_NAME_PAREN_RE.sub(" ", model).strip()
+    if not cleaned:
+        return None
+    slug = "-".join(cleaned.lower().split())
+    if slug.startswith("claude"):
+        slug = slug.replace(".", "-")
+    return slug if slug != model else None
+
+
 def fetch_model_pricing(model: str) -> ModelPricing | None:
     """
     Look up per-token pricing for *model* from the MLflow catalog.
@@ -250,10 +266,19 @@ def fetch_model_pricing(model: str) -> ModelPricing | None:
             ),
         )
 
-    matches = find_catalog_models(model)
-    prices = {price for info in matches if (price := _extract(info)) is not None}
-    if len(prices) == 1:
-        return next(iter(prices))
+    def _lookup(candidate: str) -> ModelPricing | None:
+        matches = find_catalog_models(candidate)
+        prices = {price for info in matches if (price := _extract(info)) is not None}
+        if len(prices) == 1:
+            return next(iter(prices))
+        return None
+
+    direct = _lookup(model)
+    if direct is not None:
+        return direct
+    normalized = _normalize_catalog_model_id(model)
+    if normalized is not None:
+        return _lookup(normalized)
     # Contradictory or unpriced catalog metadata is authoritative uncertainty.
     return None
 

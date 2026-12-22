@@ -224,8 +224,17 @@ export function UsageSessionTable({
                     >
                       {s.totalTokens > 0 ? formatTokenCount(s.totalTokens) : "—"}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">
-                      {s.costUsd > 0 ? formatSessionCostUsd(s.costUsd) : "—"}
+                    <td
+                      className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground"
+                      title={
+                        s.costEstimated
+                          ? "Estimated from token counts using Gemini API catalog rates"
+                          : undefined
+                      }
+                    >
+                      {s.costUsd > 0
+                        ? `${s.costEstimated ? "~" : ""}${formatSessionCostUsd(s.costUsd)}`
+                        : "—"}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right text-xs text-muted-foreground">
                       {formatRelativeDate(s.updatedAt, currentTime)}

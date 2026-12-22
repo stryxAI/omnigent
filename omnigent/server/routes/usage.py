@@ -11,6 +11,7 @@ from fastapi import APIRouter, Query, Request
 from omnigent._wrapper_labels import WRAPPER_LABEL_KEY
 from omnigent.entities import Conversation
 from omnigent.errors import restart_on_stale_cursor
+from omnigent.llms.context_window import compute_llm_cost, fetch_model_pricing
 from omnigent.runtime.policies.builder import load_session_usage_and_tree
 from omnigent.server.auth import (
     LEVEL_OWNER,
@@ -164,6 +165,88 @@ def _session_cost(usage: dict[str, Any]) -> float:
         return 0.0
 
 
+def _resolve_session_costs(
+    usage: dict[str, Any],
+    *,
+    inp: int,
+    out: int,
+    cr: int,
+    cw: int,
+    fallback_model: str | None,
+) -> tuple[float, dict[str, float], bool, float]:
+    """Return ``(cost_usd, models_cost, cost_estimated, estimated_delta)``.
+
+    Uses recorded provider costs when available, and estimates missing USD costs
+    from token counts using the MLflow pricing catalog (e.g. Gemini API rates
+    for Antigravity sessions). ``estimated_delta`` is the portion added by
+    estimation (not previously recorded in ``SqlUserDailyCost``).
+    """
+    recorded_cost = _session_cost(usage)
+    models = _session_models(usage)
+    if recorded_cost > 0:
+        return recorded_cost, models, False, 0.0
+
+    by_model = usage.get("by_model")
+    est_models: dict[str, float] = dict(models)
+    est_total = 0.0
+    estimated = False
+
+    if isinstance(by_model, dict) and by_model:
+        for name, bucket in by_model.items():
+            if not isinstance(bucket, dict):
+                continue
+            model_name = str(name)
+            existing = est_models.get(model_name, 0.0)
+            if existing > 0:
+                est_total += existing
+                continue
+            b_in = _int_val(bucket.get("input_tokens"))
+            b_out = _int_val(bucket.get("output_tokens"))
+            b_cr = _int_val(bucket.get("cache_read_input_tokens")) or _int_val(
+                bucket.get("cached_input_tokens")
+            )
+            b_cw = _int_val(bucket.get("cache_creation_input_tokens"))
+            if b_in + b_out + b_cr + b_cw == 0:
+                continue
+            pricing = fetch_model_pricing(model_name)
+            if pricing is None:
+                continue
+            est = compute_llm_cost(
+                {
+                    "input_tokens": b_in,
+                    "output_tokens": b_out,
+                    "cache_read_input_tokens": b_cr,
+                    "cache_creation_input_tokens": b_cw,
+                },
+                pricing,
+            )
+            if est > 0:
+                est_models[model_name] = est
+                est_total += est
+                estimated = True
+
+    if est_total == 0.0 and (inp + out + cr + cw) > 0 and fallback_model:
+        pricing = fetch_model_pricing(fallback_model)
+        if pricing is not None:
+            est = compute_llm_cost(
+                {
+                    "input_tokens": inp,
+                    "output_tokens": out,
+                    "cache_read_input_tokens": cr,
+                    "cache_creation_input_tokens": cw,
+                },
+                pricing,
+            )
+            if est > 0:
+                est_models[fallback_model] = est
+                est_total = est
+                estimated = True
+
+    if estimated and est_total > 0:
+        return est_total, est_models, True, est_total
+    return recorded_cost, models, False, 0.0
+
+
 @restart_on_stale_cursor
 def _build_usage_report(
     conversation_store: ConversationStore,
@@ -247,6 +330,7 @@ def _build_usage_report(
         except Exception:
             project_levels = {}
 
+    daily_map: dict[str, float] = {d: float(c) for d, c in daily_costs_raw}
     sessions: list[SessionUsage] = []
     for conv in convs:
         usage, tree = load_session_usage_and_tree(
@@ -255,7 +339,22 @@ def _build_usage_report(
             root_conversation_id=conv.root_conversation_id,
         )
         inp, out, cr, cw, tot = _session_tokens(usage)
-        cost_usd = _session_cost(usage)
+        resolved_model = (
+            conv.model_override or _resolve_llm_model(conv)
+            if include_page_details
+            else None
+        )
+        cost_usd, models_cost, cost_estimated, est_delta = _resolve_session_costs(
+            usage,
+            inp=inp,
+            out=out,
+            cr=cr,
+            cw=cw,
+            fallback_model=resolved_model,
+        )
+        if est_delta > 0:
+            est_day = datetime.fromtimestamp(conv.updated_at, tz=UTC).date().isoformat()
+            daily_map[est_day] = daily_map.get(est_day, 0.0) + est_delta
         primary_harness = _resolve_session_harness(conv) if include_page_details else None
         other_harnesses = (
             _collect_other_harnesses(primary_harness, tree, conv.id)
@@ -285,7 +384,8 @@ def _build_usage_report(
                 updated_at=conv.updated_at,
                 title=conv.title if accessible else "Private session",
                 cost_usd=cost_usd,
-                models=_session_models(usage),
+                cost_estimated=cost_estimated,
+                models=models_cost,
                 input_tokens=inp,
                 output_tokens=out,
                 cache_read_tokens=cr,
@@ -299,21 +399,24 @@ def _build_usage_report(
                 accessible=accessible,
                 harness=primary_harness,
                 other_harnesses=other_harnesses,
-                llm_model=(
-                    conv.model_override or _resolve_llm_model(conv)
-                    if include_page_details
-                    else None
-                ),
+                llm_model=resolved_model,
                 agent_name=conv.sub_agent_name if include_page_details else None,
             )
         )
+
+    daily_costs_merged = sorted(daily_map.items())
+    if daily_costs_merged:
+        cost_today = sum(c for d, c in daily_costs_merged if d >= today)
+        cost_7d = sum(c for d, c in daily_costs_merged if d >= day_7d)
+        cost_30d = sum(c for d, c in daily_costs_merged if d >= day_30d)
+        total = sum(c for _, c in daily_costs_merged)
 
     return UsageReport(
         cost_today=cost_today,
         cost_last_7d=cost_7d,
         cost_last_30d=cost_30d,
         total_cost_usd=total,
-        daily_costs=[DailyCost(day=d, cost_usd=c) for d, c in daily_costs_raw],
+        daily_costs=[DailyCost(day=d, cost_usd=c) for d, c in daily_costs_merged],
         sessions=sessions,
     )
 

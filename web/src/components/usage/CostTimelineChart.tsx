@@ -12,6 +12,7 @@ interface Props {
   dailyCosts: DailyCost[];
   sessions?: SessionUsage[];
   metric?: UsageMetric;
+  filteredByGroup?: boolean;
   now?: Date;
   animate?: boolean;
 }
@@ -72,6 +73,7 @@ export function CostTimelineChart({
   dailyCosts,
   sessions = [],
   metric = "cost",
+  filteredByGroup = false,
   now,
   animate = true,
 }: Props) {
@@ -83,7 +85,7 @@ export function CostTimelineChart({
             day: new Date(s.updatedAt * 1000).toISOString().slice(0, 10),
             value: s.totalTokens,
           }))
-      : dailyCosts.length > 0
+      : !filteredByGroup && dailyCosts.length > 0
         ? dailyCosts.map((d) => ({ day: d.day, value: d.costUsd }))
         : sessions
             .filter((s) => s.costUsd > 0)

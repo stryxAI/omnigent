@@ -16,6 +16,7 @@ interface SessionUsageWire {
   updated_at: number;
   title: string | null;
   cost_usd: number;
+  cost_estimated?: boolean;
   models: Record<string, number>;
   input_tokens?: number;
   output_tokens?: number;
@@ -56,6 +57,7 @@ export interface SessionUsage {
   updatedAt: number;
   title: string | null;
   costUsd: number;
+  costEstimated: boolean;
   models: Record<string, number>;
   inputTokens: number;
   outputTokens: number;
@@ -115,6 +117,7 @@ export async function fetchUsageReport(scope: UsageScope = "workspace"): Promise
       updatedAt: s.updated_at,
       title: s.title,
       costUsd: s.cost_usd ?? 0,
+      costEstimated: s.cost_estimated === true,
       models: s.models ?? {},
       inputTokens: s.input_tokens ?? 0,
       outputTokens: s.output_tokens ?? 0,
