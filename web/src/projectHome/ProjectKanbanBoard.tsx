@@ -39,6 +39,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { SessionStateBadge } from "@/components/SessionStateBadge";
+import { ShareScopeBadge } from "@/components/ShareScopeBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -743,6 +744,12 @@ export function KanbanCardBody({
   }
   if (repo !== null) metaParts.push({ key: "repo", icon: FolderGit2Icon, value: repo });
   if (branch !== null) metaParts.push({ key: "branch", icon: GitBranchIcon, value: branch });
+  if (conversation.share_scope) {
+    metaParts.push({
+      key: "share-scope",
+      value: <ShareScopeBadge scope={conversation.share_scope} size="xs" />,
+    });
+  }
   return (
     <div
       className={cn(

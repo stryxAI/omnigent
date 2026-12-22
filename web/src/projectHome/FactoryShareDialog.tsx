@@ -151,7 +151,10 @@ export function FactoryShareDialog({
   };
   const refreshShares = () => {
     void queryClient.invalidateQueries({ queryKey: factorySharesKey(projectId) });
+    void queryClient.invalidateQueries({ queryKey: ["projects"] });
     void queryClient.invalidateQueries({ queryKey: ["projects", "shared"] });
+    void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    void queryClient.invalidateQueries({ queryKey: ["project-sessions"] });
     void queryClient.invalidateQueries({ queryKey: FACTORY_SHARED_PROJECT_KEY });
   };
   // Writes share one project-wide key, so a write that outlives a closed dialog still

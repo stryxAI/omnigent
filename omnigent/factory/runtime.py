@@ -2017,6 +2017,13 @@ class FactoryRuntime:
                 break
         return self._with_levels(user_id, listed), cursor
 
+    def project_share_scopes(self, project_ids: Sequence[str]) -> dict[str, str]:
+        """Return ``'public' | 'shared' | 'private'`` for each project id in one batch."""
+        fn = getattr(self._access_provider, "share_scopes_many", None)
+        if fn is None or not project_ids:
+            return {}
+        return fn(project_ids)
+
     def _with_levels(self, user_id: str, project_ids: Sequence[str]) -> list[tuple[Project, int]]:
         projects = [
             project

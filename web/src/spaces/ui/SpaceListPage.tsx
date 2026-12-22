@@ -20,6 +20,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 
 import { PageScroll } from "@/components/PageScroll";
 import { Badge } from "@/components/ui/badge";
+import { ShareScopeBadge } from "@/components/ShareScopeBadge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -168,6 +169,7 @@ function SpaceRow({
       >
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-[15px] font-semibold">{space.name}</span>
+          {space.share_scope && <ShareScopeBadge scope={space.share_scope} size="sm" />}
           {space.share_mode === "template" && <Badge variant="secondary">Template</Badge>}
           {opening && (
             <Loader2Icon

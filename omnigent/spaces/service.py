@@ -1217,7 +1217,9 @@ class SpaceService:
             raise CorruptData("Stored frontend revision is invalid") from exc
         return value
 
-    def _app(self, space: Space, permissions: SpacePermissions) -> dict:
+    def _app(
+        self, space: Space, permissions: SpacePermissions, *, share_scope: str | None = None
+    ) -> dict:
         publication = self._publication(space)
         return {
             "id": space.id,
@@ -1231,6 +1233,7 @@ class SpaceService:
             "version": publication["version"] if publication else None,
             "permissions": permissions.to_dict(),
             "share_mode": self._reconciled_settings(space)["mode"],
+            "share_scope": share_scope,
             "template_id": self.store.template_id(space.id),
             "draft": self._draft(space, publication),
             "pending_revision_id": self._pending_revision(space, permissions, publication),
@@ -1439,13 +1442,19 @@ class SpaceService:
         )
         # One batched lookup for the page, not one per space.
         permissions = self.access.permissions_many(self.viewer.user_id, owned)
+        scopes = self.access.share_scopes_many([space.id for space in owned])
         return {
-            "items": [self._app(space, permissions[space.id]) for space in owned],
+            "items": [
+                self._app(space, permissions[space.id], share_scope=scopes.get(space.id))
+                for space in owned
+            ],
             "next_cursor": next_cursor,
         }
 
     def get(self, app_id: str) -> dict:
-        return self._app(*self._resolve(app_id))
+        space, permissions = self._resolve(app_id)
+        scopes = self.access.share_scopes_many([space.id])
+        return self._app(space, permissions, share_scope=scopes.get(space.id))
 
     def shared(self, limit: Any = MAX_SHARED_SPACES, cursor: Any = None) -> dict:
         """One page of other people's spaces that reach the viewer through their own grant
@@ -1472,13 +1481,16 @@ class SpaceService:
             if not owned_by(item.space, self.viewer.user_id, self.viewer.registration)
         ]
         found = self.access.permissions_many(self.viewer.user_id, [item.space for item in others])
+        scopes = self.access.share_scopes_many([item.space.id for item in others])
         for item in others:
             permissions = found[item.space.id]
             if not permissions.read:
                 continue
             items.append(
                 {
-                    **self._app(item.space, permissions),
+                    **self._app(
+                        item.space, permissions, share_scope=scopes.get(item.space.id)
+                    ),
                     "shared_via": item.shared_via,
                     "owner_email": names.get(item.space.owner_id, item.space.owner_id),
                 }

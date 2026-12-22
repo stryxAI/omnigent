@@ -380,6 +380,8 @@ export interface Conversation {
    * Absent for non-owners and on older servers; treat absent as "not shared".
    */
   shared_with_others?: boolean | null;
+  /** Effective sharing scope: workspace-wide ("public"), named ("shared"), or "private". */
+  share_scope?: "public" | "shared" | "private" | null;
   /**
    * The requesting user's "last seen" wall-clock baseline (seconds) for
    * this session, or null/undefined when they've never seen it. Per-viewer,
@@ -2761,6 +2763,8 @@ export interface ProjectSummary {
   icon?: string | null;
   /** Free-form component group name from `config.component`. */
   component?: string | null;
+  /** Effective sharing scope: workspace-wide ("public"), named ("shared"), or "private". */
+  share_scope?: "public" | "shared" | "private" | null;
   /** Whether the viewer muted every session in the project (`config.muted`). */
   muted?: boolean;
 }

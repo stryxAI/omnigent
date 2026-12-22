@@ -283,6 +283,11 @@ class SpaceAccess(ABC):
         """
         return {space.id: self.permissions(viewer_id, space) for space in spaces}
 
+    def share_scopes_many(self, space_ids: Sequence[str]) -> dict[str, str]:
+        """Return ``'public' | 'shared' | 'private'`` for each space id."""
+        del space_ids
+        return {}
+
     @abstractmethod
     def shared_with(
         self, viewer_id: str, *, limit: int = MAX_SHARED_SPACES, cursor: str | None = None
@@ -403,6 +408,13 @@ class PermissionStoreSpaceAccess(SpaceAccess):
                 level = grants.resolve_space_access(principals, space.id)
                 result[space.id] = permissions_for_level(level)
         return result
+
+    def share_scopes_many(self, space_ids: Sequence[str]) -> dict[str, str]:
+        grants = self._grants()
+        fn = getattr(grants, "space_share_scopes", None)
+        if fn is None or not space_ids:
+            return {}
+        return fn(space_ids)
 
     def shared_with(
         self, viewer_id: str, *, limit: int = MAX_SHARED_SPACES, cursor: str | None = None

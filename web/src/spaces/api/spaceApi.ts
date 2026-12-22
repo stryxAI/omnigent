@@ -37,6 +37,8 @@ export interface Space {
   created_at?: number;
   /** How it is shared: as a space, or as a template. Older servers omit it. */
   share_mode?: SpaceShareMode;
+  /** Effective sharing scope: workspace-wide ("public"), named ("shared"), or "private". */
+  share_scope?: "public" | "shared" | "private" | null;
   /** The ID its template link carries (`/space/template/<id>`). Older servers omit it. */
   template_id?: string;
   /**

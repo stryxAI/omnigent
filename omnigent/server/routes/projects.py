@@ -140,7 +140,11 @@ _SHARED_SAFE_CONFIG_KEYS = frozenset(
 
 
 def shared_project_response(
-    project: Project, level: int, *, open_settings: bool = False
+    project: Project,
+    level: int,
+    *,
+    open_settings: bool = False,
+    share_scope: str | None = None,
 ) -> dict[str, Any]:
     """A project shared with the caller.
 
@@ -168,7 +172,15 @@ def shared_project_response(
         "permission_level": level,
         "owner_id": project.user_id,
         "component": component,
+        "share_scope": share_scope,
     }
+
+
+async def _project_share_scopes(request: Request, project_ids: list[str]) -> dict[str, str]:
+    factory = getattr(request.app.state, "factory", None)
+    if factory is None or not project_ids or not factory.may_be_enabled():
+        return {}
+    return await asyncio.to_thread(factory.project_share_scopes, project_ids)
 
 
 async def _shared_projects(
@@ -179,9 +191,15 @@ async def _shared_projects(
     if factory is None or not factory.may_be_enabled():
         return []
     shared = await asyncio.to_thread(factory.shared_projects, user_id, project_ids)
+    scopes = await _project_share_scopes(request, [p.id for p, _ in shared])
     open_settings = _opens_settings(request, user_id)
     return [
-        shared_project_response(project, level, open_settings=open_settings)
+        shared_project_response(
+            project,
+            level,
+            open_settings=open_settings,
+            share_scope=scopes.get(project.id),
+        )
         for project, level in shared
     ]
 
@@ -194,7 +212,11 @@ async def _shared_page(
     if factory is None or not factory.may_be_enabled():
         return None, None
     shared, cursor = await asyncio.to_thread(factory.shared_projects_page, user_id)
-    return [shared_project_response(project, level) for project, level in shared], cursor
+    scopes = await _project_share_scopes(request, [p.id for p, _ in shared])
+    return [
+        shared_project_response(project, level, share_scope=scopes.get(project.id))
+        for project, level in shared
+    ], cursor
 
 
 def _check_auto_compact_window(config: Mapping[str, Any] | None) -> None:
@@ -329,12 +351,16 @@ def create_projects_router(
             )
 
         projects = await asyncio.to_thread(read_projects)
+        own_scopes = await _project_share_scopes(request, [p.id for p in projects])
         shared, shared_cursor = await _shared_page(request, user_id)
+        own_data = await asyncio.to_thread(
+            _to_responses, projects, _opens_settings(request, user_id)
+        )
+        for item in own_data:
+            item["share_scope"] = own_scopes.get(item["id"], "private")
         listing: dict[str, Any] = {
             "object": "list",
-            "data": await asyncio.to_thread(
-                _to_responses, projects, _opens_settings(request, user_id)
-            ),
+            "data": own_data,
         }
         if shared is not None:
             listing["shared_projects"] = sorted(

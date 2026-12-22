@@ -4166,6 +4166,7 @@ class SessionListItem(BaseModel):
     owner: str | None = None
     external_session_id: str | None = None
     shared_with_others: bool | None = None
+    share_scope: Literal["public", "shared", "private"] | None = None
     pending_elicitations_count: int = 0
     # Changes on every park and resolve of this session's prompts, even when the
     # count reads the same (a re-ask within one stream tick). Clients key their
@@ -6747,6 +6748,7 @@ class ProjectObject(BaseModel):
     created_at: int
     updated_at: int | None = None
     config: dict[str, Any] = Field(default_factory=dict)
+    share_scope: Literal["public", "shared", "private"] | None = None
 
 
 class SharedProjectObject(ProjectObject):
@@ -6791,6 +6793,7 @@ class SessionProjectSummary(BaseModel):
     icon: str | None = None
     component: str | None = None
     muted: bool = False
+    share_scope: Literal["public", "shared", "private"] | None = None
 
 
 class CreateProjectRequest(BaseModel):

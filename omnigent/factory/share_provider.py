@@ -526,6 +526,29 @@ class SqlProjectShareProvider:
                 code=ErrorCode.CONFLICT,
             )
 
+    def share_scopes_many(self, project_ids: Sequence[str]) -> dict[str, str]:
+        """Return ``'public' | 'shared' | 'private'`` for each project in *project_ids*."""
+        unique = list(dict.fromkeys(parsed for value in project_ids if (parsed := parse_id(value))))
+        if not unique:
+            return {}
+        scopes: dict[str, str] = {pid: "private" for pid in unique}
+        with self._session("project_share_scopes") as session:
+            for start in range(0, len(unique), MAX_LEVELS_BATCH):
+                chunk = unique[start : start + MAX_LEVELS_BATCH]
+                rows = session.execute(
+                    select(SqlProjectShare.project_id, SqlProjectShare.user_id).where(
+                        SqlProjectShare.workspace_id == current_workspace_id(),
+                        SqlProjectShare.project_id.in_(chunk),
+                        SqlProjectShare.level.in_(GRANTABLE_LEVELS),
+                    )
+                ).all()
+                for pid, uid in rows:
+                    if uid == RESERVED_USER_PUBLIC:
+                        scopes[pid] = "public"
+                    elif scopes.get(pid) != "public":
+                        scopes[pid] = "shared"
+        return scopes
+
     @staticmethod
     def _project_of_share() -> Any:
         return and_(

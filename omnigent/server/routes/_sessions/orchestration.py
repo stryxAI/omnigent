@@ -1481,6 +1481,7 @@ def _build_session_list_item(
     pull_request: SessionPullRequestSummary | None = None,
     pull_requests_synced: bool | None = None,
     project_level: int | None = None,
+    project_share_scope: str | None = None,
     pending_revision: int = 0,
 ) -> SessionListItem:
     """
@@ -1549,6 +1550,27 @@ def _build_session_list_item(
         if owner is not None and owner == user_id
         else None
     )
+    share_scope: Literal["public", "shared", "private"] | None = None
+    if permissions_enabled:
+        from omnigent.stores.conversation_store import (
+            PROJECT_VISIBILITY_LABEL_KEY,
+            PROJECT_VISIBILITY_PRIVATE,
+        )
+
+        has_public_grant = any(g.user_id == RESERVED_USER_PUBLIC for g in grants)
+        has_named_grant = any(g.user_id not in (owner, RESERVED_USER_PUBLIC) for g in grants)
+        inherits_project = (
+            bool(conv.project_id)
+            and (conv.labels or {}).get(PROJECT_VISIBILITY_LABEL_KEY)
+            != PROJECT_VISIBILITY_PRIVATE
+        )
+        inherited_scope = project_share_scope if inherits_project else None
+        if has_public_grant or inherited_scope == "public":
+            share_scope = "public"
+        elif has_named_grant or inherited_scope == "shared":
+            share_scope = "shared"
+        else:
+            share_scope = "private"
     # Per-viewer read tracking, embedded so the client hydrates the unread
     # dots straight from the list (no separate fetch). Built per-user here —
     # `user_id` is the requesting caller, never broadcast to other viewers.
@@ -1578,6 +1600,7 @@ def _build_session_list_item(
         owner=owner,
         external_session_id=conv.external_session_id,
         shared_with_others=shared_with_others,
+        share_scope=share_scope,
         # The persisted row count is a CROSS-REPLICA mirror: the replica
         # holding the runner's tunnel writes it, and a replica that doesn't
         # hold it falls back to the row (max() prefers "shows the parked

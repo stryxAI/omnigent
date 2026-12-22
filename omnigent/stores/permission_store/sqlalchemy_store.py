@@ -1890,6 +1890,26 @@ class SqlAlchemyPermissionStore(PermissionStore):
                 )
             ).scalar_one()
 
+    def space_share_scopes(self, space_ids: Sequence[str]) -> dict[str, str]:
+        """Return ``'public' | 'shared' | 'private'`` for each space id in one batch."""
+        unique = list(dict.fromkeys(space_ids))
+        if not unique:
+            return {}
+        scopes: dict[str, str] = {sid: "private" for sid in unique}
+        with self._session("space_share_scopes") as session:
+            rows = session.execute(
+                select(SqlSpaceShare.space_id, SqlSpaceShare.user_id).where(
+                    SqlSpaceShare.workspace_id == current_workspace_id(),
+                    SqlSpaceShare.space_id.in_(unique),
+                )
+            ).all()
+            for sid, uid in rows:
+                if uid == RESERVED_USER_PUBLIC:
+                    scopes[sid] = "public"
+                elif scopes.get(sid) != "public":
+                    scopes[sid] = "shared"
+        return scopes
+
     def list_spaces_shared_with(
         self,
         principals: Sequence[str],

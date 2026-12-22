@@ -471,9 +471,17 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
         shared, cursor = await asyncio.to_thread(
             factory.shared_projects_page, user_id, after=after, limit=limit
         )
+        scopes = await asyncio.to_thread(
+            factory.project_share_scopes, [project.id for project, _ in shared]
+        )
         return {
             "object": "list",
-            "data": [shared_project_response(project, level) for project, level in shared],
+            "data": [
+                shared_project_response(
+                    project, level, share_scope=scopes.get(project.id)
+                )
+                for project, level in shared
+            ],
             "next_cursor": cursor,
         }
 

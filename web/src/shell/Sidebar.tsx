@@ -306,6 +306,7 @@ import { ProjectRowIcon } from "./ProjectPicker";
 import { EmojiPicker } from "@/components/ProjectIconPicker";
 import { Badge } from "@/components/ui/badge";
 import { SessionStateBadge } from "@/components/SessionStateBadge";
+import { ShareScopeBadge, type ShareScope } from "@/components/ShareScopeBadge";
 import { useSessionRunnerOnline } from "@/hooks/RunnerHealthProvider";
 import { sessionQueryOptions, useActiveRootSessionId } from "@/hooks/useSession";
 import { stateAsOf } from "@/hooks/useSessionPullRequests";
@@ -2313,6 +2314,7 @@ function ProjectFolder({
   placeholder = false,
   includeSharedRuns,
   icon,
+  shareScope,
   windowConversations,
   archived,
   activeConversationId,
@@ -2369,6 +2371,8 @@ function ProjectFolder({
   /** Chosen emoji icon (unicode grapheme), or null/absent for the default
       folder glyph. */
   icon?: string | null;
+  /** Optional sharing scope pill shown on the folder header. */
+  shareScope?: ShareScope | null;
   /** This folder's members from the globally-loaded window (may lag or lead
       the folder's own pages — e.g. a just-moved row carries its optimistic
       membership here before the folder query returns it). */
@@ -2778,6 +2782,7 @@ function ProjectFolder({
           active={headerActive}
           marker={marker}
           muted={menuActions.mute?.muted}
+          shareScope={shareScope}
           conversations={folderRows}
           familyConversations={conversations}
           heldConversations={expanded ? undefined : [...(draftRow ? [draftRow] : []), ...heldRows]}
@@ -2870,7 +2875,13 @@ function SharedProjectFolder({
   Parameters<typeof ProjectFolder>[0],
   "name" | "projectId" | "placeholder" | "shared" | "onToggleCollapsed"
 > & {
-  project: { id: string; name: string; owner_id?: string | null; permission_level?: number | null };
+  project: {
+    id: string;
+    name: string;
+    owner_id?: string | null;
+    permission_level?: number | null;
+    share_scope?: ShareScope | null;
+  };
   temporary: boolean;
   onOwnerFilterChange: (value: SidebarOwnerFilter) => void;
   onOpenProjectHome?: (name: string, id?: string) => void;
@@ -2912,9 +2923,10 @@ function SharedProjectFolder({
       >
         <span className="truncate">{project.name}</span>
         {!temporary && (
-          <UsersIcon
-            aria-label="Shared project"
-            className="ml-auto size-3.5 shrink-0 text-muted-foreground transition-opacity md:group-hover/header:opacity-0 md:group-has-[[data-header-controls]_:focus-visible]/header:opacity-0 md:group-has-[[data-state=open]]/header:opacity-0"
+          <ShareScopeBadge
+            scope={project.share_scope ?? "shared"}
+            size="xs"
+            className="ml-auto transition-opacity md:group-hover/header:opacity-0 md:group-has-[[data-header-controls]_:focus-visible]/header:opacity-0 md:group-has-[[data-state=open]]/header:opacity-0"
           />
         )}
       </Link>
@@ -3012,6 +3024,7 @@ function SharedProjectFolder({
     project.id,
     project.name,
     project.owner_id,
+    project.share_scope,
     temporary,
     expanded,
     homeActive,
@@ -3636,6 +3649,7 @@ function ConversationList({
       name: string;
       icon?: string | null;
       component?: string | null;
+      share_scope?: ShareScope | null;
       /** Shown for shared automation runs; the viewer has no such project yet. */
       placeholder: boolean;
       conversations: Conversation[];
@@ -3655,6 +3669,7 @@ function ConversationList({
         name,
         icon: "placeholder" in folder ? null : folder.icon,
         component: "placeholder" in folder ? null : (folder.component ?? null),
+        share_scope: "placeholder" in folder ? null : (folder.share_scope ?? null),
         placeholder: "placeholder" in folder,
         conversations: orderSessionFamilies(
           sortConversations(inProject, activeOverride, frozenKeys, sortBy, customOrder),
@@ -5120,6 +5135,7 @@ function ConversationList({
                               name={group.name}
                               projectId={group.id}
                               icon={group.icon}
+                              shareScope={group.share_scope}
                               windowConversations={group.conversations}
                               archived={activeTab === "archived"}
                               activeConversationId={displayedActiveId}
@@ -5514,6 +5530,7 @@ function SectionHeader({
   icon,
   marker,
   muted,
+  shareScope,
   active = false,
   hasAction,
   hasPersistentAction,
@@ -5532,6 +5549,8 @@ function SectionHeader({
   marker?: SessionState | null;
   /** Shows the muted bell in the trailing badge slot. */
   muted?: boolean;
+  /** Optional sharing scope pill shown on project folder headers. */
+  shareScope?: ShareScope | null;
   /** Whether this header represents the current page context. */
   active?: boolean;
   /** Whether the section also renders header controls overlaid at the right
@@ -5694,6 +5713,17 @@ function SectionHeader({
             : "md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100",
         )}
       />
+      {shareScope && (
+        <ShareScopeBadge
+          scope={shareScope}
+          size="xs"
+          className={cn(
+            hasTrailingBadge ? "ml-1.5" : "ml-auto",
+            "transition-opacity mobile-app:opacity-100",
+            hasAction && cn(muteBellFade, actionFocusFade),
+          )}
+        />
+      )}
       {/* A hidden row inside this collapsed section carries a marker — surface
             the exact same badge a row would show, pinned to the right edge. A
             muted project shows its bell there instead; a live state wins. */}
@@ -6201,6 +6231,7 @@ function ConversationSection({
   icon,
   marker,
   muted,
+  shareScope,
   active,
   conversations,
   familyConversations,
@@ -6240,6 +6271,8 @@ function ConversationSection({
   marker?: SessionState | null;
   /** Whether the header's project is muted (bell pinned to the trailing slot). */
   muted?: boolean;
+  /** Optional sharing scope pill shown on project folder headers. */
+  shareScope?: ShareScope | null;
   /** Whether this section header represents the current page context. */
   active?: boolean;
   conversations: Conversation[];
@@ -6442,6 +6475,7 @@ function ConversationSection({
             icon={icon}
             marker={marker}
             muted={muted}
+            shareScope={shareScope}
             active={active}
             hasAction={headerAction != null}
             hasPersistentAction={persistentHeaderAction != null}
@@ -8298,6 +8332,24 @@ function ConversationRowImpl({
             <span className="sr-only"> nested {familyMenuCount === 1 ? "agent" : "agents"}</span>
           </span>
         )}
+        {!selectionMode && !isProvisionalRow && conversation.share_scope && (
+          <span
+            className={cn(
+              "ml-auto pl-1.5 shrink-0 flex items-center",
+              hasSessionIndicator ? "mr-6" : showUpdated ? "mr-9" : undefined,
+            )}
+          >
+            <ShareScopeBadge
+              scope={conversation.share_scope}
+              size="xs"
+              className={cn(
+                "transition-opacity",
+                !narrowActions &&
+                  "md:group-hover:opacity-0 md:group-has-[:focus-visible]:opacity-0 md:group-has-[[data-testid=conversation-actions][aria-expanded=true]]:opacity-0",
+              )}
+            />
+          </span>
+        )}
       </div>
       {/* Row 2: the "Show" metadata, each part omitted when it has no value. */}
       <SessionMetaLine
@@ -8443,7 +8495,7 @@ function ConversationRowImpl({
         }}
         onDoubleClick={(e) => {
           if (selectionMode) return;
-          if (!isOwner) return;
+          if (!canRenameInline) return;
           if (isProvisionalRow) return; // no rename before the real session exists
           e.preventDefault();
           // The dblclick's own second click was already recorded above, so
@@ -8867,7 +8919,7 @@ function ConversationRowImpl({
           <SessionUpdatedLabel updatedAt={conversation.updated_at} />
         </span>
       ) : null}
-      {!selectionMode && sharing !== null && (
+      {!selectionMode && sharing !== null && !conversation.share_scope && (
         <span
           role="img"
           // The row's hover surface carries the visible explanation.
@@ -9037,6 +9089,7 @@ const RENDERED_CONVERSATION_FIELDS: readonly (keyof Conversation)[] = [
   "nested_draft_source_id",
   "project_draft_name",
   "shared_with_others",
+  "share_scope",
   "family",
   "runner_online",
   "host_online",

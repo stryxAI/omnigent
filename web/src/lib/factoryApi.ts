@@ -1225,6 +1225,7 @@ export function listSharedFactoryProjects(
     owner_id?: string | null;
     permission_level?: number | null;
     component?: string | null;
+    share_scope?: "public" | "shared" | "private" | null;
   }>
 > {
   return request(`/v1/factory/shared-projects${query({ after, limit: 200 })}`);

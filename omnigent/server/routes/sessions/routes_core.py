@@ -3444,6 +3444,12 @@ def register_core_routes(
                         [project_id for _, project_id in source.sessions if project_id],
                         user_id=user_id,
                     )
+                factory = getattr(request.app.state, "factory", None)
+                project_scopes = (
+                    factory.project_share_scopes([p.id for p in projects])
+                    if factory is not None and factory.may_be_enabled() and projects
+                    else {}
+                )
                 for proj in projects:
                     icon = proj.config.get("icon")
                     raw_component = proj.config.get("component")
@@ -3458,6 +3464,7 @@ def register_core_routes(
                         icon=icon if isinstance(icon, str) else None,
                         component=component,
                         muted=proj.config.get("muted") is True,
+                        share_scope=project_scopes.get(proj.id, "private"),
                     )
             # Legacy path: label-derived projects (id=None unless already first-class).
             legacy_names = (
@@ -4048,6 +4055,22 @@ def register_core_routes(
         page = reads.page
         family_info = reads.family_info
         user_is_admin = reads.user_is_admin
+        factory_runtime = getattr(request.app.state, "factory", None)
+        batch_project_ids = list(
+            dict.fromkeys(
+                conv.project_id
+                for b in reads.batches
+                for conv in b.conversations
+                if conv.project_id
+            )
+        )
+        batch_project_scopes = (
+            await asyncio.to_thread(factory_runtime.project_share_scopes, batch_project_ids)
+            if factory_runtime is not None
+            and factory_runtime.may_be_enabled()
+            and batch_project_ids
+            else {}
+        )
         items: list[SessionListItem] = []
         for batch in reads.batches:
             list_batch = batch.conversations
@@ -4100,6 +4123,9 @@ def register_core_routes(
                         pull_request=pull_requests.get(conv.id, (None, None))[0],
                         pull_requests_synced=pull_requests.get(conv.id, (None, None))[1],
                         project_level=batch.project_levels.get(conv.id),
+                        project_share_scope=(
+                            batch_project_scopes.get(conv.project_id) if conv.project_id else None
+                        ),
                     )
                     for conv in list_batch
                     if conv.agent_id is not None
@@ -4337,6 +4363,15 @@ def register_core_routes(
         pull_requests = _pull_requests_from_summaries(rows.pull_request_summaries, convs)
         conv_ids = [c.id for c in convs]
         pending_counts, pending_revisions = pending_elicitations.counts_and_revisions_for(conv_ids)
+        factory_runtime = getattr(request.app.state, "factory", None)
+        watched_project_ids = list(dict.fromkeys(c.project_id for c in convs if c.project_id))
+        watched_project_scopes = (
+            await asyncio.to_thread(factory_runtime.project_share_scopes, watched_project_ids)
+            if factory_runtime is not None
+            and factory_runtime.may_be_enabled()
+            and watched_project_ids
+            else {}
+        )
         items = [
             _build_session_list_item(
                 conv,
@@ -4347,6 +4382,9 @@ def register_core_routes(
                 user_is_admin=user_is_admin,
                 permissions_enabled=permission_store is not None,
                 project_level=project_levels.get(conv.id),
+                project_share_scope=(
+                    watched_project_scopes.get(conv.project_id) if conv.project_id else None
+                ),
                 pending_count=pending_counts.get(conv.id, 0),
                 pending_revision=pending_revisions.get(conv.id, 0),
                 child_session_ids=child_ids_by_parent[conv.id],
