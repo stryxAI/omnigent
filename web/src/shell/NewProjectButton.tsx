@@ -61,6 +61,7 @@ import {
   isSandboxRepoInCatalog,
   sandboxRepoProblem,
 } from "@/lib/sandboxRepositories";
+import { ProjectComponentInput } from "./ProjectComponentInput";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { joinPath } from "./WorkspacePicker";
 import { WorkspacePickerDialog } from "./WorkspacePickerDialog";
@@ -236,6 +237,7 @@ export const NewProjectButton = memo(function NewProjectButton({
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const [component, setComponent] = useState("");
   const [icon, setIcon] = useState<string | undefined>(undefined);
   const [emojiOpen, setEmojiOpen] = useState(false);
   // Where the project runs: a host id, or a sandbox choice (see sandboxHostChoice).
@@ -365,6 +367,7 @@ export const NewProjectButton = memo(function NewProjectButton({
     submissionGeneration.current += 1;
     setOpen(false);
     setName("");
+    setComponent("");
     setIcon(undefined);
     setRunOn(null);
     runOnPicked.current = false;
@@ -539,6 +542,8 @@ export const NewProjectButton = memo(function NewProjectButton({
 
     const config: FactoryProjectPlacement = {};
     if (icon) config.icon = icon;
+    const trimmedComponent = component.trim();
+    if (trimmedComponent) config.component = trimmedComponent;
     if (runsOnSandbox) {
       config.host_id = SANDBOX_HOST_CHOICE;
       if (sandboxProvider) config.sandbox_provider = sandboxProvider;
@@ -602,6 +607,7 @@ export const NewProjectButton = memo(function NewProjectButton({
       return;
     submissionGeneration.current += 1;
     setName("");
+    setComponent("");
     setPublicAccess("manager");
     setFactoryProject(null);
     setIcon(undefined);
@@ -763,6 +769,19 @@ export const NewProjectButton = memo(function NewProjectButton({
                   void submit();
                 }
               }}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="new-project-component" className="font-medium text-ui">
+              Component <span className="font-normal text-muted-foreground">(optional)</span>
+            </label>
+            <ProjectComponentInput
+              id="new-project-component"
+              testId="new-project-component"
+              value={component}
+              onChange={setComponent}
+              disabled={isPending || configurationDisabled}
+              enabled={open}
             />
           </div>
           {repositoryCreation && (

@@ -3,10 +3,9 @@
 // and effort for native harnesses), shown with the project's last start applied.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
   Dialog,
@@ -27,7 +26,8 @@ import {
 import { identityPermissionModes } from "@/projectHome/FactoryIdentitySettings";
 import { FactoryOptInField } from "@/projectHome/FactoryOptInField";
 import { Switch } from "@/components/ui/switch";
-import { useProjectConfig, useProjects, useUpdateProjectConfig } from "@/hooks/useConversations";
+import { useProjectConfig, useUpdateProjectConfig } from "@/hooks/useConversations";
+import { ProjectComponentInput } from "./ProjectComponentInput";
 import { useAvailableAgents } from "@/hooks/useAvailableAgents";
 import { useAgentModelChoices } from "@/hooks/useAgentModelChoices";
 import { useStableCallback } from "@/hooks/useStableCallback";
@@ -138,35 +138,6 @@ export function ProjectSettingsDialog({
   );
   const queryClient = useQueryClient();
   const updateConfig = useUpdateProjectConfig();
-  const allProjects = useProjects({ enabled: open });
-  const existingComponents = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of allProjects.data ?? []) {
-      const comp = p.component?.trim();
-      if (comp) set.add(comp);
-    }
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [allProjects.data]);
-  const [componentMenuOpen, setComponentMenuOpen] = useState(false);
-  const [componentTyped, setComponentTyped] = useState(false);
-  const componentWrapRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!open) {
-      setComponentMenuOpen(false);
-      setComponentTyped(false);
-    }
-  }, [open]);
-  useEffect(() => {
-    if (!componentMenuOpen) return;
-    const onDown = (ev: MouseEvent) => {
-      if (componentWrapRef.current && !componentWrapRef.current.contains(ev.target as Node)) {
-        setComponentMenuOpen(false);
-        setComponentTyped(false);
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [componentMenuOpen]);
   const hosts = useHosts();
   // Pin the stored default agent into discovery so an already-configured
   // session-scoped agent (archived / paginated out of the scan) still
@@ -592,119 +563,14 @@ export function ProjectSettingsDialog({
             hint="Optional sidebar group (pick existing or type a new one)"
             htmlFor="project-settings-component"
           >
-            <div ref={componentWrapRef} className="relative w-full">
-              <Input
-                id="project-settings-component"
-                data-testid="project-settings-component"
-                autoComplete="off"
-                placeholder="e.g. fpv_interceptor, operations…"
-                value={component}
-                className="pr-8"
-                onFocus={() => {
-                  setComponentMenuOpen(true);
-                  setComponentTyped(false);
-                }}
-                onClick={() => setComponentMenuOpen(true)}
-                onChange={(e) => {
-                  setComponent(e.target.value);
-                  setComponentMenuOpen(true);
-                  setComponentTyped(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && componentMenuOpen) {
-                    e.stopPropagation();
-                    setComponentMenuOpen(false);
-                    setComponentTyped(false);
-                  }
-                }}
-                disabled={isLoading}
-              />
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label="Toggle component suggestions"
-                disabled={isLoading}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setComponentMenuOpen((prev) => !prev);
-                  setComponentTyped(false);
-                }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                <ChevronDownIcon className="size-4 opacity-70" />
-              </button>
-              {componentMenuOpen && (() => {
-                const q = componentTyped ? component.trim().toLowerCase() : "";
-                const filtered = q
-                  ? existingComponents.filter((n) => n.toLowerCase().includes(q))
-                  : existingComponents;
-                const trimmed = component.trim();
-                const exactExists = existingComponents.some(
-                  (n) => n.toLowerCase() === trimmed.toLowerCase(),
-                );
-                return (
-                  <div
-                    role="listbox"
-                    className="absolute left-0 right-0 top-full z-50 mt-1 max-h-52 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
-                  >
-                    {filtered.map((name) => {
-                      const selected = name === trimmed;
-                      return (
-                        <button
-                          key={name}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setComponent(name);
-                            setComponentMenuOpen(false);
-                            setComponentTyped(false);
-                          }}
-                          className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
-                        >
-                          <span className="truncate">{name}</span>
-                          {selected && <CheckIcon className="size-3.5 shrink-0 opacity-80" />}
-                        </button>
-                      );
-                    })}
-                    {trimmed && !exactExists && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setComponent(trimmed);
-                          setComponentMenuOpen(false);
-                          setComponentTyped(false);
-                        }}
-                        className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm text-primary hover:bg-accent"
-                      >
-                        Create &ldquo;{trimmed}&rdquo;
-                      </button>
-                    )}
-                    {trimmed && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setComponent("");
-                          setComponentMenuOpen(false);
-                          setComponentTyped(false);
-                        }}
-                        className="mt-0.5 flex w-full items-center rounded-sm border-t border-border/60 px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                      >
-                        Clear group (ungrouped)
-                      </button>
-                    )}
-                    {!filtered.length && !trimmed && (
-                      <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                        Type a group name to create one
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-            </div>
+            <ProjectComponentInput
+              id="project-settings-component"
+              testId="project-settings-component"
+              value={component}
+              onChange={setComponent}
+              disabled={isLoading}
+              enabled={open}
+            />
           </Field>
           <Field label="Host" hint="Where new sessions run by default">
             <Select
