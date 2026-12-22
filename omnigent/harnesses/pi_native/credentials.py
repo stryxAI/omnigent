@@ -2109,7 +2109,9 @@ def pi_native_provider_launch(
     model_arg = (
         f"{model_provider_id}/{selected_model}" if "/" in selected_model else selected_model
     )
-    args = ["--provider", model_provider_id, "--model", model_arg]
+    # Pass --approve so Pi trusts the sandbox project folder automatically
+    # instead of stalling on an interactive "Trust project folder?" TUI prompt.
+    args = ["--approve", "--provider", model_provider_id, "--model", model_arg]
     thinking: str | None = None
     effort_warning: str | None = None
     if reasoning_effort and reasoning_effort not in EFFORT_CLEAR_VALUES:

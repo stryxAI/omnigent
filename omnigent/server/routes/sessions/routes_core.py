@@ -4363,7 +4363,9 @@ def register_core_routes(
         pull_requests = _pull_requests_from_summaries(rows.pull_request_summaries, convs)
         conv_ids = [c.id for c in convs]
         pending_counts, pending_revisions = pending_elicitations.counts_and_revisions_for(conv_ids)
-        factory_runtime = getattr(request.app.state, "factory", None)
+        factory_runtime = (
+            getattr(connection.app.state, "factory", None) if connection is not None else None
+        )
         watched_project_ids = list(dict.fromkeys(c.project_id for c in convs if c.project_id))
         watched_project_scopes = (
             await asyncio.to_thread(factory_runtime.project_share_scopes, watched_project_ids)
