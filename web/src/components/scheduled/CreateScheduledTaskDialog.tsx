@@ -11,6 +11,7 @@ import {
   ClockIcon,
   FolderIcon,
   FolderOpenIcon,
+  GitBranchIcon,
   MonitorIcon,
   PlugIcon,
   RefreshCwIcon,
@@ -180,10 +181,15 @@ import {
   type ScheduledTaskSessionMode,
 } from "@/lib/scheduledTasksApi";
 import {
+  composeSandboxWorkspace,
+  deriveRepoName,
   isValidSandboxRepoUrl,
   SANDBOX_REPO_LABEL_KEY,
+  sandboxRepoProblem,
   splitSandboxWorkspace,
 } from "@/lib/sandboxRepositories";
+import { SandboxRepositoryPicker } from "@/shell/SandboxRepositoryPicker";
+import { projectRepository } from "@/shell/projectPrefill";
 import { localTimezone } from "@/lib/timezones";
 import { describeSchedule } from "@/lib/scheduleText";
 import { Link } from "@/lib/routing";
@@ -357,8 +363,10 @@ function ScheduledTaskDialogContent({
     info !== "loading" &&
     info.scheduled_task_mcp_services === true &&
     !!info.enabled_connections?.includes("mcp");
+  const sandboxWorkspacesSupported =
+    info !== "loading" && info.scheduled_task_sandbox_workspaces === true;
   const sandboxRepoCatalog =
-    info !== "loading" && info.scheduled_task_sandbox_workspaces === true && info.sandbox_provider
+    sandboxWorkspacesSupported && info.sandbox_provider
       ? (info.sandbox_provider_capabilities?.[info.sandbox_provider]?.repo_catalog ?? [])
       : [];
   const sandboxAutomationNotice =
@@ -561,10 +569,22 @@ function ScheduledTaskDialogContent({
     setEndingMenuOpen(next);
     handleSelectOpenChange(next);
   }
+  const [sandboxRepoMenuOpen, setSandboxRepoMenuOpen] = useState(false);
+  const [sandboxRepoPendingUrl, setSandboxRepoPendingUrl] = useState("");
+  function changeSandboxRepoMenuOpen(next: boolean) {
+    setSandboxRepoMenuOpen(next);
+    handleSelectOpenChange(next);
+  }
+  useScheduleEscape(open && sandboxRepoMenuOpen, () => {
+    changeSandboxRepoMenuOpen(false);
+    return true;
+  });
   const [advancedOpen, setAdvancedOpen] = useState(false);
   function resetMenus() {
     setAdvancedOpen(false);
     setWorkspaceBrowserOpen(false);
+    setSandboxRepoMenuOpen(false);
+    setSandboxRepoPendingUrl("");
     setProjectMenuOpen(false);
     setAgentMenuOpen(false);
     setScheduleMenuOpen(false);
@@ -1162,6 +1182,8 @@ function ScheduledTaskDialogContent({
     // Host directories and sandbox repository URLs are different workspace inputs.
     setWorkspace(nextWorkspace);
     setWorkspaceBrowserOpen(false);
+    setSandboxRepoMenuOpen(false);
+    setSandboxRepoPendingUrl("");
   }
   function handleModelChange(model: string) {
     sourcePrefilledRef.current = true;
@@ -1629,9 +1651,40 @@ function ScheduledTaskDialogContent({
       : schedule.end?.type === "until"
         ? "On date"
         : "Never";
+  const selectedProjectRecord =
+    pickedProject ??
+    (effectiveProjectChoice !== null
+      ? projects.find((p) => p.name === effectiveProjectChoice)
+      : savedProjectId !== null
+        ? projects.find((p) => p.id === savedProjectId)
+        : undefined);
+  const inheritedProjectRepo = selectedProjectRecord?.config
+    ? projectRepository(selectedProjectRecord.config.repository)
+    : undefined;
+  const inheritedProjectRepoLabel = inheritedProjectRepo
+    ? `${deriveRepoName(inheritedProjectRepo.url) ?? inheritedProjectRepo.url}${inheritedProjectRepo.branch ? `#${inheritedProjectRepo.branch}` : ""}`
+    : null;
+  const sandboxRepoFreeform =
+    sandboxMode && sandboxWorkspacesSupported && sandboxRepoCatalog.length === 0;
+  const parsedSandboxWorkspace = sandboxWorkspace ? splitSandboxWorkspace(sandboxWorkspace) : null;
+  const sandboxRepoSelections = parsedSandboxWorkspace ? [parsedSandboxWorkspace] : [];
+  const sandboxRepoError = sandboxRepoFreeform
+    ? sandboxRepoPendingUrl.trim() !== ""
+      ? "Add or clear the repository URL before saving."
+      : parsedSandboxWorkspace
+        ? (sandboxRepoProblem(parsedSandboxWorkspace.url, parsedSandboxWorkspace.branch)?.message ??
+          null)
+        : null
+    : null;
+  const sandboxWorkspaceDisplay = parsedSandboxWorkspace
+    ? `${deriveRepoName(parsedSandboxWorkspace.url) ?? parsedSandboxWorkspace.url}${parsedSandboxWorkspace.branch ? `#${parsedSandboxWorkspace.branch}` : ""}`
+    : "";
   const workspaceSummary = sandboxMode
-    ? (sandboxRepoCatalog.find((repo) => repo.url === sandboxWorkspace)?.name ??
-      (sandboxWorkspace || "Provider default"))
+    ? sandboxRepoCatalog.length > 0
+      ? (sandboxRepoCatalog.find((repo) => repo.url === sandboxWorkspace)?.name ??
+        (sandboxWorkspace || "Provider default"))
+      : sandboxWorkspaceDisplay ||
+        (inheritedProjectRepoLabel ? `Project (${inheritedProjectRepoLabel})` : "None")
     : workspace || "No workspace";
   const permissionOptions = harnessSettings.permissions.filter(
     (option) => harnessSettings.harness === "claude-native" || option.value !== "default",
@@ -1780,6 +1833,7 @@ function ScheduledTaskDialogContent({
     policyRegistryBlockedReason,
     scheduleInAdvanced && scheduleReason,
     workspaceWithoutHost && "Pick a host before pinning a workspace.",
+    sandboxRepoError,
     costLimitInvalid && "Enter a cost limit greater than zero, or leave it blank.",
     pollingBlockedReason,
     workerSettings !== null && workerHarnessSettings.blockedReason,
@@ -1795,6 +1849,7 @@ function ScheduledTaskDialogContent({
         ((isEdit || fromSession !== null) &&
           (!recurrenceValid || scheduleUnsupported || unsupportedByScheduler)))) ||
       workspaceWithoutHost ||
+      Boolean(sandboxRepoError) ||
       costLimitInvalid ||
       Boolean(pollingBlockedReason) ||
       (workerSettings !== null && Boolean(workerHarnessSettings.blockedReason)) ||
@@ -1959,7 +2014,7 @@ function ScheduledTaskDialogContent({
       let workspacePatch: { workspace?: string | null } = {};
       if (sandboxMode) {
         const hasNewSelection = editingTask === null && selectedWorkspace !== "";
-        if (sandboxRepoCatalog.length > 0 && (workspaceChanged || hasNewSelection)) {
+        if (sandboxWorkspacesSupported && (workspaceChanged || hasNewSelection)) {
           workspacePatch = { workspace: selectedWorkspace || null };
         }
       } else if (hostId !== "" && selectedWorkspace !== "") {
@@ -2915,48 +2970,108 @@ function ScheduledTaskDialogContent({
                             />
                           )}
 
-                          {(!sandboxMode || sandboxRepoCatalog.length > 0) && (
+                          {(!sandboxMode ||
+                            sandboxRepoCatalog.length > 0 ||
+                            sandboxWorkspacesSupported) && (
                             <div className="flex min-h-9 items-center justify-between gap-4 py-px">
                               <span className="text-ui text-muted-foreground">
                                 {sandboxMode ? "Repository" : "Workspace"}
                               </span>
                               {sandboxMode ? (
-                                <Select
-                                  value={sandboxWorkspace || PROVIDER_DEFAULT}
-                                  onValueChange={(value) =>
-                                    setWorkspace(value === PROVIDER_DEFAULT ? "" : value)
-                                  }
-                                  onOpenChange={handleSelectOpenChange}
-                                  componentId="tasks.scheduled.sandbox_repository"
-                                >
-                                  <SelectTrigger asChild hideIcon>
-                                    <ComposerHarnessTrigger
-                                      label="Repository"
-                                      model={workspaceSummary}
-                                      icon={<FolderOpenIcon className="size-4 shrink-0" />}
-                                      className={AUTOMATION_ADVANCED_CONTROL_TRIGGER_CLASS_NAME}
-                                      data-testid="task-sandbox-repository"
-                                    />
-                                  </SelectTrigger>
-                                  <SelectContent position="popper" align="end">
-                                    <SelectItem value={PROVIDER_DEFAULT}>
-                                      Provider default
-                                    </SelectItem>
-                                    {savedSandboxWorkspace &&
-                                      !sandboxRepoCatalog.some(
-                                        (repo) => repo.url === savedSandboxWorkspace,
-                                      ) && (
-                                        <SelectItem value={savedSandboxWorkspace}>
-                                          {savedSandboxWorkspace}
-                                        </SelectItem>
-                                      )}
-                                    {sandboxRepoCatalog.map((repo) => (
-                                      <SelectItem key={repo.url} value={repo.url}>
-                                        {repo.name}
+                                sandboxRepoCatalog.length > 0 ? (
+                                  <Select
+                                    value={sandboxWorkspace || PROVIDER_DEFAULT}
+                                    onValueChange={(value) =>
+                                      setWorkspace(value === PROVIDER_DEFAULT ? "" : value)
+                                    }
+                                    onOpenChange={handleSelectOpenChange}
+                                    componentId="tasks.scheduled.sandbox_repository"
+                                  >
+                                    <SelectTrigger asChild hideIcon>
+                                      <ComposerHarnessTrigger
+                                        label="Repository"
+                                        model={workspaceSummary}
+                                        icon={<FolderOpenIcon className="size-4 shrink-0" />}
+                                        className={AUTOMATION_ADVANCED_CONTROL_TRIGGER_CLASS_NAME}
+                                        data-testid="task-sandbox-repository"
+                                      />
+                                    </SelectTrigger>
+                                    <SelectContent position="popper" align="end">
+                                      <SelectItem value={PROVIDER_DEFAULT}>
+                                        Provider default
                                       </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
+                                      {savedSandboxWorkspace &&
+                                        !sandboxRepoCatalog.some(
+                                          (repo) => repo.url === savedSandboxWorkspace,
+                                        ) && (
+                                          <SelectItem value={savedSandboxWorkspace}>
+                                            {savedSandboxWorkspace}
+                                          </SelectItem>
+                                        )}
+                                      {sandboxRepoCatalog.map((repo) => (
+                                        <SelectItem key={repo.url} value={repo.url}>
+                                          {repo.name}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                ) : (
+                                  <Popover
+                                    open={sandboxRepoMenuOpen}
+                                    onOpenChange={changeSandboxRepoMenuOpen}
+                                  >
+                                    <PopoverTrigger asChild>
+                                      <ComposerHarnessTrigger
+                                        label="Repository"
+                                        model={workspaceSummary}
+                                        icon={<GitBranchIcon className="size-4 shrink-0" />}
+                                        className={AUTOMATION_ADVANCED_CONTROL_TRIGGER_CLASS_NAME}
+                                        data-testid="task-sandbox-repository"
+                                      />
+                                    </PopoverTrigger>
+                                    <PopoverContent
+                                      align="end"
+                                      className="w-80 p-3 sm:w-96"
+                                      onPointerDownOutside={keepParentPopoverOpenForNestedMenu}
+                                      onFocusOutside={keepParentPopoverOpenOnFocus}
+                                    >
+                                      <div className="space-y-2.5">
+                                        {inheritedProjectRepoLabel && !sandboxWorkspace && (
+                                          <p className="text-xs text-muted-foreground">
+                                            Inherits{" "}
+                                            <span className="font-medium text-foreground">
+                                              {inheritedProjectRepoLabel}
+                                            </span>{" "}
+                                            from project{" "}
+                                            <span className="font-medium text-foreground">
+                                              {selectedProjectRecord?.name}
+                                            </span>
+                                            . Choose a repository below to override.
+                                          </p>
+                                        )}
+                                        <SandboxRepositoryPicker
+                                          selections={sandboxRepoSelections}
+                                          onChange={(repos) => {
+                                            const first = repos[0];
+                                            setWorkspace(
+                                              first
+                                                ? (composeSandboxWorkspace(
+                                                    first.url,
+                                                    first.branch,
+                                                  ) ?? "")
+                                                : "",
+                                            );
+                                          }}
+                                          maxRepos={1}
+                                          enabled={open && sandboxMode}
+                                          testIdPrefix="task-sandbox-repo"
+                                          pendingUrl={sandboxRepoPendingUrl}
+                                          onPendingUrlChange={setSandboxRepoPendingUrl}
+                                        />
+                                      </div>
+                                    </PopoverContent>
+                                  </Popover>
+                                )
                               ) : (
                                 <ComposerHarnessTrigger
                                   label="Workspace"

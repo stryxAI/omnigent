@@ -1219,9 +1219,11 @@ async def _run_fire_for_task(
     await recorder.check()
     # Before this run provisions its sandbox, so the new sandbox gets quota an earlier one freed.
     await _free_earlier_run_sandboxes(deps, task, recorder.run_id)
+    fire_project: Project | None = None
     try:
         start_fire_stage("session_create")
         effective, agent = await _own_task_agent(deps, effective)
+        fire_project = await _fire_project(deps, task)
         mcp_selection = await _run_mcp_selection(
             deps, task, effective.host_id or recorder.managed_host_id
         )
@@ -1229,9 +1231,13 @@ async def _run_fire_for_task(
             deps,
             effective,
             agent=agent,
+            project=fire_project,
+            project_resolved=True,
             manager_project=manager_project,
             labels={
-                **_session_labels(task, mcp_selection, recorder.managed_host_id),
+                **_session_labels(
+                    task, mcp_selection, recorder.managed_host_id, project=fire_project
+                ),
                 SCHEDULED_TASK_RUN_LABEL_KEY: recorder.run_id,
                 SCHEDULED_TASK_INITIAL_RUN_LABEL_KEY: recorder.run_id,
                 **({SCHEDULED_TASK_POLICIES_LABEL_KEY: task.id} if task.policies else {}),
@@ -1358,8 +1364,10 @@ async def _run_fire_for_task(
         return
 
     if hand_off:
+        resolved_workspaces = _sandbox_workspaces(task, project=fire_project)
+        hand_off_workspace = resolved_workspaces[0] if resolved_workspaces else task.workspace
         await recorder.hand_off_managed(
-            conv, replace(effective, workspace=task.workspace), fire_dispatch.managed_start
+            conv, replace(effective, workspace=hand_off_workspace), fire_dispatch.managed_start
         )
     else:
         await recorder.finish("running", conversation_id=conv.id)
@@ -1603,7 +1611,13 @@ async def _sandbox_never_started(deps: FireDeps, task: ScheduledTask, conv: Conv
     ):
         return False
     problem = await continued_session_problem(
-        task, conv, host_store=deps.host_store, permission_store=deps.permission_store
+        task,
+        conv,
+        host_store=deps.host_store,
+        permission_store=deps.permission_store,
+        project_store=deps.project_store,
+        single_user_owner=deps.single_user_owner,
+        factory=getattr(deps.app_state, "factory", None),
     )
     return problem is None
 
@@ -1641,6 +1655,9 @@ async def _continue_session(
         host_store=deps.host_store,
         permission_store=deps.permission_store,
         agents_by_id=agents_by_id,
+        project_store=deps.project_store,
+        single_user_owner=deps.single_user_owner,
+        factory=getattr(deps.app_state, "factory", None),
     )
     if problem is not None:
         reason, error_code = problem
@@ -2017,6 +2034,9 @@ async def continued_session_problem(
     host_store: Any | None,
     permission_store: Any | None,
     agents_by_id: Mapping[str, Agent] | None = None,
+    project_store: Any | None = None,
+    single_user_owner: str | None = None,
+    factory: Any | None = None,
 ) -> tuple[str, str] | None:
     """Why ``conv`` cannot take *task*'s prompts, with an error code, or ``None`` if it can.
 
@@ -2031,6 +2051,9 @@ async def continued_session_problem(
         host_store=host_store,
         permission_store=permission_store,
         agents_by_id=agents_by_id,
+        project_store=project_store,
+        single_user_owner=single_user_owner,
+        factory=factory,
     )
 
 
@@ -2041,6 +2064,9 @@ def check_continued_session(
     host_store: Any | None,
     permission_store: Any | None,
     agents_by_id: Mapping[str, Agent] | None = None,
+    project_store: Any | None = None,
+    single_user_owner: str | None = None,
+    factory: Any | None = None,
 ) -> tuple[str, str] | None:
     """Check a stored continuation from a worker, shared by firing and manager health."""
     if conv is None:
@@ -2069,7 +2095,14 @@ def check_continued_session(
             "to a mode that asks for approval, or clear the automation's mode",
             UNATTENDED_PERMISSION_ERROR_CODE,
         )
-    problem = continued_session_placement_problem(task, conv, host_store=host_store)
+    problem = continued_session_placement_problem(
+        task,
+        conv,
+        host_store=host_store,
+        project_store=project_store,
+        single_user_owner=single_user_owner,
+        factory=factory,
+    )
     if problem is not None:
         return problem
     from omnigent.server.routes._sessions.helpers import _last_task_error_from_labels
@@ -2087,7 +2120,13 @@ def check_continued_session(
 
 
 def continued_session_placement_problem(
-    task: ScheduledTask, conv: Conversation, *, host_store: Any | None
+    task: ScheduledTask,
+    conv: Conversation,
+    *,
+    host_store: Any | None,
+    project_store: Any | None = None,
+    single_user_owner: str | None = None,
+    factory: Any | None = None,
 ) -> tuple[str, str] | None:
     """Share continuation placement checks, including the task's own worktree exception."""
     # A pin the task changed since would otherwise be ignored silently: the
@@ -2127,7 +2166,19 @@ def continued_session_placement_problem(
         )
     # A reminder joining its session's sandbox is held to the host pin above instead.
     if task.execution_target == "managed_sandbox" and not joins_session_sandbox(task):
-        if read_managed_repo_workspaces(conv.labels) != _sandbox_workspaces(task):
+        project = (
+            _task_project_readonly(
+                project_store,
+                task,
+                single_user_owner=single_user_owner,
+                factory=factory,
+            )
+            if task.workspace is None and task.project_id is not None
+            else None
+        )
+        if read_managed_repo_workspaces(conv.labels) != _sandbox_workspaces(
+            task, project=project
+        ):
             return "the session uses a different repository", "continued_session_incompatible"
         if conv.host_id is None:
             # Hostless only while the task's own first run provisions its sandbox.
@@ -2303,7 +2354,18 @@ async def _continued_host_binding(deps: FireDeps, task: ScheduledTask) -> tuple[
     )
     if earlier is None or earlier.host_id != host_id or earlier.workspace is None:
         return None
-    if read_managed_repo_workspaces(earlier.labels) != _sandbox_workspaces(task):
+    project = (
+        await asyncio.to_thread(
+            _task_project_readonly,
+            deps.project_store,
+            task,
+            single_user_owner=deps.single_user_owner,
+            factory=getattr(deps.app_state, "factory", None),
+        )
+        if task.workspace is None and task.project_id is not None
+        else None
+    )
+    if read_managed_repo_workspaces(earlier.labels) != _sandbox_workspaces(task, project=project):
         return None
     return host_id, earlier.workspace
 
@@ -2741,6 +2803,31 @@ async def _agent_revision(deps: FireDeps, conv: Conversation) -> str | None:
     )
 
 
+def _task_project_readonly(
+    project_store: Any | None,
+    task: ScheduledTask,
+    *,
+    single_user_owner: str | None = None,
+    factory: Any | None = None,
+) -> Project | None:
+    """Read the project attached to *task* (owned or shared-writable), without mutating *task*."""
+    if task.project_id is None or project_store is None:
+        return None
+    owner = task.user_id if task.user_id is not None else single_user_owner
+    project = project_store.get(task.project_id, user_id=owner)
+    if project is None and factory is not None and owner is not None and factory.may_be_enabled():
+        from omnigent.server.auth import LEVEL_EDIT
+
+        get_for_access = getattr(project_store, "get_for_access", None)
+        if callable(get_for_access):
+            candidate = get_for_access([task.project_id]).get(task.project_id)
+            if candidate is not None and factory.enabled_for(candidate.user_id):
+                level = factory.project_level(candidate, owner)
+                if level is not None and level >= LEVEL_EDIT:
+                    project = candidate
+    return project
+
+
 async def _fire_project(deps: FireDeps, task: ScheduledTask) -> Project | None:
     """Return the project to file a fired session into, or ``None``.
 
@@ -2749,8 +2836,13 @@ async def _fire_project(deps: FireDeps, task: ScheduledTask) -> Project | None:
     if task.project_id is None or deps.project_store is None:
         # Without a store the id can't be verified, so file nothing.
         return None
-    owner = task.user_id if task.user_id is not None else deps.single_user_owner
-    project = await asyncio.to_thread(deps.project_store.get, task.project_id, user_id=owner)
+    project = await asyncio.to_thread(
+        _task_project_readonly,
+        deps.project_store,
+        task,
+        single_user_owner=deps.single_user_owner,
+        factory=getattr(deps.app_state, "factory", None),
+    )
     if project is None:
         _logger.warning(
             "scheduled fire: task %s project %s no longer exists; leaving the session unfiled",
@@ -2768,14 +2860,23 @@ async def _fire_project(deps: FireDeps, task: ScheduledTask) -> Project | None:
     return project
 
 
-def _sandbox_workspaces(task: ScheduledTask) -> list[str]:
-    """Repository selection, excluding stale directory pins from legacy sandbox tasks."""
-    if (
-        task.execution_target == "managed_sandbox"
-        and task.workspace is not None
-        and is_repo_workspace(task.workspace)
-    ):
+def _sandbox_workspaces(
+    task: ScheduledTask, *, project: Project | None = None
+) -> list[str]:
+    """Repository selection, excluding stale directory pins from legacy sandbox tasks.
+
+    Falls back to the task's project repository when the task does not pin one explicitly.
+    """
+    if task.execution_target != "managed_sandbox":
+        return []
+    if task.workspace is not None and is_repo_workspace(task.workspace):
         return [task.workspace]
+    if project is not None and isinstance(project.config, dict):
+        from omnigent.server.routes._session_create_validation import saved_managed_repository
+
+        project_repo = saved_managed_repository(project.config)
+        if project_repo is not None:
+            return [project_repo]
     return []
 
 
@@ -2793,6 +2894,8 @@ def _session_labels(
     task: ScheduledTask,
     mcp_selection: SessionMcpSelection | None = None,
     managed_host_id: str | None = None,
+    *,
+    project: Project | None = None,
 ) -> dict[str, str]:
     """Labels a fired session starts with.
 
@@ -2811,7 +2914,7 @@ def _session_labels(
     labels = {
         **selection_labels,
         SCHEDULED_TASK_ORIGIN_LABEL_KEY: task.id,
-        **managed_repo_labels(_sandbox_workspaces(task)),
+        **managed_repo_labels(_sandbox_workspaces(task, project=project)),
     }
     if task.execution_target == "managed_sandbox" and managed_host_id is not None:
         from omnigent.server.managed_hosts import REQUESTED_HOST_ID_LABEL_KEY
@@ -2836,6 +2939,8 @@ async def _create_session(
     manager_project: Project | None = None,
     manager_project_active: bool = False,
     agent: Agent | None = None,
+    project: Project | None = None,
+    project_resolved: bool = False,
 ) -> Conversation:
     # Host operations and database threads can commit after caller cancellation.
     creation = asyncio.create_task(
@@ -2847,6 +2952,8 @@ async def _create_session(
             manager_project=manager_project,
             manager_project_active=manager_project_active,
             agent=agent,
+            project=project,
+            project_resolved=project_resolved,
         )
     )
     try:
@@ -2878,6 +2985,8 @@ async def _create_session_resources(
     manager_project: Project | None = None,
     manager_project_active: bool = False,
     agent: Agent | None = None,
+    project: Project | None = None,
+    project_resolved: bool = False,
 ) -> Conversation:
     """Create a conversation bound to the task's agent, carrying the stored spec.
 
@@ -2898,7 +3007,8 @@ async def _create_session_resources(
 
     if agent is None:
         agent = await asyncio.to_thread(deps.agent_store.get, task.agent_id)
-    project = await _fire_project(deps, task)
+    if not project_resolved:
+        project = await _fire_project(deps, task)
     source = (
         await asyncio.to_thread(deps.conversation_store.get_conversation, task.source_session_id)
         if task.source_session_id is not None
@@ -3909,13 +4019,21 @@ def _make_managed_sandbox_start(deps: FireDeps) -> ManagedLaunchStart:
                         f"sandbox host {host_id!r} is not owned by the scheduled task owner",
                         error_code="host_not_owned",
                     )
+                launch_workspaces = _sandbox_workspaces(task)
+                if not launch_workspaces and task.project_id is not None:
+                    launch_project = await asyncio.to_thread(
+                        _task_project_readonly,
+                        deps.project_store,
+                        task,
+                        single_user_owner=deps.single_user_owner,
+                        factory=getattr(deps.app_state, "factory", None),
+                    )
+                    launch_workspaces = _sandbox_workspaces(task, project=launch_project)
                 await _run_managed_launch(
                     session_id=conv.id,
                     owner=task.user_id or RESERVED_USER_LOCAL,
                     sandbox_config=deps.sandbox_config,
-                    repos=tuple(
-                        parse_repo_workspace(value) for value in _sandbox_workspaces(task)
-                    ),
+                    repos=tuple(parse_repo_workspace(value) for value in launch_workspaces),
                     tracker=tracker,
                     conversation_store=deps.conversation_store,
                     host_store=deps.host_store,
