@@ -234,3 +234,10 @@ class SharingPolicyProvider:
         """Forward cleanup without consulting access levels or rollout flags."""
         cleanup = getattr(self.inner, "cleanup_project_grants", None)
         return True if cleanup is None else cleanup(project, session=session)
+
+    def share_scopes_many(self, project_ids: Sequence[str]) -> dict[str, str]:
+        """Forward batched share-scope lookups to the underlying provider."""
+        if factory_sharing_mode(self._state) == SharingMode.OFF:
+            return {pid: "private" for pid in project_ids}
+        fn = getattr(self.inner, "share_scopes_many", None)
+        return {} if fn is None else fn(project_ids)
