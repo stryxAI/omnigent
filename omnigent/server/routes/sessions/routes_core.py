@@ -7353,7 +7353,12 @@ def register_core_routes(
         if continue_source:
             # The continuation reads only the new session's metadata.
             return _build_session_response(
-                new_conv, [], "idle", agent_name=base_agent.name, harness=fork_harness
+                new_conv,
+                [],
+                "idle",
+                agent_name=base_agent.name,
+                harness=fork_harness,
+                owner=user_id,
             )
         fork_items = await asyncio.to_thread(
             conversation_store.list_items,
@@ -7370,6 +7375,7 @@ def register_core_routes(
             last_task_error=None,
             agent_name=base_agent.name,
             harness=fork_harness,
+            owner=user_id,
         )
         response.side_chat_allowed = await side_chat_allowed(user_id, new_conv.id, new_conv)
         return response

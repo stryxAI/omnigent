@@ -46,6 +46,7 @@ import {
   ShareScopeButton,
   type ShareScope,
 } from "@/components/ShareScopeBadge";
+import { OwnerHeaderBadge } from "@/components/OwnerBadge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   DropdownMenu,
@@ -237,6 +238,8 @@ interface ChatHeaderProps {
   canShare: boolean;
   /** Effective sharing scope of the active conversation, if known. */
   shareScope?: ShareScope | null;
+  /** User id / email of the user who originally created this conversation. */
+  owner?: string | null;
   /** Whether the active session can be forked. */
   canFork: boolean;
   forkDisabledReason?: string;
@@ -411,6 +414,7 @@ export function ChatHeader({
   wrapperLabel,
   canShare,
   shareScope = null,
+  owner = null,
   canFork,
   forkDisabledReason,
   shareDisabled = false,
@@ -968,6 +972,9 @@ export function ChatHeader({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+        {!pending && conversationId && !leadPortrait && owner && (
+          <OwnerHeaderBadge owner={owner} className="hidden md:inline-flex" />
+        )}
         {showShare && shareDisabled && shareDisabledReason ? (
           <Tooltip>
             <TooltipTrigger asChild>

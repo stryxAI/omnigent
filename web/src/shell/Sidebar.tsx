@@ -307,6 +307,7 @@ import { EmojiPicker } from "@/components/ProjectIconPicker";
 import { Badge } from "@/components/ui/badge";
 import { SessionStateBadge } from "@/components/SessionStateBadge";
 import { ShareScopeBadge, type ShareScope } from "@/components/ShareScopeBadge";
+import { isRealOwner, OwnerAvatarBadge } from "@/components/OwnerBadge";
 import { useSessionRunnerOnline } from "@/hooks/RunnerHealthProvider";
 import { sessionQueryOptions, useActiveRootSessionId } from "@/hooks/useSession";
 import { stateAsOf } from "@/hooks/useSessionPullRequests";
@@ -8412,9 +8413,12 @@ function ConversationRowImpl({
         className={cn(
           SIDEBAR_ROW,
           "relative flex text-left text-foreground transition-colors",
-          // With the harness icon the row takes a project row's shape: a leading
-          // icon centered against the title and meta column.
-          showHarness || factoryRole ? "items-center" : "flex-col justify-center",
+          // With the harness icon, factory role avatar, or creator avatar, the row
+          // takes a project row's shape: a leading icon centered against the title
+          // and meta column.
+          showHarness || factoryRole || (!isProvisionalRow && isRealOwner(conversation.owner))
+            ? "items-center"
+            : "flex-col justify-center",
           SIDEBAR_HOVER_HIGHLIGHT,
           // Full width (not 100%+1rem) so the highlight stays inset from the
           // right edge, aligning with the project/folder rows above.
@@ -8512,7 +8516,7 @@ function ConversationRowImpl({
         }}
         title={isMobile ? (conversation.title ?? conversation.id) : undefined}
       >
-        {showHarness || factoryRole ? (
+        {showHarness || factoryRole || (!isProvisionalRow && isRealOwner(conversation.owner)) ? (
           <>
             <span className="flex size-4 shrink-0 items-center justify-center">
               {factoryRole ? (
@@ -8521,12 +8525,14 @@ function ConversationRowImpl({
                   colorKey={factoryRole.id}
                   className="size-4"
                 />
-              ) : (
+              ) : showHarness ? (
                 <SessionHarnessIcon
                   conversation={conversation}
                   testId="session-row-harness"
                   withFallback
                 />
+              ) : (
+                <OwnerAvatarBadge owner={conversation.owner} />
               )}
             </span>
             <div className="flex min-w-0 flex-1 flex-col justify-center gap-2">{rowText}</div>

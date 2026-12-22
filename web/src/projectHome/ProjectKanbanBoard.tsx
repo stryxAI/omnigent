@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { SessionStateBadge } from "@/components/SessionStateBadge";
 import { ShareScopeBadge } from "@/components/ShareScopeBadge";
+import { isRealOwner, OwnerAvatarBadge } from "@/components/OwnerBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -744,6 +745,12 @@ export function KanbanCardBody({
   }
   if (repo !== null) metaParts.push({ key: "repo", icon: FolderGit2Icon, value: repo });
   if (branch !== null) metaParts.push({ key: "branch", icon: GitBranchIcon, value: branch });
+  if (isRealOwner(conversation.owner)) {
+    metaParts.push({
+      key: "owner",
+      value: <OwnerAvatarBadge owner={conversation.owner} showName />,
+    });
+  }
   if (conversation.share_scope) {
     metaParts.push({
       key: "share-scope",

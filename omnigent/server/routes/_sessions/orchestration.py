@@ -1850,6 +1850,7 @@ def _build_session_response(
     agent: Agent | None = None,
     background_agents: list[BackgroundTaskInfo] | None = None,
     harness: str | _UnresolvedHarness | None = _UNRESOLVED_HARNESS,
+    owner: str | None = None,
 ) -> SessionResponse:
     """
     Build a :class:`SessionResponse` from store-side entities.
@@ -2004,6 +2005,7 @@ def _build_session_response(
         reasoning_effort=conv.reasoning_effort,
         items=items,
         permission_level=permission_level,
+        owner=owner,
         sub_agent_name=conv.sub_agent_name,
         kind=conv.kind,
         parent_session_id=conv.parent_conversation_id,
@@ -17953,10 +17955,15 @@ async def _get_session_snapshot(
             from omnigent.server.session_families import project_families
 
             _, families = project_families(conv_store, permission_store, [conv], viewer_id)
-        return liveness, usage, host, pending, families
+        session_owner = (
+            _owner_from_grants(permission_store.list_for_sessions([conv.id]).get(conv.id, []))
+            if permission_store is not None
+            else None
+        )
+        return liveness, usage, host, pending, families, session_owner
 
-    liveness, subtree_usage, host_for_resume, pending_events, families = await asyncio.to_thread(
-        _read_overlays
+    liveness, subtree_usage, host_for_resume, pending_events, families, session_owner = (
+        await asyncio.to_thread(_read_overlays)
     )
     runner_online: bool | None = None
     host_online: bool | None = None
@@ -18001,6 +18008,7 @@ async def _get_session_snapshot(
         agent_cache=agent_cache,
         harness=harness,
         agent=agent,
+        owner=session_owner,
     )
     if families is not None:
         response.family = families.get(conv.id)
