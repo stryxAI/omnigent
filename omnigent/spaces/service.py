@@ -1221,6 +1221,11 @@ class SpaceService:
         self, space: Space, permissions: SpacePermissions, *, share_scope: str | None = None
     ) -> dict:
         publication = self._publication(space)
+        resolved_scope = (
+            share_scope
+            if share_scope is not None
+            else self.access.share_scopes_many([space.id]).get(space.id)
+        )
         return {
             "id": space.id,
             "name": space.name,
@@ -1233,7 +1238,7 @@ class SpaceService:
             "version": publication["version"] if publication else None,
             "permissions": permissions.to_dict(),
             "share_mode": self._reconciled_settings(space)["mode"],
-            "share_scope": share_scope,
+            "share_scope": resolved_scope,
             "template_id": self.store.template_id(space.id),
             "draft": self._draft(space, publication),
             "pending_revision_id": self._pending_revision(space, permissions, publication),

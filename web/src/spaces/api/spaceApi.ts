@@ -324,6 +324,11 @@ function parseSpace(value: unknown): Space {
     ...(value.share_mode === "space" || value.share_mode === "template"
       ? { share_mode: value.share_mode }
       : {}),
+    ...(value.share_scope === "public" ||
+    value.share_scope === "shared" ||
+    value.share_scope === "private"
+      ? { share_scope: value.share_scope }
+      : {}),
     ...(typeof value.template_id === "string" ? { template_id: value.template_id } : {}),
     ...(value.draft === null
       ? { draft: null }
