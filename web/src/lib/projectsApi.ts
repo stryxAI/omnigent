@@ -32,6 +32,10 @@ export interface ProjectConfig {
   repository?: { url: string; branch?: string };
   /** Sandbox provider a sandbox project runs on, e.g. "modal". */
   sandbox_provider?: string;
+  /** Named sandbox environment profile id (e.g. "base", "cad-cfd"). */
+  sandbox_environment?: string;
+  /** Extra Antigravity plugin Git repository URLs cloned into each session's sandbox pod. */
+  plugins?: string[];
   /** Default agent id for new sessions. */
   agent_id?: string;
   /** Harness inherited by Factory role sessions unless the role overrides it. */

@@ -8241,11 +8241,13 @@ async def cancel_managed_launch_tasks(drain_s: float = 0.0) -> None:
 _LAUNCH_REASON_LIMIT = 500
 
 
-def _resolve_project_env_vars(host_store: HostStore, session_id: str) -> dict[str, str]:
-    """Read per-project ``config['env_vars']`` for *session_id*, best-effort."""
+def _resolve_project_sandbox_overrides(
+    host_store: HostStore, session_id: str
+) -> tuple[dict[str, str], str | None, list[str]]:
+    """Read per-project ``env_vars``, ``sandbox_environment`` and ``plugins`` for *session_id*."""
     session_factory = getattr(host_store, "_session", None)
     if session_factory is None:
-        return {}
+        return {}, None, []
     try:
         from sqlalchemy import select
         from omnigent.db.db_models import (
@@ -8257,10 +8259,10 @@ def _resolve_project_env_vars(host_store: HostStore, session_id: str) -> dict[st
         from omnigent.stores.project_store.sqlalchemy_store import decode_config
 
         ws = current_workspace_id()
-        with session_factory("resolve_project_env_vars") as db:
+        with session_factory("resolve_project_sandbox_overrides") as db:
             meta = db.get(SqlConversationMetadata, (ws, session_id))
             if meta is None:
-                return {}
+                return {}, None, []
             project_row = None
             if meta.project_id:
                 project_row = db.get(SqlProject, (ws, meta.project_id))
@@ -8280,23 +8282,44 @@ def _resolve_project_env_vars(host_store: HostStore, session_id: str) -> dict[st
                         )
                     )
             if project_row is None:
-                return {}
+                return {}, None, []
             cfg = decode_config(project_row.config)
             raw_env = cfg.get("env_vars")
-            if not isinstance(raw_env, dict):
-                return {}
-            return {
-                k.strip(): v
-                for k, v in raw_env.items()
-                if isinstance(k, str) and k.strip() and isinstance(v, str)
-            }
+            env_vars = (
+                {
+                    k.strip(): v
+                    for k, v in raw_env.items()
+                    if isinstance(k, str) and k.strip() and isinstance(v, str)
+                }
+                if isinstance(raw_env, dict)
+                else {}
+            )
+            raw_env_id = cfg.get("sandbox_environment")
+            sandbox_environment = (
+                raw_env_id.strip()
+                if isinstance(raw_env_id, str) and raw_env_id.strip()
+                else None
+            )
+            raw_plugins = cfg.get("plugins")
+            plugins = (
+                [p.strip() for p in raw_plugins if isinstance(p, str) and p.strip()]
+                if isinstance(raw_plugins, list)
+                else []
+            )
+            return env_vars, sandbox_environment, plugins
     except Exception:
         _logger.debug(
-            "Failed to resolve project env_vars for session %s",
+            "Failed to resolve project sandbox overrides for session %s",
             session_id,
             exc_info=True,
         )
-        return {}
+        return {}, None, []
+
+
+def _resolve_project_env_vars(host_store: HostStore, session_id: str) -> dict[str, str]:
+    """Read per-project ``config['env_vars']`` for *session_id*, best-effort."""
+    env_vars, _, _ = _resolve_project_sandbox_overrides(host_store, session_id)
+    return env_vars
 
 
 async def _provision_managed_sandbox(
@@ -8345,7 +8368,9 @@ async def _provision_managed_sandbox(
     """
     from omnigent.server.managed_hosts import launch_managed_host, relaunch_managed_host
 
-    extra_env = await asyncio.to_thread(_resolve_project_env_vars, host_store, session_id)
+    extra_env, environment_id, plugins = await asyncio.to_thread(
+        _resolve_project_sandbox_overrides, host_store, session_id
+    )
 
     def _on_stage(stage: str, details: str | None = None) -> None:
         """
@@ -8372,6 +8397,8 @@ async def _provision_managed_sandbox(
                 slice_key_enabled=relaunch_slice_key_enabled,
                 launch_state=tracker.get(session_id),
                 extra_env=extra_env or None,
+                environment_id=environment_id,
+                plugins=plugins,
             )
         return await launch_managed_host(
             config=sandbox_config,
@@ -8384,6 +8411,8 @@ async def _provision_managed_sandbox(
             host_id=host_id,
             launch_state=tracker.get(session_id),
             extra_env=extra_env or None,
+            environment_id=environment_id,
+            plugins=plugins,
         )
     except HTTPException as exc:
         _logger.warning(

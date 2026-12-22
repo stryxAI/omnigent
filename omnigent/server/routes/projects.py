@@ -135,7 +135,16 @@ def _opens_settings(request: Request, user_id: str | None) -> bool:
 
 
 _SHARED_SAFE_CONFIG_KEYS = frozenset(
-    {"agent_id", "component", "repository", "sandbox_provider", "model", "effort"}
+    {
+        "agent_id",
+        "component",
+        "repository",
+        "sandbox_provider",
+        "sandbox_environment",
+        "plugins",
+        "model",
+        "effort",
+    }
 )
 
 

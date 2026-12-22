@@ -117,6 +117,13 @@ export function parseSiblingSessionDestinations(value: unknown): SiblingSessionD
 }
 
 /** Shape of the response from ``GET /v1/info``. */
+export interface SandboxEnvironmentOption {
+  id: string;
+  label: string;
+  description?: string;
+  default_plugins?: string[];
+}
+
 export interface ServerInfo {
   /** Memory is available to the current user. */
   memory?: boolean;
@@ -207,6 +214,8 @@ export interface ServerInfo {
    * shows the run target's notice; a provider absent from the map has none.
    */
   sandbox_provider_automation_notices?: Record<string, string>;
+  /** Named per-project sandbox environment profiles offered by this deployment. */
+  sandbox_environments?: SandboxEnvironmentOption[];
   /**
    * Connection providers this deploy has wired (config + store present),
    * e.g. ``["github"]`` or ``["github", "databricks"]``. Non-empty shows the
@@ -659,6 +668,7 @@ export const FALLBACK_SERVER_INFO: ServerInfo = {
   sandbox_providers: [],
   sandbox_provider_capabilities: {},
   sandbox_provider_automation_notices: {},
+  sandbox_environments: [],
   enabled_connections: [],
   // Sharing fails OPEN (opposite of the other caps): a failed probe must
   // not silently disable sharing, so the sentinel is the permissive "on".
@@ -932,6 +942,15 @@ async function readServerInfo(failures: number): Promise<ServerInfo> {
         sandbox_provider_automation_notices: parseProviderAutomationNotices(
           data.sandbox_provider_automation_notices,
         ),
+        sandbox_environments: Array.isArray(data.sandbox_environments)
+          ? data.sandbox_environments.filter(
+              (e): e is SandboxEnvironmentOption =>
+                e !== null &&
+                typeof e === "object" &&
+                typeof (e as Record<string, unknown>).id === "string" &&
+                typeof (e as Record<string, unknown>).label === "string",
+            )
+          : [],
         enabled_connections: Array.isArray(data.enabled_connections)
           ? data.enabled_connections.filter((p): p is string => typeof p === "string")
           : [],

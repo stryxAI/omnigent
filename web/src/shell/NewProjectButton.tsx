@@ -238,6 +238,7 @@ export const NewProjectButton = memo(function NewProjectButton({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [component, setComponent] = useState("");
+  const [sandboxEnvironment, setSandboxEnvironment] = useState<string>(NO_RUN_ON_TARGET);
   const [icon, setIcon] = useState<string | undefined>(undefined);
   const [emojiOpen, setEmojiOpen] = useState(false);
   // Where the project runs: a host id, or a sandbox choice (see sandboxHostChoice).
@@ -544,6 +545,9 @@ export const NewProjectButton = memo(function NewProjectButton({
     if (icon) config.icon = icon;
     const trimmedComponent = component.trim();
     if (trimmedComponent) config.component = trimmedComponent;
+    if (sandboxEnvironment !== NO_RUN_ON_TARGET) {
+      config.sandbox_environment = sandboxEnvironment;
+    }
     if (runsOnSandbox) {
       config.host_id = SANDBOX_HOST_CHOICE;
       if (sandboxProvider) config.sandbox_provider = sandboxProvider;
@@ -608,6 +612,7 @@ export const NewProjectButton = memo(function NewProjectButton({
     submissionGeneration.current += 1;
     setName("");
     setComponent("");
+    setSandboxEnvironment(NO_RUN_ON_TARGET);
     setPublicAccess("manager");
     setFactoryProject(null);
     setIcon(undefined);
@@ -784,6 +789,44 @@ export const NewProjectButton = memo(function NewProjectButton({
               enabled={open}
             />
           </div>
+          {serverInfo !== "loading" && (serverInfo.sandbox_environments?.length ?? 0) > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="new-project-environment" className="font-medium text-ui">
+                Environment <span className="font-normal text-muted-foreground">(optional)</span>
+              </label>
+              <Select
+                value={sandboxEnvironment}
+                disabled={isPending || configurationDisabled}
+                onValueChange={setSandboxEnvironment}
+              >
+                <SelectTrigger
+                  id="new-project-environment"
+                  data-testid="new-project-environment"
+                  className="w-full data-[size=default]:h-10"
+                >
+                  <SelectValue placeholder="Default (Base)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_RUN_ON_TARGET}>Default (Base)</SelectItem>
+                  {(serverInfo.sandbox_environments ?? [])
+                    .filter((env) => env.id !== "base")
+                    .map((env) => (
+                      <SelectItem key={env.id} value={env.id}>
+                        {env.label}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+              {(() => {
+                const chosen = (serverInfo.sandbox_environments ?? []).find(
+                  (e) => e.id === sandboxEnvironment,
+                );
+                return chosen?.description ? (
+                  <p className="text-xs text-muted-foreground">{chosen.description}</p>
+                ) : null;
+              })()}
+            </div>
+          )}
           {repositoryCreation && (
             <div className="flex flex-col gap-1.5">
               <label htmlFor="new-project-run-on" className="font-medium text-ui">

@@ -915,6 +915,74 @@ class ManagedLaunchTracker:
         return streak, seconds_left
 
 
+@dataclass(frozen=True)
+class SandboxEnvironment:
+    """Named per-project sandbox environment profile (image + resources + default plugins)."""
+
+    id: str
+    label: str
+    description: str = ""
+    image: str = ""
+    resources: dict[str, object] | None = None
+    default_plugins: tuple[str, ...] = ()
+
+    def to_info_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "description": self.description,
+            "default_plugins": list(self.default_plugins),
+        }
+
+
+def _parse_sandbox_environments(raw: object) -> tuple[SandboxEnvironment, ...]:
+    """Parse optional ``sandbox.environments`` list/mapping from server YAML."""
+    if raw is None:
+        return ()
+    entries: list[tuple[str, dict[str, object]]] = []
+    if isinstance(raw, dict):
+        for env_id, body in raw.items():
+            if isinstance(env_id, str) and env_id.strip() and isinstance(body, dict):
+                entries.append((env_id.strip(), body))
+    elif isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                entries.append((item["id"].strip(), item))
+    else:
+        raise ValueError("server config 'sandbox.environments' must be a list or mapping")
+    parsed: list[SandboxEnvironment] = []
+    seen: set[str] = set()
+    for env_id, body in entries:
+        if env_id in seen:
+            continue
+        seen.add(env_id)
+        image = body.get("image")
+        if not isinstance(image, str) or not image.strip():
+            raise ValueError(f"sandbox.environments.{env_id} requires a non-empty 'image'")
+        label = body.get("label")
+        description = body.get("description")
+        resources = body.get("resources")
+        if resources is not None and not isinstance(resources, dict):
+            raise ValueError(f"sandbox.environments.{env_id}.resources must be a mapping")
+        raw_plugins = body.get("default_plugins") or ()
+        plugins: tuple[str, ...] = (
+            tuple(p.strip() for p in raw_plugins if isinstance(p, str) and p.strip())
+            if isinstance(raw_plugins, (list, tuple))
+            else ()
+        )
+        parsed.append(
+            SandboxEnvironment(
+                id=env_id,
+                label=label.strip() if isinstance(label, str) and label.strip() else env_id,
+                description=description.strip() if isinstance(description, str) else "",
+                image=image.strip(),
+                resources=resources,
+                default_plugins=plugins,
+            )
+        )
+    return tuple(parsed)
+
+
 @dataclass
 class ManagedSandboxConfig:
     """
@@ -1014,6 +1082,7 @@ class ManagedSandboxConfig:
     default_profile_id: str | None = None
     stop_on_archive: bool = False
     mcp_selection: SessionMcpSelection | None = None
+    environments: tuple[SandboxEnvironment, ...] = ()
 
 
 class NoReachableModels(Exception):
@@ -1356,6 +1425,17 @@ class ManagedSandboxDeployment:
                 if notice:
                     notices[config.provider] = notice
         return notices
+
+    def sandbox_environments(self) -> list[dict[str, Any]]:
+        """Named per-project sandbox environment profiles offered by this deployment."""
+        seen: set[str] = set()
+        result: list[dict[str, Any]] = []
+        for config in self.configs:
+            for env in config.environments:
+                if env.id not in seen:
+                    seen.add(env.id)
+                    result.append(env.to_info_dict())
+        return result
 
 
 @dataclass
@@ -2502,6 +2582,7 @@ def _parse_single_provider_sandbox_config(raw: dict[str, object]) -> ManagedSand
                 "server config 'sandbox.default_profile_id' must be a profile id: "
                 "lowercase letters, digits, '_' or '-', at most 64 characters"
             )
+    environments = _parse_sandbox_environments(raw.get("environments"))
     return ManagedSandboxConfig(
         server_url=server_url.strip().rstrip("/"),
         launcher_factory=launcher_factory,
@@ -2516,6 +2597,7 @@ def _parse_single_provider_sandbox_config(raw: dict[str, object]) -> ManagedSand
         manages_profiles=manages_profiles,
         default_profile_id=default_profile_id,
         stop_on_archive=stop_on_archive,
+        environments=environments,
     )
 
 
@@ -4435,6 +4517,8 @@ async def launch_managed_host(
     host_id: str | None = None,
     launch_state: ManagedLaunch | None = None,
     extra_env: Mapping[str, str] | None = None,
+    environment_id: str | None = None,
+    plugins: Sequence[str] = (),
 ) -> ManagedHostLaunch:
     """
     Provision a sandbox, start a host in it, and wait until it registers.
@@ -4523,6 +4607,8 @@ async def launch_managed_host(
             owner_credentials=config.owner_credentials,
             launch_state=launch_state,
             extra_env=extra_env,
+            environment_id=environment_id,
+            plugins=plugins,
         )
 
 
@@ -4537,6 +4623,8 @@ async def relaunch_managed_host(
     slice_key_enabled: bool = False,
     launch_state: ManagedLaunch | None = None,
     extra_env: Mapping[str, str] | None = None,
+    environment_id: str | None = None,
+    plugins: Sequence[str] = (),
 ) -> ManagedHostLaunch:
     """Recover shared compute once across all bound sessions and server replicas."""
     token = secrets.token_urlsafe(32)
@@ -4593,6 +4681,8 @@ async def relaunch_managed_host(
             recovery_token=token,
             launch_state=launch_state,
             extra_env=extra_env,
+            environment_id=environment_id,
+            plugins=plugins,
         )
         return result
     finally:
@@ -4625,6 +4715,8 @@ async def _relaunch_managed_host(
     slice_key_enabled: bool = False,
     launch_state: ManagedLaunch | None = None,
     extra_env: Mapping[str, str] | None = None,
+    environment_id: str | None = None,
+    plugins: Sequence[str] = (),
 ) -> ManagedHostLaunch:
     """
     Provision a NEW sandbox generation for an existing managed host.
@@ -4729,6 +4821,8 @@ async def _relaunch_managed_host(
                 recovery_token=recovery_token,
                 slice_key_enabled=slice_key_enabled,
                 extra_env=extra_env,
+                environment_id=environment_id,
+                plugins=plugins,
             )
     except ValueError as exc:
         raise HTTPException(
@@ -4836,10 +4930,17 @@ async def _start_sandbox_host(
     agent_name: str | None = None,
     on_stage: SandboxStageObserver | None = None,
     extra_env: Mapping[str, str] | None = None,
+    image_override: str | None = None,
+    resources_override: dict[str, object] | None = None,
+    plugins: Sequence[str] = (),
 ) -> str:
     """Start a host without sending absent optional arguments to legacy launchers."""
     if launcher.capabilities.classifies_runner_by_agent and (
-        agent_name is not None or extra_env
+        agent_name is not None
+        or extra_env
+        or image_override is not None
+        or resources_override is not None
+        or plugins
     ):
         start_classified = cast(Callable[..., str], launcher.start_host)
         return await run_launcher_call(
@@ -4854,6 +4955,9 @@ async def _start_sandbox_host(
             on_stage=on_stage,
             agent_name=agent_name,
             extra_env=extra_env,
+            image_override=image_override,
+            resources_override=resources_override,
+            plugins=plugins,
         )
     if host_config is None and on_stage is None:
         return await run_launcher_call(
@@ -4919,6 +5023,8 @@ async def _register_and_start_host(
     owner_credentials: Mapping[str, Callable[[str], Mapping[str, object] | None]] | None = None,
     launch_state: ManagedLaunch | None = None,
     extra_env: Mapping[str, str] | None = None,
+    environment_id: str | None = None,
+    plugins: Sequence[str] = (),
 ) -> ManagedHostLaunch:
     """
     Arm the credential, start the in-sandbox host, and await its
@@ -5005,6 +5111,19 @@ async def _register_and_start_host(
         # Arm the token before the host starts so its first dial-back authenticates.
         # Providers may replace the reserved sandbox ID during startup.
         startup_timer = _HostStartupTimer(on_stage)
+        selected_env = (
+            next((e for e in config.environments if e.id == environment_id), None)
+            if environment_id
+            else None
+        )
+        merged_plugins = list(
+            dict.fromkeys(
+                [
+                    *(selected_env.default_plugins if selected_env else ()),
+                    *(p.strip() for p in plugins if isinstance(p, str) and p.strip()),
+                ]
+            )
+        )
         workspace = await _start_sandbox_host(
             launcher,
             sandbox_id,
@@ -5019,6 +5138,9 @@ async def _register_and_start_host(
             agent_name=agent_name,
             on_stage=startup_timer.on_stage,
             extra_env=extra_env,
+            image_override=selected_env.image if selected_env else None,
+            resources_override=selected_env.resources if selected_env else None,
+            plugins=merged_plugins,
         )
         startup_timer.command_returned()
         # Some providers assign the real sandbox id only at start (Lambda

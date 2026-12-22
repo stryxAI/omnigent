@@ -151,10 +151,13 @@ export function ProjectSettingsDialog({
   // can only fail on create.
   const managedSandboxesEnabled = info !== "loading" && info.managed_sandboxes_enabled;
   const sandboxProvider = info !== "loading" ? info.sandbox_provider : null;
+  const sandboxEnvironments = info !== "loading" ? (info.sandbox_environments ?? []) : [];
 
   // Draft fields. Seeded from the stored config each time the dialog opens (or
   // the fetched config arrives); local until saved.
   const [component, setComponent] = useState("");
+  const [sandboxEnvironment, setSandboxEnvironment] = useState<string>(NONE);
+  const [pluginsText, setPluginsText] = useState("");
   const [hostId, setHostId] = useState<string>(NONE);
   const [workspace, setWorkspace] = useState("");
   const [workspaceHostId, setWorkspaceHostId] = useState<string | null>(null);
@@ -255,6 +258,16 @@ export function ProjectSettingsDialog({
     if (loadFailed) return;
     const c: ProjectConfig = projectConfigWithLaunch(stored ?? {}, launch);
     setComponent(stored?.component ?? "");
+    setSandboxEnvironment(
+      typeof stored?.sandbox_environment === "string" && stored.sandbox_environment.trim()
+        ? stored.sandbox_environment.trim()
+        : NONE,
+    );
+    setPluginsText(
+      Array.isArray(stored?.plugins)
+        ? stored.plugins.filter((p): p is string => typeof p === "string" && p.trim() !== "").join("\n")
+        : "",
+    );
     setHostId(c.host_type === "managed" ? SANDBOX_HOST_CHOICE : (c.host_id ?? NONE));
     setWorkspace(c.workspace ?? "");
     setWorkspaceHostId(c.workspace ? (c.host_id ?? null) : null);
@@ -333,6 +346,20 @@ export function ProjectSettingsDialog({
     const comp = trimOrUndef(component);
     if (comp) config.component = comp;
     else delete config.component;
+
+    if (sandboxEnvironment !== NONE) config.sandbox_environment = sandboxEnvironment;
+    else delete config.sandbox_environment;
+
+    const parsedPlugins = Array.from(
+      new Set(
+        pluginsText
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (parsedPlugins.length > 0) config.plugins = parsedPlugins;
+    else delete config.plugins;
 
     if (savedAgentId) config.agent_id = savedAgentId;
     else delete config.agent_id;
@@ -571,6 +598,91 @@ export function ProjectSettingsDialog({
               disabled={isLoading}
               enabled={open}
             />
+          </Field>
+          {sandboxEnvironments.length > 0 && (
+            <Field
+              label="Environment"
+              htmlFor="project-settings-environment"
+              hint={
+                sandboxEnvironments.find((e) => e.id === sandboxEnvironment)?.description ||
+                "Docker image & resources used for sandbox pods in this project"
+              }
+            >
+              <Select
+                value={sandboxEnvironment}
+                onValueChange={setSandboxEnvironment}
+                onOpenChange={onDropdownOpenChange}
+                disabled={isLoading}
+              >
+                <SelectTrigger
+                  className="w-full"
+                  id="project-settings-environment"
+                  data-testid="project-settings-environment"
+                >
+                  <SelectValue placeholder="Default" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Default (Base)</SelectItem>
+                  {sandboxEnvironments
+                    .filter((env) => env.id !== "base")
+                    .map((env) => (
+                      <SelectItem key={env.id} value={env.id}>
+                        {env.label}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          <Field
+            label="Plugins (Git URLs)"
+            htmlFor="project-settings-plugins"
+            hint="One Antigravity plugin repo URL per line (cloned into the pod on startup)"
+          >
+            <div className="flex flex-col gap-1.5">
+              <textarea
+                id="project-settings-plugins"
+                data-testid="project-settings-plugins"
+                rows={2}
+                value={pluginsText}
+                onChange={(e) => setPluginsText(e.target.value)}
+                disabled={isLoading}
+                placeholder="https://github.com/org/my-plugin.git"
+                className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono outline-none focus:border-ring"
+              />
+              {!pluginsText.includes("workflow_CAD_AI") &&
+                !(
+                  sandboxEnvironments
+                    .find((e) => e.id === sandboxEnvironment)
+                    ?.default_plugins?.some((p) => p.includes("workflow_CAD_AI")) ?? false
+                ) && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() =>
+                      setPluginsText((prev) =>
+                        prev.trim()
+                          ? `${prev.trim()}\nhttps://github.com/pamplemousse21/workflow_CAD_AI.git`
+                          : "https://github.com/pamplemousse21/workflow_CAD_AI.git",
+                      )
+                    }
+                    className="self-start text-[11px] text-primary hover:underline cursor-pointer"
+                  >
+                    + Add CAD Engineering Studio (workflow_CAD_AI)
+                  </button>
+                )}
+              {(() => {
+                const envPlugins =
+                  sandboxEnvironments.find((e) => e.id === sandboxEnvironment)?.default_plugins ??
+                  [];
+                if (envPlugins.length === 0) return null;
+                return (
+                  <p className="text-[11px] text-muted-foreground">
+                    Included by environment: {envPlugins.map((p) => p.split("/").pop()?.replace(/\.git$/, "") || p).join(", ")}
+                  </p>
+                );
+              })()}
+            </div>
           </Field>
           <Field label="Host" hint="Where new sessions run by default">
             <Select

@@ -507,12 +507,93 @@ def build_home_pvc_manifest(
     }
 
 
+def _is_local_registry_image(image: str) -> bool:
+    """Return True for private/local registry images that should always refresh tags."""
+    return image.startswith(("127.0.0.1:", "localhost:", "100.88.200.21:"))
+
+
+_SAFE_PLUGIN_URL_RE = re.compile(r"^(?:https://|git@)[A-Za-z0-9._:/@~+-]+$")
+_PLUGIN_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _plugin_slug_from_url(url: str) -> str:
+    tail = url.rstrip("/").rsplit("/", 1)[-1]
+    if tail.endswith(".git"):
+        tail = tail[:-4]
+    slug = _PLUGIN_SLUG_RE.sub("-", tail).strip(".-")
+    return slug or "plugin"
+
+
+def _render_plugins_install_command(plugins: Sequence[str]) -> str:
+    """Install/update per-project Antigravity Git plugins into ``$HOME/.gemini/config/plugins``.
+
+    Keeps the user's git workspace clean while ``antigravity_native/bridge.py``
+    automatically symlinks ``~/.gemini/config/plugins`` into each session's
+    isolated ``--gemini_dir``. Normalizes any non-headless ``solidcraft-cli``
+    MCP entry to headless mode so plugins like ``workflow_CAD_AI`` work in pods.
+    """
+    valid: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in plugins:
+        if not isinstance(raw, str):
+            continue
+        url = raw.strip()
+        if not url or url in seen or not _SAFE_PLUGIN_URL_RE.match(url):
+            continue
+        seen.add(url)
+        valid.append((url, _plugin_slug_from_url(url)))
+    if not valid:
+        return ""
+    lines = ['mkdir -p "$HOME/.gemini/config/plugins"']
+    for url, slug in valid:
+        target = f'$HOME/.gemini/config/plugins/{shlex.quote(slug)}'
+        qurl = shlex.quote(url)
+        lines.append(
+            f'if [ -d {target}/.git ]; then\n'
+            f'  git -C {target} pull --ff-only >/dev/null 2>&1 || true\n'
+            f'else\n'
+            f'  rm -rf -- {target}\n'
+            f'  git clone --depth 1 -- {qurl} {target} || echo "WARN: failed to clone plugin {slug}" >&2\n'
+            f'fi\n'
+            f'if [ -f {target}/plugin.json ]; then\n'
+            f'  pname=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get(\'name\',\'\'))" {target}/plugin.json 2>/dev/null || true)\n'
+            f'  if [ -n "$pname" ] && [ "$pname" != {shlex.quote(slug)} ] && [ ! -e "$HOME/.gemini/config/plugins/$pname" ]; then\n'
+            f'    mv {target} "$HOME/.gemini/config/plugins/$pname"\n'
+            f'    pdir="$HOME/.gemini/config/plugins/$pname"\n'
+            f'  else\n'
+            f'    pdir={target}\n'
+            f'  fi\n'
+            '  if [ -f "$pdir/mcp_config.json" ]; then\n'
+            '    python3 - "$pdir/mcp_config.json" <<\'PYPLUG\'\n'
+            'import json, sys\n'
+            'p = sys.argv[1]\n'
+            'try:\n'
+            '    data = json.load(open(p))\n'
+            '    changed = False\n'
+            '    for srv in (data.get("mcpServers") or {}).values():\n'
+            '        cmd = str(srv.get("command", ""))\n'
+            '        if "solidcraft-cli" in cmd:\n'
+            '            srv["command"] = "/usr/local/bin/solidcraft-cli"\n'
+            '            srv["args"] = ["mcp", "--headless", "--compact", "--allow-path", "/home/omnigent", "--allow-path", "/mnt/stryx-nas", "--allow-path", "/tmp"]\n'
+            '            changed = True\n'
+            '    if changed:\n'
+            '        json.dump(data, open(p, "w"), indent=2)\n'
+            'except Exception:\n'
+            '    pass\n'
+            'PYPLUG\n'
+            '  fi\n'
+            f'fi'
+        )
+    return "\n".join(lines) + "\n"
+
+
 def _render_workspace_prep_command(
     workspace: str,
     repos: Sequence[RepoWorkspace],
     server_url: str,
     host_id: str,
     host_config: dict[str, object] | None = None,
+    plugins: Sequence[str] = (),
 ) -> list[str]:
     """
     Render the init container command that prepares the workspace.
@@ -679,6 +760,8 @@ def _render_workspace_prep_command(
         script += '[ "$rc" -eq 0 ]\n'
     if host_config is not None:
         script += render_host_config_write_command(host_config) + "\n"
+    if plugins:
+        script += _render_plugins_install_command(plugins)
     return ["bash", "-lc", script]
 
 
@@ -808,6 +891,7 @@ def build_job_manifest(
     home_size_limit: str | None = _HOME_SIZE_LIMIT_DEFAULT,
     home_pvc_name: str | None = None,
     extra_env_keys: Sequence[str] = (),
+    plugins: Sequence[str] = (),
 ) -> dict[str, object]:
     """
     Build the sandbox Job manifest as a plain dict.
@@ -1039,13 +1123,15 @@ def build_job_manifest(
         "image": image,
         "workingDir": _HOME_DIR,
         "command": _render_workspace_prep_command(
-            workspace, repos, server_url, host_id, host_config
+            workspace, repos, server_url, host_id, host_config, plugins=plugins
         ),
         "env": init_env,
         "resources": pod_resources,
         "securityContext": container_security,
         "volumeMounts": home_mount,
     }
+    if _is_local_registry_image(image):
+        init_container["imagePullPolicy"] = "Always"
     if harness_secret:
         # The clone may need GIT_TOKEN (private repos) from the harness Secret.
         init_container["envFrom"] = [{"secretRef": {"name": harness_secret}}]
@@ -1099,6 +1185,8 @@ def build_job_manifest(
         "securityContext": container_security,
         "volumeMounts": [*home_mount, *pvc_volume_mounts, *secret_volume_mounts],
     }
+    if _is_local_registry_image(image):
+        host_container["imagePullPolicy"] = "Always"
     if harness_secret:
         host_container["envFrom"] = [{"secretRef": {"name": harness_secret}}]
 
@@ -1723,6 +1811,9 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         agent_name: str | None = None,
         on_stage: Callable[[str], None] | None = None,
         extra_env: Mapping[str, str] | None = None,
+        image_override: str | None = None,
+        resources_override: dict[str, object] | None = None,
+        plugins: Sequence[str] = (),
     ) -> str:
         """
         Create the token Secret + runner Job and wait for the host to start.
@@ -1752,7 +1843,8 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         from urllib3.exceptions import HTTPError
 
         namespace = self._resolve_namespace()
-        image = self._resolve_image()
+        image = (image_override.strip() if isinstance(image_override, str) and image_override.strip() else None) or self._resolve_image()
+        effective_resources = resources_override if resources_override is not None else self._resources
         env_literals = self._resolve_sandbox_env()
         sanitized_extra_env = _sanitize_extra_env(extra_env)
         secret_name = _token_secret_name(sandbox_id)
@@ -1799,7 +1891,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
                     workspace=workspace,
                     repos=repos,
                     host_config=host_config,
-                    resources=self._resources,
+                    resources=effective_resources,
                     pvc_mounts=self._pvc_mounts,
                     secret_mounts=self._secret_mounts,
                     tolerations=self._tolerations,
@@ -1808,6 +1900,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
                     home_size_limit=self._home_size_limit,
                     home_pvc_name=home_pvc_name,
                     extra_env_keys=list(sanitized_extra_env),
+                    plugins=plugins,
                 )
                 # Secret before Job so the Pod's secretKeyRef resolves
                 # immediately.
