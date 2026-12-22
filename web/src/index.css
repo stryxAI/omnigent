@@ -2288,24 +2288,26 @@ body {
   }
 }
 
-/* Wide tables break out of the reading column, Pageless-style: a table grows
- * past the column only as far as its content needs, up to the pane's free
- * space. width:max-content sizes the wrapper to the table's unwrapped width,
- * min-width keeps tables narrower than the column at today's full column
- * width, and max-width caps the growth at the pane's right flank (minus a
- * 2.5rem inset), so the scroller never gains horizontal overflow: the flank
- * already excludes the centered column, so indentation cancels out and a
- * starved pane (pane <= column) computes no breakout at all. A table wider
- * than the cap still scrolls inside its wrapper, as before. */
+/* Wide tables break out symmetrically on both flanks of the centered reading
+ * column: a table grows past the column only as far as its content needs, up
+ * to the pane's width minus a 2.5rem inset on each side. width:max-content
+ * sizes the wrapper to the table's unwrapped width, min-width keeps narrow
+ * tables at the full column width, max-width caps growth short of both edges
+ * so the scroller never gains horizontal overflow, and left:50% + translateX
+ * keeps the wrapper centered in the conversation pane. A table wider than the
+ * cap scrolls cleanly inside its wrapper. */
 @container chat (min-width: 0px) {
   .chat-markdown [data-streamdown="table-wrapper"] {
     --chat-table-breakout: max(
       0px,
-      (100cqw - min(var(--chat-column-width, 48rem), 100cqw)) / 2 - 2.5rem
+      100cqw - min(var(--chat-column-width, 48rem), 100cqw) - 2.5rem * 2
     );
     width: max-content;
     min-width: 100%;
     max-width: calc(100% + var(--chat-table-breakout));
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
   }
 }
 
@@ -2314,6 +2316,9 @@ body {
  * nothing can reach them. Inside a fold, tables stay fold-bound and scroll
  * internally instead. */
 .turn-fold-content [data-streamdown="table-wrapper"] {
+  position: static;
+  left: auto;
+  transform: none;
   max-width: 100%;
 }
 

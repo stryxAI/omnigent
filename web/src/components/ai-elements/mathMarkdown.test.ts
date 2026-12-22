@@ -32,13 +32,19 @@ describe("normalizeExplicitMathDelimiters — dollar handling", () => {
     expect(normalizeExplicitMathDelimiters("value ${A} here")).toBe("value ${A} here");
   });
 
-  it("leaves a single-dollar span verbatim, whatever it contains", () => {
-    // None of these are math delimiters any more, so the text passes through
-    // untouched and renders as the literal characters the agent wrote.
-    expect(normalizeExplicitMathDelimiters("the $A + B$ span")).toBe("the $A + B$ span");
+  it("converts safe single-dollar inline math while leaving non-math dollar words verbatim", () => {
+    expect(normalizeExplicitMathDelimiters("the $A + B$ span")).toBe("the $$A + B$$ span");
     expect(normalizeExplicitMathDelimiters("the $FOOBar$ span")).toBe("the $FOOBar$ span");
     expect(normalizeExplicitMathDelimiters("the value $x + y$ holds")).toBe(
-      "the value $x + y$ holds",
+      "the value $$x + y$$ holds",
+    );
+    expect(
+      normalizeExplicitMathDelimiters(
+        "Hypothèses à $R = 1\\text{ km}$ ($1\\sigma$), $\\sigma_R$ et $P_d$",
+      ),
+    ).toBe("Hypothèses à $$R = 1\\text{ km}$$ ($$1\\sigma$$), $$\\sigma_R$$ et $$P_d$$");
+    expect(normalizeExplicitMathDelimiters("price is $5-$10 or $100/$200")).toBe(
+      "price is $5-$10 or $100/$200",
     );
   });
 
