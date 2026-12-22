@@ -20,8 +20,7 @@ import {
   useState,
 } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, InfoIcon, LinkIcon, QrCodeIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
+import { CheckIcon, InfoIcon, LinkIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,7 +59,7 @@ import { SHARING_OFF_REASON } from "@/lib/capabilities";
 import { copyText } from "@/lib/clipboard";
 import { updateSession } from "@/lib/sessionsApi";
 import { getOmnigentUserSearch, type UserSuggestion } from "@/lib/host";
-import { getSessionSharePath, getShareableSessionLink } from "@/lib/shareLink";
+import { getShareableSessionLink } from "@/lib/shareLink";
 import {
   type ProjectVisibilityMode,
   setSessionProjectVisibility,
@@ -320,7 +319,6 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // The level a new grant starts at follows the mode: template use is the only one there.
   useEffect(() => setNewLevel(templateMode ? "0" : "1"), [templateMode]);
   const [error, setError] = useState<string | null>(null);
-  const [showQr, setShowQr] = useState(false);
   const [checkingPermissions, setCheckingPermissions] = useState(false);
   // A change that takes the viewer's own Can manage away waits for them to confirm it.
   // `level` is the level the viewer chose for themselves; `remove` means taking their access
@@ -406,16 +404,6 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
     }
     await requireSharedWorkspaceFiles();
     if (!workspaceShared && enablesWorkspaceSharing) await shareWorkspace.mutateAsync(true);
-  }
-
-  async function openMobileLink() {
-    setError(null);
-    try {
-      await prepareFileShare();
-      setShowQr(true);
-    } catch {
-      // Each failure, a session read or the workspace change, shows its own error in the dialog.
-    }
   }
 
   const userGrants = (permissions ?? []).filter((p) => p.user_id !== PUBLIC_USER);
@@ -1099,17 +1087,6 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
                   !!filePath && (fileShareUnavailable || fileLinkWaitsForSharing || shareBusy)
                 }
               />
-              <Button
-                variant="ghost"
-                onClick={openMobileLink}
-                disabled={
-                  !!filePath && (fileShareUnavailable || fileLinkWaitsForSharing || shareBusy)
-                }
-                className="gap-1.5 text-primary"
-              >
-                <QrCodeIcon className="size-3.5" />
-                Open in mobile app
-              </Button>
             </div>
           )}
           {/* Right-aligned with or without the link buttons, e.g. for an automation. */}
@@ -1118,16 +1095,6 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
           </Button>
         </DialogFooter>
       </DialogContent>
-
-      {/* Separate modal for the QR code so the share dialog stays compact. */}
-      {sessionId !== null && (
-        <QrCodeDialog
-          sessionId={sessionId}
-          filePath={filePath}
-          open={showQr}
-          onOpenChange={setShowQr}
-        />
-      )}
     </Dialog>
   );
 });
@@ -1402,22 +1369,6 @@ export function UserSuggestionCombobox({
  * `/c/<id>` with optional `file` and `fullscreen` query parameters; the workspace
  * mount is server-determined and intentionally absent.
  */
-function getDeepLink(
-  sessionId: string,
-  rebasePath: (path: string) => string,
-  filePath?: string,
-): string {
-  const url = getShareableSessionLink(sessionId, rebasePath, filePath);
-  const path = getSessionSharePath(sessionId, filePath);
-  try {
-    const { host } = new URL(url);
-    return `omnigent://${host}${path}`;
-  } catch {
-    // Unparseable transform output: fall back to the current origin's host.
-    return `omnigent://${window.location.host}${path}`;
-  }
-}
-
 function SpaceCopyLinkButton({
   link,
   label,
@@ -1530,66 +1481,6 @@ function CopyLinkButton({
       {copied ? <CheckIcon className="size-3.5" /> : <LinkIcon className="size-3.5" />}
       {copied ? "Copied!" : label}
     </Button>
-  );
-}
-
-/**
- * A separate modal showing a QR code encoding the session's
- * `omnigent://<host>/c/<id>` deep link so a user can scan it with their phone
- * to open the session in the Omnigent app. The code is rendered on a fixed
- * white tile so it stays scannable regardless of the app's dark/light theme
- * (a dark-on-dark QR won't read). Error correction is bumped to M for
- * resilience against partial occlusion.
- */
-function QrCodeDialog({
-  sessionId,
-  filePath,
-  open,
-  onOpenChange,
-}: {
-  sessionId: string;
-  filePath?: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const rebasePath = useRebasePath();
-  const deepLink = getDeepLink(sessionId, rebasePath, filePath);
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <QrCodeIcon className="size-4" />
-            Open in mobile app
-          </DialogTitle>
-          <DialogDescription>
-            {filePath
-              ? "Scan with your phone's camera to open this file in the Omnigent app."
-              : "Scan with your phone's camera to open this session in the Omnigent app."}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex justify-center">
-          <div className="rounded-lg bg-white p-3">
-            <QRCodeSVG
-              value={deepLink}
-              size={200}
-              level="M"
-              // White tile + explicit module colors keep the code scannable in dark
-              // mode; the padding also serves as the QR quiet zone.
-              bgColor="#ffffff"
-              fgColor="#000000"
-              aria-label={`QR code to open this ${filePath ? "file" : "session"} in the Omnigent app`}
-            />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
