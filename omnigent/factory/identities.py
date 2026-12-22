@@ -475,8 +475,12 @@ def _require_level(
 
 
 def _owner_in_person(caller: FactoryCaller) -> bool:
-    # The owner is the project's user, whatever level sharing gives anyone else.
-    return caller.project.user_id == caller.user_id and caller.source_session_id is None
+    # A human Manager acting in person has the same project config authority as the owner.
+    return (
+        (caller.is_owner or caller.level >= LEVEL_MANAGE)
+        and caller.source_session_id is None
+        and caller.level_cap is None
+    )
 
 
 def _require_owner_in_person(caller: FactoryCaller, action: str) -> None:
@@ -589,15 +593,16 @@ def _view(
     agents: _RoleAgents,
 ) -> dict[str, Any]:
     project = project or caller.project
+    can_manage = caller.is_owner or (caller.level >= LEVEL_MANAGE and caller.level_cap is None)
     return {
         **identity_view(
             identity,
             factory_settings(project.config),
             router_identity(factory, project),
-            owner=caller.is_owner,
+            owner=can_manage,
         ),
         "agent_is_role_copy": agent_is_role_copy(project, identity),
-        **agents.permission_view(identity, owner=caller.is_owner),
+        **agents.permission_view(identity, owner=can_manage),
     }
 
 
@@ -620,6 +625,7 @@ def list_identities(
     )
     router_id = router_identity(factory, project, all_identities)
     settings = factory_settings(project.config)
+    can_manage = caller.is_owner or (caller.level >= LEVEL_MANAGE and caller.level_cap is None)
     return {
         "object": "list",
         "data": [
@@ -628,10 +634,10 @@ def list_identities(
                     item,
                     settings,
                     router_id,
-                    owner=caller.is_owner,
+                    owner=can_manage,
                 ),
                 "agent_is_role_copy": agent_is_role_copy(project, item),
-                **agents.permission_view(item, owner=caller.is_owner),
+                **agents.permission_view(item, owner=can_manage),
             }
             for item in page.items
         ],
@@ -763,6 +769,7 @@ def create_identity(
             # nothing it can take from the snapshot. The create re-runs every
             # check under the project's lock.
             project=caller.project,
+            is_manager=_owner_in_person(caller),
         )
         minted = prepare_role_agent(factory, caller.project, identity_id)
     identity = factory.identities.create_identity(
@@ -775,6 +782,7 @@ def create_identity(
         agent_id=agent_id,
         identity_id=identity_id,
         minted_agent=minted,
+        is_manager=_owner_in_person(caller),
     )
     return _view(factory, caller, identity, agents=agents)
 
@@ -875,6 +883,7 @@ def update_identity(
         name=name,
         instructions=instructions,
         session_overrides=session_overrides,
+        is_manager=_owner_in_person(caller),
     )
     if identity is None:
         raise _identity_not_found()

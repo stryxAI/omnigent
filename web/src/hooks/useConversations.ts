@@ -3775,20 +3775,23 @@ export function useUpdateProjectConfig() {
       // resolves to its NEW first-class id immediately (name → id is how the
       // composer keys the config lookup); a stale `id: null` would resolve the
       // config to `{}` and drop the saved defaults on that first visit.
-      queryClient.setQueryData<ProjectSummary[]>(["projects"], (prev) => {
-        if (!prev) return prev;
-        const summary = {
-          id: project.id,
-          name: project.name,
-          icon: project.config?.icon,
-          muted: project.config?.muted === true,
-        };
-        return prev.some((p) => p.name === project.name)
-          ? prev.map((p) => (p.name === project.name ? summary : p))
-          : [...prev, summary];
-      });
+      if (!(project as { shared?: boolean }).shared) {
+        queryClient.setQueryData<ProjectSummary[]>(["projects"], (prev) => {
+          if (!prev) return prev;
+          const summary = {
+            id: project.id,
+            name: project.name,
+            icon: project.config?.icon,
+            muted: project.config?.muted === true,
+          };
+          return prev.some((p) => p.name === project.name)
+            ? prev.map((p) => (p.name === project.name ? summary : p))
+            : [...prev, summary];
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["project-config"] });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["factory", "shared-projects"] });
     },
   });
 }

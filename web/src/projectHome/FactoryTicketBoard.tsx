@@ -946,7 +946,9 @@ function FactoryProjectHome({
                     onMandate={() => setRulesDialog("mandate")}
                     onShare={() => setRulesDialog("share")}
                     onStages={canEditBoard(level) ? () => setRulesDialog("stages") : undefined}
-                    onSettings={owner ? () => setRulesDialog("settings") : undefined}
+                    onSettings={
+                      owner || canManageShares(level) ? () => setRulesDialog("settings") : undefined
+                    }
                   />
                 ) : null
               }
@@ -1100,7 +1102,10 @@ function FactoryProjectHome({
             onClose={() => setRulesDialog(null)}
           />
         )}
-      {homeSpaceDialogOpen && settings.data.beta_available === true && owner && spacesEnabled && (
+      {homeSpaceDialogOpen &&
+        settings.data.beta_available === true &&
+        (owner || canManageShares(level)) &&
+        spacesEnabled && (
         <FactoryHomeSpaceDialog
           projectId={projectId}
           projectName={projectName}
@@ -1114,7 +1119,9 @@ function FactoryProjectHome({
           }}
         />
       )}
-      {rulesDialog === "settings" && settings.data.beta_available === true && owner && (
+      {rulesDialog === "settings" &&
+        settings.data.beta_available === true &&
+        (owner || canManageShares(level)) && (
         <ProjectSettingsDialog
           open
           projectId={projectId}

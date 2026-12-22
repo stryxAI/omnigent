@@ -135,7 +135,7 @@ def settings_view(
         "ticket_action_filters": {"needs": ["you", "input"], "unknown_counts": True},
         "ticket_filter_groups": list(filter_groups()),
     }
-    if caller.is_owner and isinstance(rules, WorkRules):
+    if (caller.is_owner or caller.level >= LEVEL_MANAGE) and isinstance(rules, WorkRules):
         view["approval_limits"] = {
             "ordinary": MAX_APPROVALS,
             "confirmation_key": OWNER_CONFIRMATION_KEY,
@@ -147,7 +147,6 @@ def settings_view(
         view["kind_limit_reached"] = len(rules.kinds) >= WORK_RULES_MAX_KINDS
         view["kind_slots_available"] = WORK_RULES_MAX_KINDS - len(rules.kinds)
         view["work_rules_fingerprint"] = work_rules_fingerprint(settings)
-    if caller.is_owner:
         view["board_readers"] = list(settings.get("board_readers") or [])
         home_space_id = settings.get(HOME_SPACE_SETTING)
         view["home_space_id"] = home_space_id if isinstance(home_space_id, str) else None
@@ -200,7 +199,7 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
     reader = Annotated[FactoryCaller, Depends(gate(access))]
     person = Annotated[FactoryCaller, Depends(gate(access, human_only=True))]
     owner = Annotated[
-        FactoryCaller, Depends(gate(access, owner_only=True, human_only=True, active=False))
+        FactoryCaller, Depends(gate(access, min_level=LEVEL_MANAGE, human_only=True, active=False))
     ]
     editor = Annotated[FactoryCaller, Depends(gate(access, min_level=LEVEL_EDIT))]
     manager = Annotated[
@@ -306,6 +305,7 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
             updated = factory.settings.update(
                 caller.project.id,
                 actor_user_id=caller.user_id,
+                actor_level=caller.level,
                 changes={"enabled": body.enabled},
                 expected_config=caller.project.config if body.enabled else None,
             )
@@ -391,11 +391,6 @@ def create_factory_router(access: FactoryAccess) -> APIRouter:
 
         if is_reserved_grantee(grantee) and grantee != RESERVED_USER_PUBLIC:
             raise OmnigentError("Name a person to share with", code=ErrorCode.INVALID_INPUT)
-        if grantee == RESERVED_USER_PUBLIC and level > LEVEL_EDIT:
-            raise OmnigentError(
-                "Workspace-wide project access supports viewer or editor only",
-                code=ErrorCode.INVALID_INPUT,
-            )
         factory = factory_for(request, caller.project.user_id)
         if caller.user_id is None:
             raise OmnigentError("Sharing needs a signed-in user", code=ErrorCode.FORBIDDEN)

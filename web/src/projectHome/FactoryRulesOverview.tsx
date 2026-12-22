@@ -260,13 +260,13 @@ export function FactoryRulesOverview({
         <Section title="Approvals">
           {work && approvals ? (
             <FactoryApprovalRules
-              key={projectId + String(owner)}
+              key={projectId + String(owner || manage)}
               projectId={projectId}
               work={work}
               rules={approvals}
               template={settings.software_template}
               limits={settings.approval_limits}
-              fingerprint={owner ? settings.work_rules_fingerprint : undefined}
+              fingerprint={owner || manage ? settings.work_rules_fingerprint : undefined}
             />
           ) : (
             <p className="text-muted-foreground">
@@ -352,7 +352,7 @@ export function FactoryRulesOverview({
               )}
             </>
           )}
-          {owner && (
+          {(owner || manage) && (
             <div className="space-y-3 border-t border-border/60 pt-3">
               <h4 className="font-medium">Other projects' Leads that may read this board</h4>
               <p className="text-muted-foreground">

@@ -407,6 +407,8 @@ def _require_allowed(
         raise OmnigentError(
             "Only a signed-in person can change these settings", code=ErrorCode.FORBIDDEN
         )
+    if actor_level == LEVEL_MANAGE:
+        return
     owner_only = sorted(key for key in keys if key not in NON_OWNER_SETTINGS)
     if owner_only:
         raise OmnigentError(

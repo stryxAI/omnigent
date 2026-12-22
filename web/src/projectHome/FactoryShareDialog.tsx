@@ -284,7 +284,7 @@ export function FactoryShareDialog({
           <div className="flex shrink-0 items-center gap-2">
             {publicShare && (
               <Select
-                value={publicShare.level === "viewer" ? "viewer" : "editor"}
+                value={publicShare.level}
                 onValueChange={(next) =>
                   apply({
                     userId: PUBLIC_PROJECT_USER,
@@ -297,12 +297,13 @@ export function FactoryShareDialog({
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-24"
+                  className="w-28"
                   aria-label="Workspace-wide project access level"
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper" align="end">
+                  <SelectItem value="manager">Manager</SelectItem>
                   <SelectItem value="editor">Editor</SelectItem>
                   <SelectItem value="viewer">Viewer</SelectItem>
                 </SelectContent>

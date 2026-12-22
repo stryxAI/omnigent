@@ -141,7 +141,8 @@ export interface TeamAccess {
 }
 
 export function teamAccess(owner: boolean, level: number): TeamAccess {
-  return { owner, canManage: owner || level >= LEVEL_MANAGE };
+  const canManage = owner || level >= LEVEL_MANAGE;
+  return { owner: canManage, canManage };
 }
 
 export function FactoryTeamDialog({

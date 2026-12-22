@@ -43,7 +43,7 @@ import { useNestedAgentsPlacement } from "@/lib/nestedAgentsPlacementPreferences
 import { FactoryAvatar } from "@/projectHome/FactoryAvatar";
 import { apiRoleId, personName } from "@/projectHome/factoryTicketLabels";
 import { StryxOwlIcon } from "@/components/icons/StryxOwlIcon";
-import { canEditBoard, LEAD_IDENTITY_ID } from "@/lib/factoryApi";
+import { canEditBoard, canManageShares, LEAD_IDENTITY_ID } from "@/lib/factoryApi";
 import {
   useFactorySessionRole,
   useSidebarTeamSessions,
@@ -2874,6 +2874,9 @@ function SharedProjectFolder({
 }) {
   const canCreateSession =
     project.permission_level != null && canEditBoard(project.permission_level);
+  const canManage =
+    project.permission_level != null && canManageShares(project.permission_level);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const newSessionHref = `/?project=${encodeURIComponent(project.name)}&project_id=${encodeURIComponent(project.id)}`;
   const onToggleCollapsed = useCallback(
     () => toggleExpanded(`shared-project:${project.id}`),
@@ -2999,6 +3002,7 @@ function SharedProjectFolder({
             canCreateSession={canCreateSession}
             newSessionHref={newSessionHref}
             onNavigate={onRowClick}
+            onOpenSettings={canManage ? () => setSettingsOpen(true) : undefined}
           />
         </div>
       </div>
@@ -3017,20 +3021,31 @@ function SharedProjectFolder({
     onRowClick,
     onToggleCollapsed,
     canCreateSession,
+    canManage,
     newSessionHref,
   ]);
   return (
-    <ProjectFolder
-      {...props}
-      name={project.name}
-      projectId={project.id}
-      placeholder
-      shared={shared}
-      expanded={expanded}
-      homeActive={homeActive}
-      onRowClick={onRowClick}
-      onToggleCollapsed={onToggleCollapsed}
-    />
+    <>
+      <ProjectFolder
+        {...props}
+        name={project.name}
+        projectId={project.id}
+        placeholder
+        shared={shared}
+        expanded={expanded}
+        homeActive={homeActive}
+        onRowClick={onRowClick}
+        onToggleCollapsed={onToggleCollapsed}
+      />
+      {canManage && (
+        <ProjectSettingsDialog
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          projectId={project.id}
+          projectName={project.name}
+        />
+      )}
+    </>
   );
 }
 
@@ -9213,12 +9228,14 @@ function SharedProjectMenu({
   canCreateSession,
   newSessionHref,
   onNavigate,
+  onOpenSettings,
 }: {
   projectName: string;
   projectId: string;
   canCreateSession: boolean;
   newSessionHref: string;
   onNavigate: (e: MouseEvent<HTMLAnchorElement>) => void;
+  onOpenSettings?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -9248,6 +9265,12 @@ function SharedProjectMenu({
               <MessageCirclePlusIcon className="size-4" />
               New session
             </Link>
+          </DropdownMenuItem>
+        )}
+        {onOpenSettings && (
+          <DropdownMenuItem data-testid="shared-project-settings" onSelect={onOpenSettings}>
+            <Settings2Icon className="size-4" />
+            Project settings
           </DropdownMenuItem>
         )}
         <ProjectCopyLinkMenuItem

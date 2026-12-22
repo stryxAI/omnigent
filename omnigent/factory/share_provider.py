@@ -207,9 +207,9 @@ class SqlProjectShareProvider:
 
     @staticmethod
     def _effective_public_level(level: int | None) -> int | None:
-        """Workspace-wide project shares cap at Editor (never Manager)."""
+        """Workspace-wide project shares support Viewer, Editor or Manager."""
         if level in GRANTABLE_LEVELS:
-            return min(level, LEVEL_EDIT)
+            return level
         return None
 
     @classmethod

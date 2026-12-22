@@ -27,7 +27,7 @@ from omnigent.entities import Project
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.factory.project_settings import factory_enabled, project_config_view
 from omnigent.factory.session_overlay import auto_compact_window_value
-from omnigent.server.auth import AuthProvider
+from omnigent.server.auth import LEVEL_MANAGE, AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes._session_create_validation import (
     factory_project_runtime_target,
@@ -139,13 +139,23 @@ _SHARED_SAFE_CONFIG_KEYS = frozenset(
 )
 
 
-def shared_project_response(project: Project, level: int) -> dict[str, Any]:
-    """A project shared with the caller, exposing only safe shareable launch defaults."""
-    safe_config = {
-        k: v
-        for k, v in project.config.items()
-        if k in _SHARED_SAFE_CONFIG_KEYS or (k == "host_type" and v == "managed")
-    }
+def shared_project_response(
+    project: Project, level: int, *, open_settings: bool = False
+) -> dict[str, Any]:
+    """A project shared with the caller.
+
+    Managers see the full editable project config (matching the owner), while Viewers
+    and Editors see only safe shareable launch defaults.
+    """
+    if level >= LEVEL_MANAGE:
+        base = _to_response_or_plain(project, open_settings=open_settings)
+    else:
+        safe_config = {
+            k: v
+            for k, v in project.config.items()
+            if k in _SHARED_SAFE_CONFIG_KEYS or (k == "host_type" and v == "managed")
+        }
+        base = _to_response(project, config=safe_config)
     raw_component = project.config.get("component")
     component = (
         raw_component.strip()
@@ -153,7 +163,7 @@ def shared_project_response(project: Project, level: int) -> dict[str, Any]:
         else None
     )
     return {
-        **_to_response(project, config=safe_config),
+        **base,
         "shared": True,
         "permission_level": level,
         "owner_id": project.user_id,
@@ -169,7 +179,11 @@ async def _shared_projects(
     if factory is None or not factory.may_be_enabled():
         return []
     shared = await asyncio.to_thread(factory.shared_projects, user_id, project_ids)
-    return [shared_project_response(project, level) for project, level in shared]
+    open_settings = _opens_settings(request, user_id)
+    return [
+        shared_project_response(project, level, open_settings=open_settings)
+        for project, level in shared
+    ]
 
 
 async def _shared_page(
@@ -394,12 +408,31 @@ def create_projects_router(
         await _require_private_source(request, user_id)
         expected_runtime_config: dict[str, Any] | None = None
         _check_auto_compact_window(body.config)
+        target_owner_id = user_id
+        current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
+        shared_level: int | None = None
+        if current is None:
+            factory = getattr(request.app.state, "factory", None)
+            if factory is not None and factory.may_be_enabled():
+                shared_matches = await asyncio.to_thread(
+                    factory.shared_projects, user_id, [project_id]
+                )
+                if shared_matches:
+                    candidate, candidate_level = shared_matches[0]
+                    if candidate_level >= LEVEL_MANAGE:
+                        current = candidate
+                        target_owner_id = candidate.user_id
+                        shared_level = candidate_level
+                    else:
+                        raise OmnigentError(
+                            "Manager access required to update project settings",
+                            code=ErrorCode.FORBIDDEN,
+                        )
+            if current is None:
+                raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
         if body.config is not None:
             factory_enabled_for = getattr(request.app.state, "factory_enabled_for", None)
-            if callable(factory_enabled_for) and factory_enabled_for(user_id):
-                current = await asyncio.to_thread(project_store.get, project_id, user_id=user_id)
-                if current is None:
-                    raise OmnigentError("Project not found", code=ErrorCode.NOT_FOUND)
+            if callable(factory_enabled_for) and factory_enabled_for(target_owner_id):
                 settings = current.config.get("factory")
                 runtime_changed = factory_project_runtime_target(
                     body.config
@@ -409,10 +442,10 @@ def create_projects_router(
                     and isinstance(settings, dict)
                     and settings.get("enabled") is True
                 ):
-                    await _validate_factory_runtime(request, user_id, body.config)
+                    await _validate_factory_runtime(request, target_owner_id, body.config)
                 expected_runtime_config = current.config
         update_kwargs: dict[str, Any] = {
-            "user_id": user_id,
+            "user_id": target_owner_id,
             "name": body.name,
             "config": body.config,
         }
@@ -424,8 +457,14 @@ def create_projects_router(
         # A rename/config change is only ever seen by other connected clients
         # (another tab, the mobile app) if it is pushed; nothing else refreshes
         # their projects cache until a full reload.
-        announce_projects_changed(user_id)
-        open_settings = _opens_settings(request, user_id)
+        announce_projects_changed(target_owner_id)
+        if user_id != target_owner_id:
+            announce_projects_changed(user_id)
+        open_settings = _opens_settings(request, target_owner_id)
+        if shared_level is not None:
+            return await asyncio.to_thread(
+                shared_project_response, project, shared_level, open_settings=open_settings
+            )
         return await asyncio.to_thread(_to_response_or_plain, project, open_settings)
 
     @router.delete("/projects/{project_id}")
