@@ -273,7 +273,15 @@ class RunnerBackgroundTitleGenerator:
             self._runner_router.client_for_existing_conversation, request.session_id
         )
         if routed is None:
-            return None
+            from omnigent.runner.background_titles.antigravity_native import (
+                generate_openrouter_background_title,
+            )
+
+            return await generate_openrouter_background_title(
+                prompt=request.prompt,
+                additional_instructions=request.additional_instructions,
+                timeout_seconds=self._timeout_seconds,
+            )
         body = {
             "prompt": request.prompt,
             "agent_id": request.agent_id,
@@ -294,10 +302,21 @@ class RunnerBackgroundTitleGenerator:
         )
         response.raise_for_status()
         payload: Any = response.json()
-        if not isinstance(payload, dict) or payload.get("status") != "generated":
-            return None
-        title = payload.get("title")
-        return title if isinstance(title, str) else None
+        if isinstance(payload, dict) and payload.get("status") == "generated":
+            title = payload.get("title")
+            return title if isinstance(title, str) else None
+        # Fallback for harnesses/runners that do not support background titles locally
+        # (e.g. older sandbox images or local runners without an OpenRouter key):
+        # generate directly on the server when OPENROUTER_API_KEY is configured.
+        from omnigent.runner.background_titles.antigravity_native import (
+            generate_openrouter_background_title,
+        )
+
+        return await generate_openrouter_background_title(
+            prompt=request.prompt,
+            additional_instructions=request.additional_instructions,
+            timeout_seconds=self._timeout_seconds,
+        )
 
 
 class BackgroundSessionTitleCoordinator:
