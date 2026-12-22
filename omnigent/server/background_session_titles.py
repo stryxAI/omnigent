@@ -268,20 +268,23 @@ class RunnerBackgroundTitleGenerator:
         self._runner_router = runner_router
         self._timeout_seconds = timeout_seconds
 
+    async def _server_openrouter_fallback(self, request: BackgroundTitleRequest) -> str | None:
+        from omnigent.runner.background_titles.antigravity_native import (
+            generate_openrouter_background_title,
+        )
+
+        return await generate_openrouter_background_title(
+            prompt=request.prompt,
+            additional_instructions=request.additional_instructions,
+            timeout_seconds=self._timeout_seconds,
+        )
+
     async def __call__(self, request: BackgroundTitleRequest) -> str | None:
         routed = await asyncio.to_thread(
             self._runner_router.client_for_existing_conversation, request.session_id
         )
         if routed is None:
-            from omnigent.runner.background_titles.antigravity_native import (
-                generate_openrouter_background_title,
-            )
-
-            return await generate_openrouter_background_title(
-                prompt=request.prompt,
-                additional_instructions=request.additional_instructions,
-                timeout_seconds=self._timeout_seconds,
-            )
+            return await self._server_openrouter_fallback(request)
         body = {
             "prompt": request.prompt,
             "agent_id": request.agent_id,
@@ -295,28 +298,33 @@ class RunnerBackgroundTitleGenerator:
                 routed.runner_id, CAP_LONG_BACKGROUND_TITLE_INSTRUCTIONS
             ),
         )
-        response = await routed.client.post(
-            f"/v1/sessions/{request.session_id}/background-title",
-            json=body,
-            timeout=self._timeout_seconds,
-        )
-        response.raise_for_status()
-        payload: Any = response.json()
-        if isinstance(payload, dict) and payload.get("status") == "generated":
-            title = payload.get("title")
-            return title if isinstance(title, str) else None
+        try:
+            response = await routed.client.post(
+                f"/v1/sessions/{request.session_id}/background-title",
+                json=body,
+                timeout=self._timeout_seconds,
+            )
+            response.raise_for_status()
+            payload: Any = response.json()
+            if isinstance(payload, dict) and payload.get("status") == "generated":
+                title = payload.get("title")
+                return title if isinstance(title, str) else None
+        except Exception as exc:
+            _logger.warning(
+                "runner background title failed; trying server OpenRouter fallback "
+                "session=%s error=%s",
+                request.session_id,
+                exc,
+                extra={"session_id": request.session_id},
+            )
+            fallback_title = await self._server_openrouter_fallback(request)
+            if fallback_title is not None:
+                return fallback_title
+            raise
         # Fallback for harnesses/runners that do not support background titles locally
         # (e.g. older sandbox images or local runners without an OpenRouter key):
         # generate directly on the server when OPENROUTER_API_KEY is configured.
-        from omnigent.runner.background_titles.antigravity_native import (
-            generate_openrouter_background_title,
-        )
-
-        return await generate_openrouter_background_title(
-            prompt=request.prompt,
-            additional_instructions=request.additional_instructions,
-            timeout_seconds=self._timeout_seconds,
-        )
+        return await self._server_openrouter_fallback(request)
 
 
 class BackgroundSessionTitleCoordinator:

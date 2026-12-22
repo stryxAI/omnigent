@@ -49,6 +49,7 @@ async def generate_openrouter_background_title(
         "model": resolved_model,
         "max_tokens": max_tokens,
         "temperature": 0.2,
+        "reasoning": {"enabled": False},
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"<user_message>\n{prompt}\n</user_message>"},
@@ -76,13 +77,27 @@ async def generate_openrouter_background_title(
         return None
     choices = data.get("choices") if isinstance(data, dict) else None
     if not isinstance(choices, list) or not choices:
+        _logger.warning(
+            "background OpenRouter title returned no choices model=%s provider=%s error=%s",
+            resolved_model,
+            data.get("provider") if isinstance(data, dict) else None,
+            data.get("error") if isinstance(data, dict) else None,
+            extra={"session_id": runner_primary_session_id()},
+        )
         return None
-    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+    first_choice = choices[0] if isinstance(choices[0], dict) else {}
+    message = first_choice.get("message") if isinstance(first_choice.get("message"), dict) else None
     content = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(content, str):
+    if not isinstance(content, str) or not content.strip():
+        _logger.warning(
+            "background OpenRouter title returned empty content model=%s provider=%s finish_reason=%s",
+            resolved_model,
+            data.get("provider") if isinstance(data, dict) else None,
+            first_choice.get("finish_reason"),
+            extra={"session_id": runner_primary_session_id()},
+        )
         return None
-    title = content.strip()
-    return title or None
+    return content.strip()
 
 
 async def generate_background_title(context: BackgroundTitleContext) -> str | None:
