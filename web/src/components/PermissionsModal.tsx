@@ -162,6 +162,20 @@ const SPACE_LEVELS = [
   { value: 3, label: "Can manage" },
 ] as const;
 const SPACE_LEVELS_WITH_OWNER = [...SPACE_LEVELS, { value: 4, label: "Owner" }] as const;
+const SPACE_PUBLIC_ROLES: readonly RoleOption[] = [
+  {
+    value: 1,
+    label: "Can view",
+    description:
+      "Anyone in your workspace can open and use this space, without editing its data or publishing versions.",
+  },
+  {
+    value: 2,
+    label: "Can edit",
+    description:
+      "Anyone in your workspace can open, edit its data and publish versions.",
+  },
+];
 
 type PermissionsModalProps = {
   open: boolean;
@@ -259,6 +273,8 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // dialog offers the template link, not a list of grants it can't read.
   const grantsManaged =
     !space || info === "loading" || info.space_sharing !== false || !templateLinks;
+  const supportsPublicAccess =
+    target.kind === "session" || (space !== null && grantsManaged && !templateMode);
   const spaceLevels = SPACE_LEVELS.filter((level) =>
     templateMode ? level.value === 0 : level.value !== 0,
   );
@@ -272,7 +288,7 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
   // Disabling public sharing prevents new grants but still permits revocation.
   const publicSharingEnabled = info === "loading" ? true : info.public_sharing_enabled;
   const { data: livePublicMaxLevel } = usePublicSharingMaxLevel(
-    open && !sharingOff && !readOnlyShare,
+    open && !sharingOff && supportsPublicAccess,
   );
   const publicMaxLevel =
     (livePublicMaxLevel ?? (info === "loading" ? "read" : info.public_sharing_max_level)) === "edit"
@@ -929,16 +945,20 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
           </section>
         )}
 
-        {!readOnlyShare && (publicSharingEnabled || publicGrant) && (
+        {supportsPublicAccess && (publicSharingEnabled || publicGrant) && (
           <section className="min-w-0 space-y-1.5" aria-labelledby={generalAccessHeadingId}>
             <h3 id={generalAccessHeadingId} className="text-sm font-medium text-muted-foreground">
               General access
             </h3>
             <div className="flex min-w-0 items-center justify-between gap-3 rounded-lg border px-3 py-2">
               <div className="min-w-0">
-                <p className="text-ui font-medium">Anyone in your workspace with the link</p>
+                <p className="text-ui font-medium">
+                  {space ? "Anyone in your workspace" : "Anyone in your workspace with the link"}
+                </p>
                 <p className="text-sm text-muted-foreground">
-                  They need the link; it won&apos;t appear in their sidebar.
+                  {space
+                    ? "Visible in Spaces (Shared with you) and via link for everyone in your workspace."
+                    : "They need the link; it won't appear in their sidebar."}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -948,19 +968,34 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
                   <Select
                     value={String(publicLevel)}
                     onValueChange={handlePublicLevel}
-                    disabled={isLoading || shareBusy || workspaceBlocked || fileShareUnavailable}
+                    disabled={
+                      isLoading ||
+                      shareBusy ||
+                      revokeOnly ||
+                      workspaceBlocked ||
+                      fileShareUnavailable
+                    }
                     componentId="diagnostics.permissions.public_role"
                     valueHasNoPii
                   >
                     <SelectTrigger className="h-8 w-28" aria-label="General access role">
-                      <SelectValue>{roleLabel(publicLevel)}</SelectValue>
+                      <SelectValue>
+                        {space
+                          ? (SPACE_PUBLIC_ROLES.find((role) => role.value === publicLevel)?.label ??
+                            roleLabel(publicLevel))
+                          : roleLabel(publicLevel)}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent position="popper" align="start" className="w-72">
-                      <RoleSelectItem role={SESSION_ROLES[0]} disabled={!publicSharingEnabled} />
-                      <RoleSelectItem
-                        role={SESSION_ROLES[1]}
-                        disabled={sharingReadOnly || !publicSharingEnabled}
-                      />
+                      {(space ? SPACE_PUBLIC_ROLES : SESSION_ROLES).map((role) => (
+                        <RoleSelectItem
+                          key={role.value}
+                          role={role}
+                          disabled={
+                            !publicSharingEnabled || (role.value > 1 && sharingReadOnly)
+                          }
+                        />
+                      ))}
                     </SelectContent>
                   </Select>
                 )}
@@ -973,7 +1008,10 @@ export const PermissionsModal = memo(function PermissionsModal(props: Permission
                     isLoading ||
                     shareBusy ||
                     (!publicGrant &&
-                      (workspaceBlocked || fileShareUnavailable || !publicSharingEnabled))
+                      (revokeOnly ||
+                        workspaceBlocked ||
+                        fileShareUnavailable ||
+                        !publicSharingEnabled))
                   }
                   componentId="diagnostics.permissions.public_level"
                 />

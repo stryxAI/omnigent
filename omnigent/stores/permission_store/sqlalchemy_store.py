@@ -57,6 +57,7 @@ from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.factory.slack_trigger import manager_marker_policy
 from omnigent.server import session_sharing
 from omnigent.server.auth import (
+    LEVEL_EDIT,
     LEVEL_OWNER,
     RESERVED_USER_LOCAL,
     RESERVED_USER_PUBLIC,
@@ -307,6 +308,14 @@ def _require_storable_workflow_grant(user_id: str, level: int) -> None:
 
 def _require_storable_space_grant(user_id: str, level: int) -> None:
     """Refuse a space grant the share table cannot hold or the store must never hold."""
+    require_grantee_id_fits(user_id)
+    if user_id == RESERVED_USER_PUBLIC:
+        if level not in session_sharing.SPACE_GRANT_LEVELS or level > LEVEL_EDIT:
+            raise OmnigentError(
+                f"Public access on a space cannot grant permission level {level!r}.",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        return
     _require_storable_grant(
         user_id,
         level,

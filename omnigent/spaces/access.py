@@ -325,6 +325,14 @@ class PermissionStoreSpaceAccess(SpaceAccess):
         store = self._permission_store
         return store if store is not None and store.supports_space_grants else None
 
+    def _viewer_principals(self, grants: PermissionStore, viewer_id: str) -> list[str]:
+        """The caller's principals plus workspace-wide public grantees."""
+        principals = list(grants.caller_principals(viewer_id))
+        for public_id in grants.public_grantees():
+            if public_id not in principals:
+                principals.append(public_id)
+        return principals
+
     @property
     def lists_shared(self) -> bool:
         """Grants in the permission store are listed by grantee, when it keeps any."""
@@ -367,7 +375,9 @@ class PermissionStoreSpaceAccess(SpaceAccess):
         # never inherits the deleted account's template.
         if registrations.get(owner_id) != owner_registration:
             return False
-        level = grants.resolve_space_access(grants.caller_principals(viewer_id), template_id)
+        level = grants.resolve_space_access(
+            self._viewer_principals(grants, viewer_id), template_id
+        )
         return level is not None and level >= LEVEL_SPACE_TEMPLATE
 
     def permissions(self, viewer_id: str, space: Space) -> SpacePermissions:
@@ -385,7 +395,7 @@ class PermissionStoreSpaceAccess(SpaceAccess):
             return {**result, **{space.id: NO_ACCESS for space in others}}
         # A deleted owner's spaces stop being shared at once.
         deleted = grants.deleted_accounts(sorted({space.owner_id for space in others}))
-        principals = grants.caller_principals(viewer_id)
+        principals = self._viewer_principals(grants, viewer_id)
         for space in others:
             if space.owner_id in deleted or not _current(space, registrations):
                 result[space.id] = NO_ACCESS
@@ -400,7 +410,7 @@ class PermissionStoreSpaceAccess(SpaceAccess):
         grants = self._grants()
         if grants is None or viewer_id == RESERVED_USER_LOCAL:
             return SharedPage([], None)
-        principals = grants.caller_principals(viewer_id)
+        principals = self._viewer_principals(grants, viewer_id)
         # Skip, but do not delete, grants for spaces absent from this store; a page can come
         # back short and still continue.
         ids, next_cursor = grants.list_spaces_shared_with(

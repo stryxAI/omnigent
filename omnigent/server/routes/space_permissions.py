@@ -21,7 +21,13 @@ from omnigent.db.account_authority import target_account_scope
 from omnigent.debug_logging import add_audit_attrs
 from omnigent.entities import SpacePermission
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.server.auth import LEVEL_READ, RESERVED_USER_LOCAL, AuthProvider
+from omnigent.server.auth import (
+    LEVEL_EDIT,
+    LEVEL_READ,
+    RESERVED_USER_LOCAL,
+    RESERVED_USER_PUBLIC,
+    AuthProvider,
+)
 from omnigent.server.routes._auth_helpers import require_user
 from omnigent.server.routes._origin import require_trusted_origin
 from omnigent.server.routes.scheduled_task_permissions import (
@@ -33,6 +39,7 @@ from omnigent.server.session_sharing import (
     SPACE_GRANT_LEVELS,
     SPACE_GRANT_LEVELS_BY_MODE,
     is_reserved_grantee,
+    require_public_grant_allowed,
     require_sharing_mode_allows_grant,
 )
 from omnigent.spaces.access import SpaceAccess
@@ -256,10 +263,26 @@ def register_space_permissions_routes(
             raise OmnigentError(
                 "A space's owner cannot be granted access to it", code=ErrorCode.INVALID_INPUT
             )
-        # Variants too, before ensure_user could add a user row for one.
-        if is_reserved_grantee(grantee) or grantee in store.public_grantees():
+        # Public sharing (__public__) is allowed for spaces up to Can edit (2), subject to
+        # the server's public-sharing switch and ceiling. Local user stays refused.
+        is_public = grantee == RESERVED_USER_PUBLIC or grantee in store.public_grantees()
+        if is_public:
+            if body.user_id.strip() != grantee:
+                raise OmnigentError(
+                    "Public access requires the exact public grantee ID",
+                    code=ErrorCode.INVALID_INPUT,
+                )
+            if body.level > LEVEL_EDIT:
+                raise OmnigentError(
+                    "Public access on a space is limited to Can view (1) or Can edit (2)",
+                    code=ErrorCode.INVALID_INPUT,
+                )
+            await asyncio.to_thread(
+                require_public_grant_allowed, request.app.state, level=body.level
+            )
+        elif is_reserved_grantee(grantee):
             raise OmnigentError(
-                "Spaces cannot be shared publicly or with the local user; name a user or group",
+                "Spaces cannot be shared with the local user; name a user or group",
                 code=ErrorCode.INVALID_INPUT,
             )
         target = await asyncio.to_thread(store.get_user, grantee)
