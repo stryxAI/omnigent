@@ -1,5 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useProjects, useProjectNameResolution } from "@/hooks/useConversations";
+import { useSidebarSharedProjects } from "@/hooks/useSidebarSharedProjects";
+import type { ShareScope } from "@/components/ShareScopeBadge";
 import { isFeatureEnabled } from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import {
@@ -105,6 +107,8 @@ export function useFactoryProject(projectName: string): {
   initialStage?: FactoryStage;
   /** The caller's level on the project, as its Factory settings report it, once read. */
   permissionLevel: number | null;
+  /** Effective sharing scope ("public", "shared", "private") if known. */
+  shareScope: ShareScope | null;
   /** Whether the project has a non-empty mandate configured. */
   hasMandate: boolean;
   /** Whether tickets go to a reviewer on entering a review stage, from the same read. */
@@ -131,6 +135,9 @@ export function useFactoryProject(projectName: string): {
   const lookShared =
     featureOn && !requestedId && projects.data !== undefined && ownProject === undefined;
   const shared = useQuery({ ...sharedProjectLookupOptions(projectName), enabled: lookShared });
+  const sidebarShared = useSidebarSharedProjects(
+    featureOn && ownProject === undefined ? "all" : null,
+  );
   const sharedAmbiguous = shared.error instanceof AmbiguousFactoryProjectError;
   const sharedLookupFailed =
     lookShared &&
@@ -154,8 +161,14 @@ export function useFactoryProject(projectName: string): {
     !denied &&
     settings.data !== undefined &&
     canEditBoard(settings.data.permission_level);
+  const resolvedShareScope: ShareScope | null =
+    ownProject?.share_scope ??
+    (candidateId !== null
+      ? (sidebarShared.projects.find((p) => p.id === candidateId)?.share_scope ?? null)
+      : null);
   return {
     owner: ownProject !== undefined,
+    shareScope: resolvedShareScope,
     betaAvailable: featureOn && !denied && settings.data?.beta_available === true,
     homeSpaceSupported:
       featureOn && !denied && settings.data !== undefined && "home_space_id" in settings.data,

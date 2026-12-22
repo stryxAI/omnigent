@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 
 import { PermissionsModal } from "@/components/PermissionsModal";
+import { ShareScopeBadge, ShareScopeButton } from "@/components/ShareScopeBadge";
 import { useAutomationsEnabled } from "@/hooks/useConversations";
 import { Button } from "@/components/ui/button";
 import {
@@ -429,21 +430,17 @@ export function SpaceActions({
     space.permissions.manage && (spaceSharingAvailable(info) || spaceTemplatesAvailable(info));
   return (
     <>
-      {canShare && !shareInMenu && (
-        // share-button-glassy (index.css) paints the session header Share button's look.
-        <Button
-          type="button"
+      {canShare && !shareInMenu ? (
+        <ShareScopeButton
+          scope={space.share_scope}
           aria-label="Share space"
           componentId="spaces.share"
-          className="share-button-glassy mobile-touch-target h-6 shrink-0 gap-1 rounded-[6px] px-2 text-ui font-normal text-white"
+          className="mobile-touch-target"
           onClick={() => setShareOpen(true)}
-        >
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            <UserPlusIcon />
-          </span>
-          Share
-        </Button>
-      )}
+        />
+      ) : !canShare && !shareInMenu && space.share_scope ? (
+        <ShareScopeBadge scope={space.share_scope} size="sm" />
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -461,7 +458,10 @@ export function SpaceActions({
           {canShare && shareInMenu && (
             <DropdownMenuItem onSelect={() => setShareOpen(true)}>
               <UserPlusIcon className="size-4" />
-              Share
+              <span>Share</span>
+              {space.share_scope && (
+                <ShareScopeBadge scope={space.share_scope} size="xs" className="ml-auto" />
+              )}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onSelect={() => setDetailsOpen(true)}>Space details</DropdownMenuItem>

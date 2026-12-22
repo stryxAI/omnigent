@@ -71,6 +71,7 @@ import { FactoryPhoneSearch } from "./FactoryPhoneSearch";
 import { FactoryMandateDialog } from "./FactoryMandateDialog";
 import { FactoryHomeSpaceDialog } from "./FactoryHomeSpaceDialog";
 import { FactoryShareDialog } from "./FactoryShareDialog";
+import { ShareScopeBadge, ShareScopeButton } from "@/components/ShareScopeBadge";
 import { FactoryStagesDialog } from "./FactoryStagesDialog";
 import { FactoryProjectSpend } from "./FactoryProjectSpend";
 import { FactoryConnectionsMenu, useFactoryConnectionsAvailable } from "./FactoryConnectionsMenu";
@@ -442,10 +443,15 @@ export function ProjectHomeHeaderActions({ projectName }: { projectName: string 
     canEdit,
     canCreateSession,
     owner,
+    permissionLevel,
+    shareScope,
     betaAvailable,
     hasMandate,
     initialStage,
   } = useFactoryProject(projectName);
+  const canShareProject =
+    projectId !== null && permissionLevel !== null && canManageShares(permissionLevel);
+  const [headerShareOpen, setHeaderShareOpen] = useState(false);
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
   const chatsOpen =
@@ -520,7 +526,26 @@ export function ProjectHomeHeaderActions({ projectName }: { projectName: string 
         </>
       )}
       {createAction}
+      {!isPhone && canShareProject && (
+        <ShareScopeButton
+          scope={shareScope}
+          aria-label="Share project"
+          componentId="project.header.share"
+          onClick={() => setHeaderShareOpen(true)}
+        />
+      )}
+      {!isPhone && !canShareProject && projectId !== null && shareScope && (
+        <ShareScopeBadge scope={shareScope} size="sm" />
+      )}
       {isMobile && <ProjectHomeActions projectName={projectName} />}
+      {headerShareOpen && projectId !== null && canShareProject && (
+        <FactoryShareDialog
+          projectId={projectId}
+          projectName={projectName}
+          owner={owner}
+          onClose={() => setHeaderShareOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -992,7 +1017,10 @@ function ProjectHomeActionsMenu({
               }}
             >
               <ShareIcon className="size-3.5" />
-              Share
+              <span>Share</span>
+              {factory.shareScope && (
+                <ShareScopeBadge scope={factory.shareScope} size="xs" className="ml-auto" />
+              )}
             </DropdownMenuItem>
           )}
           {ownerActions && actions.mute && (

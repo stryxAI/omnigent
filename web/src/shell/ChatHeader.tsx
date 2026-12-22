@@ -41,6 +41,11 @@ import {
   rightSidebarToggleShortcutKeys,
 } from "@/components/KeyboardShortcut";
 import { Button } from "@/components/ui/button";
+import {
+  ShareScopeBadge,
+  ShareScopeButton,
+  type ShareScope,
+} from "@/components/ShareScopeBadge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   DropdownMenu,
@@ -230,6 +235,8 @@ interface ChatHeaderProps {
   wrapperLabel: string | null;
   /** Whether the Share button/menu entry should render. */
   canShare: boolean;
+  /** Effective sharing scope of the active conversation, if known. */
+  shareScope?: ShareScope | null;
   /** Whether the active session can be forked. */
   canFork: boolean;
   forkDisabledReason?: string;
@@ -403,6 +410,7 @@ export function ChatHeader({
   boundAgent,
   wrapperLabel,
   canShare,
+  shareScope = null,
   canFork,
   forkDisabledReason,
   shareDisabled = false,
@@ -938,7 +946,8 @@ export function ChatHeader({
                     className="mobile-touch-target gap-2.5 px-2.5 py-2 text-ui"
                   >
                     <ShareIcon className="size-4" />
-                    Share
+                    <span>Share</span>
+                    {shareScope && <ShareScopeBadge scope={shareScope} size="xs" className="ml-auto" />}
                   </DropdownMenuItem>
                 )}
                 {hasAgentInfo && (
@@ -969,39 +978,26 @@ export function ChatHeader({
                 aria-label={`Share session disabled: ${shareDisabledReason}`}
                 className="hidden md:inline-flex"
               >
-                <Button
-                  type="button"
+                <ShareScopeButton
+                  scope={shareScope}
                   aria-label="Share session"
                   disabled
                   title={shareDisabledReason}
-                  // share-button-glassy (index.css) paints the pink gradient,
-                  // shadow, and white text in both light and dark mode.
-                  className="share-button-glassy h-6 gap-1 rounded-[6px] px-2 text-ui font-normal text-white"
-                >
-                  <span className="flex size-4 shrink-0 items-center justify-center">
-                    <UserPlusIcon />
-                  </span>
-                  Share
-                </Button>
+                />
               </span>
             </TooltipTrigger>
             <TooltipContent side="bottom">{shareDisabledReason}</TooltipContent>
           </Tooltip>
         ) : showShare ? (
-          <Button
-            type="button"
+          <ShareScopeButton
+            scope={shareScope}
             aria-label="Share session"
             onClick={onShare}
             componentId="chat.header.share"
-            // share-button-glassy (index.css) paints the pink gradient,
-            // shadow, and white text in both light and dark mode.
-            className="share-button-glassy hidden h-6 gap-1 rounded-[6px] px-2 text-ui font-normal text-white md:inline-flex"
-          >
-            <span className="flex size-4 shrink-0 items-center justify-center">
-              <UserPlusIcon />
-            </span>
-            Share
-          </Button>
+            className="hidden md:inline-flex"
+          />
+        ) : !pending && conversationId && shareScope ? (
+          <ShareScopeBadge scope={shareScope} size="sm" className="hidden md:inline-flex" />
         ) : null}
         {/* Beside the right-panel toggle: both show or hide a panel on the right. */}
         {!pending && conversationId && sessionOverviewControl}

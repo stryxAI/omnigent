@@ -585,6 +585,7 @@ function useHeaderConversation(conversationId: string | undefined, conversations
     titleLinkTo: headerTitleLinkTo,
     actionConversation,
     canShare,
+    shareScope: activeConv?.share_scope ?? null,
     canFork,
     shareDisabled: shareDisabledReason !== undefined,
     shareDisabledReason,
@@ -3898,6 +3899,7 @@ function AppShellImpl() {
                     boundAgent={header.boundAgent}
                     wrapperLabel={header.wrapperLabel}
                     canShare={header.canShare}
+                    shareScope={header.shareScope}
                     canFork={header.canFork}
                     forkDisabledReason={header.forkDisabledReason}
                     shareDisabled={header.shareDisabled}
