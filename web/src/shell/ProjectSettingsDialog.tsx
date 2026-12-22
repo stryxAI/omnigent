@@ -3,10 +3,9 @@
 // and effort for native harnesses), shown with the project's last start applied.
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDownIcon, EyeIcon, EyeOffIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
 import {
   Dialog,
@@ -156,11 +155,6 @@ export function ProjectSettingsDialog({
   // Draft fields. Seeded from the stored config each time the dialog opens (or
   // the fetched config arrives); local until saved.
   const [component, setComponent] = useState("");
-  const [envRows, setEnvRows] = useState<
-    { id: number; key: string; value: string; revealed: boolean }[]
-  >([]);
-  const [envError, setEnvError] = useState<string | null>(null);
-  const nextEnvRowIdRef = useRef(1);
   const [hostId, setHostId] = useState<string>(NONE);
   const [workspace, setWorkspace] = useState("");
   const [workspaceHostId, setWorkspaceHostId] = useState<string | null>(null);
@@ -261,21 +255,6 @@ export function ProjectSettingsDialog({
     if (loadFailed) return;
     const c: ProjectConfig = projectConfigWithLaunch(stored ?? {}, launch);
     setComponent(stored?.component ?? "");
-    const storedEnv = stored?.env_vars;
-    setEnvRows(
-      storedEnv && typeof storedEnv === "object"
-        ? Object.entries(storedEnv)
-            .filter(([k, v]) => typeof k === "string" && typeof v === "string")
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([key, value]) => ({
-              id: nextEnvRowIdRef.current++,
-              key,
-              value,
-              revealed: false,
-            }))
-        : [],
-    );
-    setEnvError(null);
     setHostId(c.host_type === "managed" ? SANDBOX_HOST_CHOICE : (c.host_id ?? NONE));
     setWorkspace(c.workspace ?? "");
     setWorkspaceHostId(c.workspace ? (c.host_id ?? null) : null);
@@ -354,35 +333,6 @@ export function ProjectSettingsDialog({
     const comp = trimOrUndef(component);
     if (comp) config.component = comp;
     else delete config.component;
-
-    const parsedEnv: Record<string, string> = {};
-    const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-    const RESERVED_ENV_KEYS = new Set(["HOME", "PATH", "POD_IP"]);
-    for (const row of envRows) {
-      const k = row.key.trim();
-      const v = row.value;
-      if (!k && !v) continue;
-      if (!k) {
-        setEnvError("Every environment variable needs a name.");
-        return;
-      }
-      if (!ENV_KEY_RE.test(k)) {
-        setEnvError(`Invalid variable name “${k}” (use letters, digits, and underscores).`);
-        return;
-      }
-      if (RESERVED_ENV_KEYS.has(k) || k.startsWith("OMNIGENT_")) {
-        setEnvError(`“${k}” is reserved by Stryx OS.`);
-        return;
-      }
-      if (Object.prototype.hasOwnProperty.call(parsedEnv, k)) {
-        setEnvError(`Duplicate variable name “${k}”.`);
-        return;
-      }
-      parsedEnv[k] = v;
-    }
-    setEnvError(null);
-    if (Object.keys(parsedEnv).length > 0) config.env_vars = parsedEnv;
-    else delete config.env_vars;
 
     if (savedAgentId) config.agent_id = savedAgentId;
     else delete config.agent_id;
@@ -1076,119 +1026,6 @@ export function ProjectSettingsDialog({
               </Select>
             </Field>
           )}
-
-          <Field
-            label="Environment variables"
-            hint="Injected into this project's sandbox pods (stored encrypted; new or restarted pods pick up changes)"
-          >
-            <div className="flex flex-col gap-2" data-testid="project-settings-env-vars">
-              {envRows.map((row) => (
-                <div key={row.id} className="flex items-center gap-1.5">
-                  <Input
-                    aria-label="Variable name"
-                    placeholder="VARIABLE_NAME"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-9 w-[42%] shrink-0 font-mono text-xs"
-                    value={row.key}
-                    disabled={isLoading}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setEnvError(null);
-                      const eqIdx = raw.indexOf("=");
-                      if (eqIdx > 0 && row.value === "") {
-                        const parsedKey = raw.slice(0, eqIdx).trim();
-                        const parsedVal = raw.slice(eqIdx + 1);
-                        setEnvRows((prev) =>
-                          prev.map((r) =>
-                            r.id === row.id ? { ...r, key: parsedKey, value: parsedVal } : r,
-                          ),
-                        );
-                        return;
-                      }
-                      setEnvRows((prev) =>
-                        prev.map((r) => (r.id === row.id ? { ...r, key: raw } : r)),
-                      );
-                    }}
-                  />
-                  <div className="relative min-w-0 flex-1">
-                    <Input
-                      aria-label="Variable value"
-                      type={row.revealed ? "text" : "password"}
-                      placeholder="value"
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="h-9 pr-8 font-mono text-xs"
-                      value={row.value}
-                      disabled={isLoading}
-                      onChange={(e) => {
-                        setEnvError(null);
-                        setEnvRows((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, value: e.target.value } : r)),
-                        );
-                      }}
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={row.revealed ? "Hide value" : "Show value"}
-                      disabled={isLoading}
-                      onClick={() =>
-                        setEnvRows((prev) =>
-                          prev.map((r) => (r.id === row.id ? { ...r, revealed: !r.revealed } : r)),
-                        )
-                      }
-                      className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                      {row.revealed ? (
-                        <EyeOffIcon className="size-3.5" />
-                      ) : (
-                        <EyeIcon className="size-3.5" />
-                      )}
-                    </button>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Remove variable"
-                    disabled={isLoading}
-                    className="shrink-0 text-muted-foreground hover:text-destructive"
-                    onClick={() => {
-                      setEnvError(null);
-                      setEnvRows((prev) => prev.filter((r) => r.id !== row.id));
-                    }}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </Button>
-                </div>
-              ))}
-              <div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isLoading}
-                  data-testid="project-settings-add-env-var"
-                  onClick={() => {
-                    setEnvError(null);
-                    setEnvRows((prev) => [
-                      ...prev,
-                      { id: nextEnvRowIdRef.current++, key: "", value: "", revealed: false },
-                    ]);
-                  }}
-                >
-                  <PlusIcon className="size-3.5" />
-                  Add variable
-                </Button>
-              </div>
-              {envError && (
-                <p className="text-destructive text-ui" role="alert">
-                  {envError}
-                </p>
-              )}
-            </div>
-          </Field>
 
           {projectId !== null && (
             <FactoryOptInField

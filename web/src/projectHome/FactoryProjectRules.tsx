@@ -6,6 +6,7 @@ import {
   BadgeCheckIcon,
   BotIcon,
   FileTextIcon,
+  KeyRoundIcon,
   ListOrderedIcon,
   Settings2Icon,
   TagsIcon,
@@ -23,6 +24,7 @@ const sections = [
   { key: "approvals", label: "Approvals", icon: BadgeCheckIcon },
   { key: "team", label: "Agent teams", icon: BotIcon },
   { key: "people", label: "Ownership & access", icon: UsersIcon },
+  { key: "environment", label: "Environment", icon: KeyRoundIcon },
   { key: "advanced", label: "Advanced", icon: Settings2Icon },
 ] as const;
 
@@ -183,6 +185,7 @@ export function FactoryProjectRules({
               <div hidden={selected === "team"}>
                 <FactoryRulesOverview
                   projectId={projectId}
+                  projectName={projectName}
                   settings={settings}
                   owner={owner}
                   active={active && selected !== "team"}

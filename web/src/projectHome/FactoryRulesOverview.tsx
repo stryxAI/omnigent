@@ -22,11 +22,19 @@ import { FactoryApprovalRules } from "./FactoryApprovalRules";
 import { FactoryWorkRulesEditor } from "./FactoryWorkRulesEditor";
 import { FactoryHelperLimitField } from "./FactoryHelperLimitField";
 import { FactorySessionDefaults } from "./FactorySessionDefaults";
+import { FactoryEnvironmentSection } from "./FactoryEnvironmentSection";
 import { AttentionCount } from "./FactoryAttentionBadges";
 import { pendingProposalsLabel, usePendingMandateProposals } from "./usePendingMandateProposals";
 
 export type RulesSectionKey =
-  "mandate" | "stages" | "kinds" | "approvals" | "team" | "people" | "advanced";
+  | "mandate"
+  | "stages"
+  | "kinds"
+  | "approvals"
+  | "team"
+  | "people"
+  | "environment"
+  | "advanced";
 
 function denied(error: unknown) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
@@ -60,6 +68,7 @@ function Section({
 /** Existing settings plus bounded share pages; never a resolved policy engine. */
 export function FactoryRulesOverview({
   projectId,
+  projectName = "",
   settings,
   owner,
   active,
@@ -70,6 +79,7 @@ export function FactoryRulesOverview({
   selected,
 }: {
   projectId: string;
+  projectName?: string;
   settings: FactorySettings;
   owner: boolean;
   active: boolean;
@@ -371,6 +381,16 @@ export function FactoryRulesOverview({
               )}
             </div>
           )}
+        </Section>
+      </div>
+      <div hidden={selected !== "environment"}>
+        <Section title="Environment">
+          <FactoryEnvironmentSection
+            projectId={projectId}
+            projectName={projectName}
+            canManage={owner || manage}
+            enabled={active && selected === "environment"}
+          />
         </Section>
       </div>
       <div hidden={selected !== "advanced"}>
