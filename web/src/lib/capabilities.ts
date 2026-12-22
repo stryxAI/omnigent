@@ -1135,7 +1135,7 @@ const SANDBOX_PROVIDER_NAMES: Record<string, string> = {
  * providers were surfaced.
  */
 export function sandboxOptionLabel(provider: string | null): string {
-  if (!provider) return "New Sandbox";
+  if (!provider || provider === "kubernetes") return "Stryx default runner";
   const name =
     SANDBOX_PROVIDER_NAMES[provider] ??
     provider.replace(/(?:^|_)+([^_]|$)/g, (_, c, i) => `${i && c ? " " : ""}${c.toUpperCase()}`);
