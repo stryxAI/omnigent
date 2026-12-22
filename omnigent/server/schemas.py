@@ -4498,6 +4498,17 @@ class SessionUsage(BaseModel):
     title: str | None = None
     cost_usd: float = 0.0
     models: dict[str, float] = Field(default_factory=dict)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    total_tokens: int = 0
+    model_tokens: dict[str, int] = Field(default_factory=dict)
+    project_id: str | None = None
+    project_name: str | None = None
+    component: str | None = None
+    owner: str | None = None
+    accessible: bool = True
     harness: str | None = None
     other_harnesses: list[str] | None = None
     llm_model: str | None = None

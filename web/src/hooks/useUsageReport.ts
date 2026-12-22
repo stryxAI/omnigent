@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { fetchUsageReport, type UsageReport } from "@/lib/usageApi";
+import { fetchUsageReport, type UsageReport, type UsageScope } from "@/lib/usageApi";
 
-export function useUsageReport() {
+export function useUsageReport(scope: UsageScope = "workspace") {
   return useQuery<UsageReport>({
-    queryKey: ["usage"],
-    queryFn: fetchUsageReport,
+    queryKey: ["usage", scope],
+    queryFn: () => fetchUsageReport(scope),
     staleTime: 60_000,
   });
 }

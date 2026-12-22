@@ -3,20 +3,32 @@ import { CalendarIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import { useOmnigentAnalytics } from "@/lib/analytics";
 import { PageScroll } from "@/components/PageScroll";
 import { CostTimelineChart } from "@/components/usage/CostTimelineChart";
-import { UsageBreakdownCharts } from "@/components/usage/UsageBreakdownCharts";
+import {
+  sessionGroupKeys,
+  USAGE_GROUP_OPTIONS,
+  UsageBreakdownCharts,
+  type UsageGroupBy,
+} from "@/components/usage/UsageBreakdownCharts";
 import { UsageSessionTable } from "@/components/usage/UsageSessionTable";
 import { useUsageReport } from "@/hooks/useUsageReport";
 import { formatSessionCostUsd } from "@/lib/formatCost";
-import type { DailyCost, SessionUsage } from "@/lib/usageApi";
+import {
+  formatExactTokens,
+  formatTokenCount,
+  type DailyCost,
+  type SessionUsage,
+  type UsageMetric,
+  type UsageScope,
+} from "@/lib/usageApi";
 import { cn } from "@/lib/utils";
 
 type RangeKey = "7d" | "30d" | "90d" | "all" | "custom";
 
 const RANGE_PRESETS: { key: RangeKey; label: string }[] = [
-  { key: "7d", label: "7 days" },
-  { key: "30d", label: "30 days" },
-  { key: "90d", label: "90 days" },
-  { key: "all", label: "All time" },
+  { key: "7d", label: "7d" },
+  { key: "30d", label: "30d" },
+  { key: "90d", label: "90d" },
+  { key: "all", label: "All" },
   { key: "custom", label: "Custom" },
 ];
 
@@ -73,7 +85,11 @@ function filterSessions(
 }
 
 export function UsagePage() {
-  const { data, isLoading, isError, refetch } = useUsageReport();
+  const [scope, setScope] = useState<UsageScope>("workspace");
+  const [metric, setMetric] = useState<UsageMetric>("tokens");
+  const [groupBy, setGroupBy] = useState<UsageGroupBy>("project");
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const { data, isLoading, isError, refetch } = useUsageReport(scope);
   const { trackClick } = useOmnigentAnalytics();
 
   const [rangeKey, setRangeKey] = useState<RangeKey>("30d");
@@ -93,24 +109,94 @@ export function UsagePage() {
     [data, since, until],
   );
 
-  const totalCost = useMemo(() => {
+  const tableSessions = useMemo(() => {
+    if (!selectedGroup) return filteredSessions;
+    return filteredSessions.filter((s) => sessionGroupKeys(s, groupBy).includes(selectedGroup));
+  }, [filteredSessions, groupBy, selectedGroup]);
+
+  const totals = useMemo(() => {
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let totalTokens = 0;
+    let sessionCost = 0;
+    for (const s of filteredSessions) {
+      inputTokens += s.inputTokens;
+      outputTokens += s.outputTokens;
+      cacheReadTokens += s.cacheReadTokens;
+      totalTokens += s.totalTokens;
+      sessionCost += s.costUsd;
+    }
     const fromDaily = filteredCosts.reduce((sum, d) => sum + d.costUsd, 0);
-    if (fromDaily > 0) return fromDaily;
-    return filteredSessions.reduce((sum, s) => sum + s.costUsd, 0);
+    const costUsd = fromDaily > 0 ? Math.max(fromDaily, sessionCost) : sessionCost;
+    const cacheShare = totalTokens > 0 ? (cacheReadTokens / totalTokens) * 100 : 0;
+    return { inputTokens, outputTokens, cacheReadTokens, totalTokens, costUsd, cacheShare };
   }, [filteredCosts, filteredSessions]);
+
+  const groupLabel = USAGE_GROUP_OPTIONS.find((o) => o.key === groupBy)?.label ?? groupBy;
 
   return (
     <PageScroll>
-      <div className="mx-auto w-full max-w-4xl px-4 py-8">
+      <div className="mx-auto w-full max-w-5xl px-4 py-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-lg font-semibold">Usage</h1>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-lg font-semibold">Usage</h1>
+            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+              {(
+                [
+                  ["workspace", "Workspace"],
+                  ["mine", "My sessions"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setScope(key);
+                    setSelectedGroup(null);
+                  }}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer",
+                    scope === key
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+              {(
+                [
+                  ["tokens", "Tokens"],
+                  ["cost", "Cost ($)"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setMetric(key)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer",
+                    metric === key
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
             {RANGE_PRESETS.map(({ key, label }) => (
               <button
                 type="button"
                 key={key}
                 className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
                   rangeKey === key
                     ? "bg-primary text-primary-foreground"
                     : "bg-muted text-muted-foreground hover:bg-muted/80",
@@ -181,26 +267,79 @@ export function UsagePage() {
 
         {data && (
           <div className="flex flex-col gap-8">
-            <div className="rounded-lg border border-border bg-card p-4">
-              <p className="text-xs text-muted-foreground">Total cost</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums">
-                {formatSessionCostUsd(totalCost)}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {filteredSessions.length} session{filteredSessions.length !== 1 && "s"}
-              </p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div
+                className="rounded-lg border border-border bg-card p-4"
+                title={formatExactTokens(totals.totalTokens)}
+              >
+                <p className="text-xs text-muted-foreground">Total tokens</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {formatTokenCount(totals.totalTokens)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {filteredSessions.length} session{filteredSessions.length !== 1 && "s"}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-card p-4">
+                <p className="text-xs text-muted-foreground">Input / Output</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {formatTokenCount(totals.inputTokens + totals.outputTokens)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {formatTokenCount(totals.inputTokens)} in · {formatTokenCount(totals.outputTokens)} out
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-card p-4">
+                <p className="text-xs text-muted-foreground">Cache read</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {formatTokenCount(totals.cacheReadTokens)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {totals.cacheShare.toFixed(1)}% of total tokens
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-card p-4">
+                <p className="text-xs text-muted-foreground">Reported cost</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">
+                  {formatSessionCostUsd(totals.costUsd)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  OpenRouter / priced harnesses
+                </p>
+              </div>
             </div>
 
+            <UsageBreakdownCharts
+              sessions={filteredSessions}
+              groupBy={groupBy}
+              onGroupByChange={(next) => {
+                setGroupBy(next);
+                setSelectedGroup(null);
+              }}
+              metric={metric}
+              selectedGroup={selectedGroup}
+              onSelectGroup={setSelectedGroup}
+            />
+
             <section>
-              <h2 className="mb-3 text-sm font-medium text-muted-foreground">Daily cost</h2>
-              <CostTimelineChart dailyCosts={filteredCosts} />
+              <h2 className="mb-3 text-sm font-medium text-muted-foreground">
+                {metric === "tokens" ? "Daily tokens" : "Daily cost"}
+              </h2>
+              <CostTimelineChart
+                dailyCosts={filteredCosts}
+                sessions={tableSessions}
+                metric={metric}
+              />
             </section>
 
-            <UsageBreakdownCharts sessions={filteredSessions} />
-
             <section>
-              <h2 className="mb-3 text-sm font-medium text-muted-foreground">Sessions</h2>
-              <UsageSessionTable sessions={filteredSessions} />
+              <h2 className="mb-3 text-sm font-medium text-muted-foreground">Conversations</h2>
+              <UsageSessionTable
+                sessions={tableSessions}
+                metric={metric}
+                activeFilterLabel={selectedGroup ? `${groupLabel}: ${selectedGroup}` : null}
+                onClearFilter={() => setSelectedGroup(null)}
+              />
             </section>
           </div>
         )}

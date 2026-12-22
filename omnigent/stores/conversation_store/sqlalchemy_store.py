@@ -4109,6 +4109,22 @@ class SqlAlchemyConversationStore(ConversationStore):
             ).all()
             return [(row.day_utc, float(row.cost_usd)) for row in rows]
 
+    def list_all_daily_costs(self, since_day_utc: str) -> list[tuple[str, float]]:
+        """List workspace-wide per-day LLM spend summed across all users."""
+        with self._session("list_all_daily_costs") as session:
+            rows = session.execute(
+                select(
+                    SqlUserDailyCost.day_utc,
+                    func.coalesce(func.sum(SqlUserDailyCost.cost_usd), 0.0),
+                )
+                .where(SqlUserDailyCost.workspace_id == current_workspace_id())
+                .where(SqlUserDailyCost.day_utc >= since_day_utc)
+                .where(func.length(SqlUserDailyCost.day_utc) == 10)
+                .group_by(SqlUserDailyCost.day_utc)
+                .order_by(SqlUserDailyCost.day_utc.asc())
+            ).all()
+            return [(row[0], float(row[1])) for row in rows]
+
     def get_daily_cost_state(self, user_id: str, day_utc: str) -> dict[str, float]:
         """
         Return a user's daily cost rollup state for one UTC day.
