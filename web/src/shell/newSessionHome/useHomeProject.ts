@@ -165,7 +165,11 @@ export function useHomeProject({
     setPhase("creating");
     try {
       if (savedProject !== null) {
-        const created = await factoryProject.enableFactory(savedProject, { isCurrent, onProgress });
+        const created = await factoryProject.enableFactory(savedProject, {
+          isCurrent,
+          onProgress,
+          startLead: true,
+        });
         if (!isCurrent()) return;
         if (created === null) return setPhase(null);
         return handOff(created, request.brief);
@@ -182,7 +186,7 @@ export function useHomeProject({
       const config = await placement(request, name, isCurrent);
       if (config === null || !isCurrent()) return;
       const created = await factoryProject.create(
-        { name, config, launch: request.launch },
+        { name, config, launch: request.launch, startLead: true },
         { isCurrent, onProgress },
       );
       if (!isCurrent()) return;

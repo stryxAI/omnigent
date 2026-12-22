@@ -52,7 +52,7 @@ import {
   factoryRuntimeConfigErrorMessage,
   type FactoryRuntimeConfigIssue,
 } from "@/lib/factoryRuntimeConfig";
-import { FactoryOptInControl } from "@/projectHome/FactoryOptInField";
+import type { FactoryShareLevel } from "@/lib/factoryApi";
 import type { Project } from "@/lib/projectsApi";
 import { createProjectFolder, PROJECT_FOLDER_PARENT, projectFolderSlug } from "@/lib/projectFolder";
 import type { LastSandboxRepo } from "@/lib/repoPreferences";
@@ -267,7 +267,7 @@ export const NewProjectButton = memo(function NewProjectButton({
   const [repositorySubmitting, setRepositorySubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [runtimeIssue, setRuntimeIssue] = useState<FactoryRuntimeConfigIssue | null>(null);
-  const [factoryEnabledChoice, setFactoryEnabledChoice] = useState<boolean | null>(null);
+  const [publicAccess, setPublicAccess] = useState<"private" | FactoryShareLevel>("manager");
   const [factoryProject, setFactoryProject] = useState<Project | null>(null);
   const submissionGeneration = useRef(0);
   // Safari confirms an IME candidate with an Enter that isn't flagged as
@@ -275,7 +275,7 @@ export const NewProjectButton = memo(function NewProjectButton({
   const isComposingRef = useRef(false);
   const serverInfo = useServerInfo();
   const factoryAvailable = isFeatureEnabled(serverInfo, "factory");
-  const factoryEnabled = factoryEnabledChoice ?? factoryAvailable;
+  const factoryEnabled = factoryAvailable;
   const repositoryCreation =
     serverInfo !== "loading" && isFeatureEnabled(serverInfo, "project_repository_creation");
   const sandboxProviders =
@@ -346,11 +346,14 @@ export const NewProjectButton = memo(function NewProjectButton({
     if (open && workingDirectoryRequired) setWorkingDirectoryOpen(true);
   }, [open, workingDirectoryRequired]);
 
+  const defaultRunOn =
+    hostId ?? (sandboxProviders.length > 0 ? sandboxHostChoice(sandboxProviders[0]) : null);
+
   useEffect(() => {
-    if (open && runOn === null && hostId !== null) {
-      setRunOn(hostId);
+    if (open && runOn === null && defaultRunOn !== null) {
+      setRunOn(defaultRunOn);
     }
-  }, [runOn, hostId, open]);
+  }, [runOn, defaultRunOn, open]);
 
   useEffect(
     () => () => {
@@ -382,7 +385,7 @@ export const NewProjectButton = memo(function NewProjectButton({
     setRuntimeIssue(null);
     onCreated(project.name, { id: project.id, factory, leadSessionId });
     setFactoryProject(null);
-    setFactoryEnabledChoice(null);
+    setPublicAccess("manager");
   };
 
   // The project exists, so the dialog stays open to retry its Factory setup.
@@ -401,6 +404,7 @@ export const NewProjectButton = memo(function NewProjectButton({
     try {
       const created = await createFactoryProject.enableFactory(project, {
         isCurrent: () => submission === submissionGeneration.current,
+        publicShareLevel: publicAccess === "private" ? null : publicAccess,
       });
       if (created) finishCreation(created.project, created.factory, created.leadSessionId);
     } catch (error) {
@@ -554,7 +558,12 @@ export const NewProjectButton = memo(function NewProjectButton({
     const isCurrent = () => submission === submissionGeneration.current;
     try {
       const created = await createFactoryProject.create(
-        { name: trimmed, config, factory: factoryEnabled },
+        {
+          name: trimmed,
+          config,
+          factory: factoryEnabled,
+          publicShareLevel: publicAccess === "private" ? null : publicAccess,
+        },
         {
           isCurrent,
           onCreated: (project, factory) => {
@@ -593,10 +602,10 @@ export const NewProjectButton = memo(function NewProjectButton({
       return;
     submissionGeneration.current += 1;
     setName("");
-    setFactoryEnabledChoice(null);
+    setPublicAccess("manager");
     setFactoryProject(null);
     setIcon(undefined);
-    setRunOn(hostId);
+    setRunOn(defaultRunOn);
     runOnPicked.current = false;
     setSourceMode("folder");
     setWorkspace(null);
@@ -1025,16 +1034,28 @@ export const NewProjectButton = memo(function NewProjectButton({
             </Collapsible>
           )}
           {factoryAvailable && (
-            <FactoryOptInControl
-              owner
-              checked={factoryEnabled}
-              disabled={isPending || configurationDisabled}
-              onCheckedChange={(enabled) => {
-                setFactoryEnabledChoice(enabled);
-                setRuntimeIssue(null);
-              }}
-              saveImmediately={false}
-            />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="new-project-access" className="font-medium text-ui">
+                Access
+              </label>
+              <Select
+                value={publicAccess}
+                disabled={isPending || configurationDisabled}
+                onValueChange={(next) => {
+                  setPublicAccess(next as "private" | FactoryShareLevel);
+                }}
+              >
+                <SelectTrigger id="new-project-access" className="w-full data-[size=default]:h-10">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="manager">Workspace — Manager (anyone can chat &amp; edit settings)</SelectItem>
+                  <SelectItem value="editor">Workspace — Editor (anyone can chat &amp; edit board)</SelectItem>
+                  <SelectItem value="viewer">Workspace — Viewer (read-only)</SelectItem>
+                  <SelectItem value="private">Private (only you)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           )}
           {runtimeIssue && (
             <p className="text-ui text-destructive" role="alert">

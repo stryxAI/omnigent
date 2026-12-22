@@ -35,6 +35,7 @@ import {
   ChevronsRightIcon,
   ChevronsRightLeftIcon,
   HouseIcon,
+  MessageSquareIcon,
   PanelsTopLeftIcon,
   ScrollTextIcon,
 } from "lucide-react";
@@ -199,12 +200,14 @@ export function FactoryProjectGate({
   projectName,
   searchQuery,
   sessionsBoard,
+  chatsView,
   composer,
   overlayClearance,
 }: {
   projectName: string;
   searchQuery: string;
   sessionsBoard: ReactNode;
+  chatsView?: ReactNode;
   composer?: ReactNode;
   overlayClearance?: string;
 }) {
@@ -243,6 +246,7 @@ export function FactoryProjectGate({
       projectId={projectId}
       projectName={projectName}
       searchQuery={searchQuery}
+      chatsView={chatsView ?? sessionsBoard}
       composer={composer}
       overlayClearance={overlayClearance}
     />
@@ -254,6 +258,7 @@ function FactoryProjectHome({
   projectId,
   projectName,
   searchQuery,
+  chatsView,
   composer,
   overlayClearance,
 }: {
@@ -261,6 +266,7 @@ function FactoryProjectHome({
   projectId: string;
   projectName: string;
   searchQuery: string;
+  chatsView: ReactNode;
   composer?: ReactNode;
   overlayClearance?: string;
 }) {
@@ -406,27 +412,35 @@ function FactoryProjectHome({
     },
   );
   const queryClient = useQueryClient();
+  const canManageProject = owner || canManageShares(settings.data?.permission_level ?? 0);
   const homeSpaceId =
-    owner && spacesEnabled && settings.data?.beta_available === true
+    canManageProject && spacesEnabled && settings.data?.beta_available === true
       ? (settings.data.home_space_id ?? null)
       : null;
+  const hasMandate = (settings.data?.mandate ?? "").trim() !== "";
+  const defaultToChats = settings.data !== undefined && !hasMandate;
+  const requestedTab = searchParams.get("tab");
   const homeOpen =
     sessionPanelId === null &&
     homeSpaceId !== null &&
-    searchParams.get("tab") === "home" &&
+    requestedTab === "home" &&
     !composerOpen;
   const rulesOpen =
     sessionPanelId === null &&
     settings.data?.beta_available === true &&
-    searchParams.get("tab") === "rules" &&
+    requestedTab === "rules" &&
     !composerOpen;
-  const selectedView = homeOpen ? "home" : rulesOpen ? "rules" : "board";
+  const chatsOpen =
+    sessionPanelId === null &&
+    !composerOpen &&
+    (requestedTab === "chats" || (requestedTab === null && defaultToChats && ticketId === null));
+  const selectedView = homeOpen ? "home" : rulesOpen ? "rules" : chatsOpen ? "chats" : "board";
   // Older Factory servers have no Rules view, so their Team editor keeps its modal shell.
   const [teamDialogMember, setTeamDialogMember] = useState<string | null>(null);
   const [homeSpaceDialogOpen, setHomeSpaceDialogOpen] = useState(false);
   if (
     homeSpaceDialogOpen &&
-    (!owner || !spacesEnabled || settings.data?.beta_available === false)
+    (!canManageProject || !spacesEnabled || settings.data?.beta_available === false)
   ) {
     setHomeSpaceDialogOpen(false);
   }
@@ -459,7 +473,7 @@ function FactoryProjectHome({
   if (
     rulesDialog !== null &&
     (settings.data?.beta_available === false ||
-      (rulesDialog === "settings" && !owner) ||
+      (rulesDialog === "settings" && !canManageProject) ||
       (rulesDialog === "mandate" &&
         settings.data !== undefined &&
         !teamAccess(owner, settings.data.permission_level).canManage) ||
@@ -474,7 +488,7 @@ function FactoryProjectHome({
   const mainAreaVisible =
     !expanded &&
     !(phone && (ticketId !== null || selectedTool !== null || sessionPanelId !== null));
-  const boardHidden = !mainAreaVisible || homeOpen || rulesOpen;
+  const boardHidden = !mainAreaVisible || homeOpen || rulesOpen || chatsOpen;
   const sessionPanelReturnTarget = useCallback(
     (sessionId: string, isLead: boolean) => {
       const teamTab = toolTabs.current?.querySelector<HTMLElement>(
@@ -548,13 +562,12 @@ function FactoryProjectHome({
     boardHidden,
     sessionPanelReturnTarget,
   ]);
-  function viewHref(view: "home" | "board" | "rules") {
+  function viewHref(view: "home" | "chats" | "board" | "rules") {
     const next = new URLSearchParams(searchParams);
-    if (view === "board") next.delete("tab");
-    else {
-      next.set("tab", view);
-      next.delete(PROJECT_PANEL_SESSION_PARAM);
-    }
+    const defaultView = defaultToChats ? "chats" : "board";
+    if (view === defaultView) next.delete("tab");
+    else next.set("tab", view);
+    if (view !== selectedView) next.delete(PROJECT_PANEL_SESSION_PARAM);
     return `?${next}`;
   }
   // An old `view=files` link opens the Files tool in place, keeping its folder.
@@ -889,34 +902,44 @@ function FactoryProjectHome({
                 ) : null
               }
               viewNavigation={
-                settings.data.beta_available === true ? (
-                  <nav
-                    aria-label="Project views"
-                    data-variant="default"
-                    className={cn(tabsListVariants(), "h-8 shrink-0")}
-                  >
-                    {(
-                      [
-                        ...(homeSpaceId !== null ? ([["home", "Home", HouseIcon]] as const) : []),
-                        ["board", "Board", PanelsTopLeftIcon],
-                        ["rules", "Config", ScrollTextIcon],
-                      ] as const
-                    ).map(([view, label, Icon]) => (
-                      <Link
-                        key={view}
-                        to={viewHref(view)}
-                        aria-current={selectedView === view ? "page" : undefined}
-                        data-active={selectedView === view ? "" : undefined}
-                        className={tabsTriggerClassName("gap-1.5 px-3")}
-                        onClick={() => useProjectComposerStore.getState().setOpen(false)}
-                      >
-                        <Icon className="size-3.5" aria-hidden="true" />
-                        {label}
-                      </Link>
-                    ))}
-                  </nav>
-                ) : null
+                <nav
+                  aria-label="Project views"
+                  data-variant="default"
+                  className={cn(tabsListVariants(), "h-8 shrink-0")}
+                >
+                  {(
+                    [
+                      ...(homeSpaceId !== null ? ([["home", "Home", HouseIcon]] as const) : []),
+                      ...(defaultToChats
+                        ? ([
+                            ["chats", "Chats", MessageSquareIcon],
+                            ["board", "Board", PanelsTopLeftIcon],
+                          ] as const)
+                        : ([
+                            ["board", "Board", PanelsTopLeftIcon],
+                            ["chats", "Chats", MessageSquareIcon],
+                          ] as const)),
+                      ...(settings.data.beta_available === true
+                        ? ([["rules", "Config", ScrollTextIcon]] as const)
+                        : []),
+                    ] as const
+                  ).map(([view, label, Icon]) => (
+                    <Link
+                      key={view}
+                      to={viewHref(view)}
+                      aria-current={selectedView === view ? "page" : undefined}
+                      data-active={selectedView === view ? "" : undefined}
+                      className={tabsTriggerClassName("gap-1.5 px-3")}
+                      onClick={() => useProjectComposerStore.getState().setOpen(false)}
+                    >
+                      <Icon className="size-3.5" aria-hidden="true" />
+                      {label}
+                    </Link>
+                  ))}
+                </nav>
               }
+              chatsOpen={chatsOpen}
+              chatsView={chatsView}
               homeOpen={homeOpen}
               homeView={
                 homeSpaceId !== null ? (
@@ -1162,6 +1185,8 @@ export function FactoryTicketBoard({
   betaViews,
   setupPrompt = null,
   viewNavigation,
+  chatsOpen = false,
+  chatsView = null,
   homeOpen = false,
   homeView = null,
   rulesOpen,
@@ -1200,6 +1225,8 @@ export function FactoryTicketBoard({
   ownerEligibilityReady?: boolean;
   betaViews: ReactNode;
   viewNavigation: ReactNode;
+  chatsOpen?: boolean;
+  chatsView?: ReactNode;
   homeOpen?: boolean;
   homeView?: ReactNode;
   rulesOpen: boolean;
@@ -1548,7 +1575,7 @@ export function FactoryTicketBoard({
       void queryClient.invalidateQueries({ queryKey: factoryKeys.ticket(projectId, ticket.id) });
     },
   });
-  const tabOpen = homeOpen || rulesOpen;
+  const tabOpen = homeOpen || rulesOpen || chatsOpen;
   // Phones show one stage at a time, so there's nowhere to drag a card to.
   const dragEnabled = canEdit && searchTerm === "" && !phone && !tabOpen;
   // A move in flight holds further drags, so its result or refusal is the one shown.
@@ -1619,7 +1646,7 @@ export function FactoryTicketBoard({
       <ProjectBoardSearch
         compact
         factory
-        label="Search tickets"
+        label={chatsOpen ? "Filter sessions" : "Search tickets"}
         mobileProjectId={projectId}
         onQueryChange={onSearchChange}
       />
@@ -1672,6 +1699,7 @@ export function FactoryTicketBoard({
       >
         {renderBoard()}
       </div>
+      {chatsOpen && <div className="flex min-h-0 min-w-0 flex-1">{chatsView}</div>}
       <div hidden={!homeOpen} className={homeOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
         {homeView}
       </div>

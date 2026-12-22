@@ -443,11 +443,17 @@ export function ProjectHomeHeaderActions({ projectName }: { projectName: string 
     canCreateSession,
     owner,
     betaAvailable,
+    hasMandate,
     initialStage,
   } = useFactoryProject(projectName);
   const [searchParams] = useSearchParams();
-  const boardOpen = !searchParams.has("tab");
-  let searchLabel = projectId !== null ? "Search tickets" : "Filter sessions";
+  const requestedTab = searchParams.get("tab");
+  const chatsOpen =
+    projectId !== null && (requestedTab === "chats" || (requestedTab === null && !hasMandate));
+  const boardOpen =
+    projectId !== null && !chatsOpen && requestedTab !== "home" && requestedTab !== "rules";
+  let searchLabel =
+    projectId !== null && !chatsOpen ? "Search tickets" : "Filter sessions";
   if (pending || error) searchLabel = "Search project";
   let createAction = null;
   if (projectId !== null && !isMobile && canEdit) {
@@ -459,6 +465,7 @@ export function ProjectHomeHeaderActions({ projectName }: { projectName: string 
         canEdit={canEdit}
         canCreateSession={canCreateSession}
         boardOpen={boardOpen}
+        chatsOpen={chatsOpen}
       />
     );
   } else if (projectId !== null && canEdit && !isPhone) {
@@ -524,12 +531,14 @@ function FactoryHeaderBoardActions({
   canEdit,
   canCreateSession,
   boardOpen,
+  chatsOpen,
 }: {
   projectId: string;
   projectName: string;
   canEdit: boolean;
   canCreateSession: boolean;
   boardOpen: boolean;
+  chatsOpen: boolean;
 }) {
   const closeComposer = () => useProjectComposerStore.getState().setOpen(false);
   const { lead, sessionId, open, toggle } = useProjectLeadToggle(projectId, {
@@ -576,14 +585,14 @@ function FactoryHeaderBoardActions({
           projectName={projectName}
           projectId={projectId}
           canCreateSession={canCreateSession}
-          secondary
+          secondary={hasLead || !chatsOpen}
         />
       )}
       {canEdit && (
         <FactoryProjectActions
           projectId={projectId}
           onNewTicket={closeComposer}
-          secondary={hasLead}
+          secondary={hasLead || chatsOpen}
         />
       )}
     </>

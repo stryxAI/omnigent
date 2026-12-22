@@ -77,7 +77,7 @@ import { useOmnigentAnalytics } from "@/lib/analytics";
 import { useProjectKanbanEnabled } from "@/lib/projectKanbanPreferences";
 import { useNavigate, useSearchParams } from "@/lib/routing";
 import { cn } from "@/lib/utils";
-import { projectLeadLandingPath } from "@/projectHome/projectHomeNavigation";
+import { projectHomePath, projectLeadLandingPath } from "@/projectHome/projectHomeNavigation";
 import { NewProjectButton } from "@/shell/NewProjectButton";
 import { ProjectRowIcon } from "@/shell/ProjectPicker";
 
@@ -636,7 +636,13 @@ function CanvasSurface({ selectedSessionId }: { selectedSessionId?: string | nul
           hosts={hosts}
           hostsLoading={hostsLoading}
           onCreated={(name, { id, factory, leadSessionId }) => {
-            const path = factory && projectLeadLandingPath(name, id, leadSessionId, projectKanban);
+            const path = factory
+              ? leadSessionId
+                ? projectLeadLandingPath(name, id, leadSessionId, projectKanban)
+                : projectKanban
+                  ? projectHomePath(name, id)
+                  : null
+              : null;
             if (path) void navigate(path);
             else pendingProjectNameRef.current = name;
           }}

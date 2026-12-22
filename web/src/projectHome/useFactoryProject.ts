@@ -105,6 +105,8 @@ export function useFactoryProject(projectName: string): {
   initialStage?: FactoryStage;
   /** The caller's level on the project, as its Factory settings report it, once read. */
   permissionLevel: number | null;
+  /** Whether the project has a non-empty mandate configured. */
+  hasMandate: boolean;
   /** Whether tickets go to a reviewer on entering a review stage, from the same read. */
   reviewWorkflow: boolean;
   canCreateSession: boolean;
@@ -173,6 +175,7 @@ export function useFactoryProject(projectName: string): {
     canEdit,
     permissionLevel:
       featureOn && !denied && settings.data !== undefined ? settings.data.permission_level : null,
+    hasMandate: featureOn && !denied && (settings.data?.mandate ?? "").trim() !== "",
     reviewWorkflow: featureOn && !denied && hasReviewWorkflow(settings.data?.review_stage),
     pending:
       serverInfo === "loading" ||

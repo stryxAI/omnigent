@@ -7,7 +7,12 @@ import { useCreateProject } from "@/hooks/useConversations";
 import { useStableCallback } from "@/hooks/useStableCallback";
 import { isFeatureEnabled } from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import { factoryKeys, setFactoryEnabled } from "@/lib/factoryApi";
+import {
+  type FactoryShareLevel,
+  factoryKeys,
+  setFactoryEnabled,
+  shareFactoryProject,
+} from "@/lib/factoryApi";
 import {
   factoryRuntimeConfigIssue,
   type FactoryRuntimeConfigIssue,
@@ -43,6 +48,10 @@ export interface CreateFactoryProjectInput {
   launch?: FactoryProjectLaunchSettings;
   /** Turn Factory on; false, or Factory unavailable, creates a plain project. Default true. */
   factory?: boolean;
+  /** Optional workspace-wide (__public__) share level applied right after enabling Factory. */
+  publicShareLevel?: FactoryShareLevel | null;
+  /** Whether to automatically start the Lead session on creation. Default false. */
+  startLead?: boolean;
 }
 
 export interface CreatedFactoryProject {
@@ -61,6 +70,10 @@ export interface FactoryProjectSteps {
   /** The project is saved; *factory* says whether Factory setup follows. */
   onCreated?: (project: Project, factory: boolean) => void;
   onProgress?: (step: FactoryProjectStep) => void;
+  /** Optional workspace-wide (__public__) share level applied right after enabling Factory. */
+  publicShareLevel?: FactoryShareLevel | null;
+  /** Whether to automatically start the Lead session after enabling Factory. Default false. */
+  startLead?: boolean;
 }
 
 /** Launch settings refused before any request. */
@@ -165,7 +178,12 @@ export function useCreateFactoryProject() {
   const enableFactory = useStableCallback(
     async (
       project: Project,
-      { isCurrent: callerCurrent = always, onProgress }: FactoryProjectSteps = {},
+      {
+        isCurrent: callerCurrent = always,
+        onProgress,
+        publicShareLevel,
+        startLead: shouldStartLead = false,
+      }: FactoryProjectSteps = {},
     ): Promise<CreatedFactoryProject | null> => {
       if (factorySetups.current.has(project.id)) return null;
       const isCurrent = () => mounted.current && callerCurrent();
@@ -175,14 +193,22 @@ export function useCreateFactoryProject() {
         const confirmed = await setFactoryEnabled(project.id, true);
         if (!confirmed.enabled) throw new Error("Factory is still off.");
         if (!isCurrent()) return null;
+        if (publicShareLevel) {
+          await shareFactoryProject(project.id, "__public__", publicShareLevel).catch(
+            () => undefined,
+          );
+          if (!isCurrent()) return null;
+        }
         let leadSessionId: string | undefined;
-        if (factoryAvailable()) {
+        if (shouldStartLead && factoryAvailable()) {
           onProgress?.("starting-lead");
           leadSessionId = await startLead.mutateAsync(project.id).catch(() => undefined);
         }
         if (!isCurrent()) return null;
         queryClient.setQueryData(factoryKeys.optIn(project.id), confirmed);
         void queryClient.invalidateQueries({ queryKey: ["projects"] });
+        void queryClient.invalidateQueries({ queryKey: ["factory", "shared-projects"] });
+        void queryClient.invalidateQueries({ queryKey: factoryKeys.shares(project.id) });
         return { project, factory: factoryAvailable(), leadSessionId };
       } catch (error) {
         if (!isCurrent()) return null;
@@ -230,7 +256,12 @@ export function useCreateFactoryProject() {
               steps.onCreated?.(project, setUp);
               if (!setUp) return resolve({ project, factory: false });
               // Starts the opt-in request before returning, as the save settles.
-              enableFactory(project, { ...steps, isCurrent }).then(resolve, reject);
+              enableFactory(project, {
+                ...steps,
+                isCurrent,
+                publicShareLevel: input.publicShareLevel ?? steps.publicShareLevel,
+                startLead: input.startLead ?? steps.startLead,
+              }).then(resolve, reject);
             },
             onError: (error) => (isCurrent() ? reject(error) : resolve(null)),
           },

@@ -1368,7 +1368,11 @@ function SidebarImpl({
   });
   const openCreatedLead = useStableCallback(
     (name: string, { id, leadSessionId }: CreatedProject) => {
-      const path = projectLeadLandingPath(name, id, leadSessionId, projectKanban);
+      const path = leadSessionId
+        ? projectLeadLandingPath(name, id, leadSessionId, projectKanban)
+        : projectKanban
+          ? projectHomePath(name, id)
+          : null;
       if (!path) return;
       navigate(path);
       if (isMobileViewport() && !isSideBySideSidebarViewport()) onClose();

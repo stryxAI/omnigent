@@ -21,7 +21,6 @@ import {
 import {
   PROJECT_PANEL_SESSION_PARAM,
   PROJECT_ID_PARAM,
-  projectSessionPanelSearch,
   projectHomePath,
 } from "@/projectHome/projectHomeNavigation";
 import { FactoryProjectGate } from "@/projectHome/FactoryTicketBoard";
@@ -117,6 +116,15 @@ export function ProjectHomePage() {
       overlayClearance={overlayClearance}
     />
   );
+  const chatsView = (
+    <ProjectSessionsHome
+      projectName={projectName}
+      searchQuery={searchQuery}
+      isMobile={isMobile}
+      composer={null}
+      overlayClearance={overlayClearance}
+    />
+  );
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -140,6 +148,7 @@ export function ProjectHomePage() {
           projectName={projectName}
           searchQuery={searchQuery}
           sessionsBoard={sessionsBoard}
+          chatsView={chatsView}
           composer={composer}
           overlayClearance={overlayClearance}
         />
@@ -187,13 +196,22 @@ function ProjectSessionsHome({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [panelSessionId, closePanel]);
 
+  const quickViewHref = useCallback(
+    (sessionId: string) => {
+      const next = new URLSearchParams(searchParams);
+      next.set(PROJECT_PANEL_SESSION_PARAM, sessionId);
+      return `?${next}`;
+    },
+    [searchParams],
+  );
+
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <ProjectKanbanBoard
           projectName={projectName}
           searchQuery={searchQuery}
-          quickViewHref={isMobile ? undefined : projectSessionPanelSearch}
+          quickViewHref={isMobile ? undefined : quickViewHref}
           selectedSessionId={panelSessionId}
           onCloseQuickView={closePanel}
           overlayClearance={overlayClearance}
