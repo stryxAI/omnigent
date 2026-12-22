@@ -4434,6 +4434,7 @@ async def launch_managed_host(
     on_stage: SandboxStageObserver | None = None,
     host_id: str | None = None,
     launch_state: ManagedLaunch | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> ManagedHostLaunch:
     """
     Provision a sandbox, start a host in it, and wait until it registers.
@@ -4521,6 +4522,7 @@ async def launch_managed_host(
             slice_key_enabled=slice_key_enabled,
             owner_credentials=config.owner_credentials,
             launch_state=launch_state,
+            extra_env=extra_env,
         )
 
 
@@ -4534,6 +4536,7 @@ async def relaunch_managed_host(
     on_stage: SandboxStageObserver | None = None,
     slice_key_enabled: bool = False,
     launch_state: ManagedLaunch | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> ManagedHostLaunch:
     """Recover shared compute once across all bound sessions and server replicas."""
     token = secrets.token_urlsafe(32)
@@ -4589,6 +4592,7 @@ async def relaunch_managed_host(
             slice_key_enabled=slice_key_enabled,
             recovery_token=token,
             launch_state=launch_state,
+            extra_env=extra_env,
         )
         return result
     finally:
@@ -4620,6 +4624,7 @@ async def _relaunch_managed_host(
     recovery_token: str | None = None,
     slice_key_enabled: bool = False,
     launch_state: ManagedLaunch | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> ManagedHostLaunch:
     """
     Provision a NEW sandbox generation for an existing managed host.
@@ -4723,6 +4728,7 @@ async def _relaunch_managed_host(
                 expected_host=host,
                 recovery_token=recovery_token,
                 slice_key_enabled=slice_key_enabled,
+                extra_env=extra_env,
             )
     except ValueError as exc:
         raise HTTPException(
@@ -4829,17 +4835,12 @@ async def _start_sandbox_host(
     host_config: dict[str, object] | None,
     agent_name: str | None = None,
     on_stage: SandboxStageObserver | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> str:
     """Start a host without sending absent optional arguments to legacy launchers."""
-    # Gated on the capability, not on the value: start_host is side-effecting and
-    # non-idempotent, so we never probe the signature by passing then retrying.
-    # `agent_name` is declared on the classifying launcher's `start_host` alone,
-    # so the abstract signature does not carry it and the call is cast: the
-    # capability is the runtime guarantee the static type cannot express. A
-    # launcher declaring it is in-tree and current, so it also takes
-    # `host_config`/`on_stage`, keeping the legacy-omission fan-out below
-    # one-dimensional.
-    if agent_name is not None and launcher.capabilities.classifies_runner_by_agent:
+    if launcher.capabilities.classifies_runner_by_agent and (
+        agent_name is not None or extra_env
+    ):
         start_classified = cast(Callable[..., str], launcher.start_host)
         return await run_launcher_call(
             start_classified,
@@ -4852,6 +4853,7 @@ async def _start_sandbox_host(
             host_config=host_config,
             on_stage=on_stage,
             agent_name=agent_name,
+            extra_env=extra_env,
         )
     if host_config is None and on_stage is None:
         return await run_launcher_call(
@@ -4916,6 +4918,7 @@ async def _register_and_start_host(
     slice_key_enabled: bool = False,
     owner_credentials: Mapping[str, Callable[[str], Mapping[str, object] | None]] | None = None,
     launch_state: ManagedLaunch | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> ManagedHostLaunch:
     """
     Arm the credential, start the in-sandbox host, and await its
@@ -5015,6 +5018,7 @@ async def _register_and_start_host(
             ),
             agent_name=agent_name,
             on_stage=startup_timer.on_stage,
+            extra_env=extra_env,
         )
         startup_timer.command_returned()
         # Some providers assign the real sandbox id only at start (Lambda

@@ -703,8 +703,48 @@ def _render_host_command(server_url: str) -> list[str]:
     return ["bash", "-lc", script]
 
 
+_PROJECT_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_RESERVED_PROJECT_ENV_VARS = frozenset(
+    {
+        "HOME",
+        "PATH",
+        "POD_IP",
+        HOST_ID_ENV_VAR,
+        HOST_NAME_ENV_VAR,
+        HOST_TOKEN_ENV_VAR,
+        MANAGED_SANDBOX_ENV_VAR,
+        "OMNIGENT_RUNNER_ENV_PASSTHROUGH",
+        "OMNIGENT_CONFIG_HOME",
+    }
+)
+
+
+def _sanitize_extra_env(extra_env: Mapping[str, str] | None) -> dict[str, str]:
+    """Filter per-project env vars to valid, non-reserved POSIX names."""
+    if not extra_env:
+        return {}
+    clean: dict[str, str] = {}
+    for raw_key, raw_val in extra_env.items():
+        if not isinstance(raw_key, str) or not isinstance(raw_val, str):
+            continue
+        key = raw_key.strip()
+        if (
+            not key
+            or key in _RESERVED_PROJECT_ENV_VARS
+            or key.startswith("OMNIGENT_")
+            or not _PROJECT_ENV_NAME_RE.match(key)
+        ):
+            continue
+        clean[key] = raw_val
+    return clean
+
+
 def build_token_secret_manifest(
-    *, secret_name: str, namespace: str, token: str
+    *,
+    secret_name: str,
+    namespace: str,
+    token: str,
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """
     Build the per-Pod launch-token Secret manifest as a plain dict.
@@ -720,8 +760,13 @@ def build_token_secret_manifest(
     :param namespace: Namespace the Secret is created in.
     :param token: The raw launch token (the apiserver base64-encodes
         ``stringData``).
+    :param extra_env: Optional per-project environment variables stored in the
+        same per-Pod Secret and projected via ``secretKeyRef``.
     :returns: The Secret manifest dict.
     """
+    string_data: dict[str, str] = {HOST_TOKEN_ENV_VAR: token}
+    for key, val in _sanitize_extra_env(extra_env).items():
+        string_data[key] = val
     return {
         "apiVersion": "v1",
         "kind": "Secret",
@@ -731,7 +776,7 @@ def build_token_secret_manifest(
             "labels": {_MANAGED_BY_LABEL: _MANAGED_BY_VALUE, _ROLE_LABEL: _ROLE_VALUE},
         },
         "type": "Opaque",
-        "stringData": {HOST_TOKEN_ENV_VAR: token},
+        "stringData": string_data,
     }
 
 
@@ -762,6 +807,7 @@ def build_job_manifest(
     runtime_class: str | None = None,
     home_size_limit: str | None = _HOME_SIZE_LIMIT_DEFAULT,
     home_pvc_name: str | None = None,
+    extra_env_keys: Sequence[str] = (),
 ) -> dict[str, object]:
     """
     Build the sandbox Job manifest as a plain dict.
@@ -1019,6 +1065,29 @@ def build_job_manifest(
         },
     ]
     host_env.extend({"name": name, "value": value} for name, value in env_literals.items())
+    if extra_env_keys:
+        existing_passthrough = [
+            item.strip()
+            for item in env_literals.get("OMNIGENT_RUNNER_ENV_PASSTHROUGH", "").split(",")
+            if item.strip()
+        ]
+        merged_passthrough = list(dict.fromkeys([*existing_passthrough, *extra_env_keys]))
+        host_env = [
+            entry for entry in host_env if entry.get("name") != "OMNIGENT_RUNNER_ENV_PASSTHROUGH"
+        ]
+        host_env.append(
+            {
+                "name": "OMNIGENT_RUNNER_ENV_PASSTHROUGH",
+                "value": ",".join(merged_passthrough),
+            }
+        )
+        for key in extra_env_keys:
+            host_env.append(
+                {
+                    "name": key,
+                    "valueFrom": {"secretKeyRef": {"name": token_secret_name, "key": key}},
+                }
+            )
 
     host_container: dict[str, object] = {
         "name": _CONTAINER_NAME,
@@ -1653,6 +1722,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         host_config: dict[str, object] | None = None,
         agent_name: str | None = None,
         on_stage: Callable[[str], None] | None = None,
+        extra_env: Mapping[str, str] | None = None,
     ) -> str:
         """
         Create the token Secret + runner Job and wait for the host to start.
@@ -1684,6 +1754,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         namespace = self._resolve_namespace()
         image = self._resolve_image()
         env_literals = self._resolve_sandbox_env()
+        sanitized_extra_env = _sanitize_extra_env(extra_env)
         secret_name = _token_secret_name(sandbox_id)
         workspace = f"{_HOME_DIR}/workspace"
         if on_stage is not None:
@@ -1736,6 +1807,7 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
                     runtime_class=self._runtime_class,
                     home_size_limit=self._home_size_limit,
                     home_pvc_name=home_pvc_name,
+                    extra_env_keys=list(sanitized_extra_env),
                 )
                 # Secret before Job so the Pod's secretKeyRef resolves
                 # immediately.
@@ -1744,7 +1816,10 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
                     cast(
                         "k8s_client.V1Secret",
                         build_token_secret_manifest(
-                            secret_name=secret_name, namespace=namespace, token=token
+                            secret_name=secret_name,
+                            namespace=namespace,
+                            token=token,
+                            extra_env=sanitized_extra_env,
                         ),
                     ),
                     _request_timeout=_POD_READY_REQUEST_TIMEOUT_S,

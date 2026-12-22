@@ -8241,6 +8241,64 @@ async def cancel_managed_launch_tasks(drain_s: float = 0.0) -> None:
 _LAUNCH_REASON_LIMIT = 500
 
 
+def _resolve_project_env_vars(host_store: HostStore, session_id: str) -> dict[str, str]:
+    """Read per-project ``config['env_vars']`` for *session_id*, best-effort."""
+    session_factory = getattr(host_store, "_session", None)
+    if session_factory is None:
+        return {}
+    try:
+        from sqlalchemy import select
+        from omnigent.db.db_models import (
+            SqlConversationLabel,
+            SqlConversationMetadata,
+            SqlProject,
+            current_workspace_id,
+        )
+        from omnigent.stores.project_store.sqlalchemy_store import decode_config
+
+        ws = current_workspace_id()
+        with session_factory("resolve_project_env_vars") as db:
+            meta = db.get(SqlConversationMetadata, (ws, session_id))
+            if meta is None:
+                return {}
+            project_row = None
+            if meta.project_id:
+                project_row = db.get(SqlProject, (ws, meta.project_id))
+            else:
+                label_row = db.scalar(
+                    select(SqlConversationLabel.value).where(
+                        SqlConversationLabel.workspace_id == ws,
+                        SqlConversationLabel.conversation_id == session_id,
+                        SqlConversationLabel.key == "omni_project",
+                    )
+                )
+                if label_row:
+                    project_row = db.scalar(
+                        select(SqlProject).where(
+                            SqlProject.workspace_id == ws,
+                            SqlProject.name == label_row,
+                        )
+                    )
+            if project_row is None:
+                return {}
+            cfg = decode_config(project_row.config)
+            raw_env = cfg.get("env_vars")
+            if not isinstance(raw_env, dict):
+                return {}
+            return {
+                k.strip(): v
+                for k, v in raw_env.items()
+                if isinstance(k, str) and k.strip() and isinstance(v, str)
+            }
+    except Exception:
+        _logger.debug(
+            "Failed to resolve project env_vars for session %s",
+            session_id,
+            exc_info=True,
+        )
+        return {}
+
+
 async def _provision_managed_sandbox(
     *,
     session_id: str,
@@ -8287,6 +8345,8 @@ async def _provision_managed_sandbox(
     """
     from omnigent.server.managed_hosts import launch_managed_host, relaunch_managed_host
 
+    extra_env = await asyncio.to_thread(_resolve_project_env_vars, host_store, session_id)
+
     def _on_stage(stage: str, details: str | None = None) -> None:
         """
         Relay a launch-pipeline stage to the session's progress surface.
@@ -8311,6 +8371,7 @@ async def _provision_managed_sandbox(
                 on_stage=_on_stage,
                 slice_key_enabled=relaunch_slice_key_enabled,
                 launch_state=tracker.get(session_id),
+                extra_env=extra_env or None,
             )
         return await launch_managed_host(
             config=sandbox_config,
@@ -8322,6 +8383,7 @@ async def _provision_managed_sandbox(
             on_stage=_on_stage,
             host_id=host_id,
             launch_state=tracker.get(session_id),
+            extra_env=extra_env or None,
         )
     except HTTPException as exc:
         _logger.warning(

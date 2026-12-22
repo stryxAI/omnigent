@@ -76,6 +76,11 @@ export interface ProjectConfig {
    * model's ladder. Unset = the harness's own configured effort.
    */
   effort?: string;
+  /**
+   * Per-project environment variables / secrets injected into managed sandbox pods
+   * for sessions belonging to this project (stored encrypted in project config).
+   */
+  env_vars?: Record<string, string>;
 }
 
 /** A first-class project. Mirrors the `ProjectObject` response shape. */
