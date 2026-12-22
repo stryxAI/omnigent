@@ -3,10 +3,44 @@ import { type ClipboardEvent, type FormEvent, useEffect, useMemo, useRef, useSta
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useProjectConfig, useUpdateProjectConfig } from "@/hooks/useConversations";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { copyText } from "@/lib/clipboard";
 import type { ProjectConfig } from "@/lib/projectsApi";
+
+const DEFAULT_ENV = "__default__";
+
+function normalizeStoredPlugins(stored: ProjectConfig | undefined): string[] {
+  const raw = stored?.plugins;
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .filter((v): v is string => typeof v === "string")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+function parsePluginsText(text: string): string[] {
+  return Array.from(
+    new Set(
+      text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  );
+}
 
 interface EnvRow {
   id: number;
@@ -61,15 +95,29 @@ export function FactoryEnvironmentSection({
   canManage: boolean;
   enabled: boolean;
 }) {
+  const info = useServerInfo();
+  const sandboxEnvironments = info === "loading" ? [] : (info.sandbox_environments ?? []);
   const configQuery = useProjectConfig(enabled && canManage ? projectId : null);
   const updateConfig = useUpdateProjectConfig();
   const nextIdRef = useRef(1);
   const [rows, setRows] = useState<EnvRow[]>([]);
+  const [sandboxEnvironment, setSandboxEnvironment] = useState<string>(DEFAULT_ENV);
+  const [pluginsText, setPluginsText] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [seededAt, setSeededAt] = useState<number>(0);
 
   const storedEnv = useMemo(() => normalizeStoredEnv(configQuery.data), [configQuery.data]);
+  const storedSandboxEnv = useMemo(() => {
+    const raw = configQuery.data?.sandbox_environment;
+    return typeof raw === "string" && raw.trim() && raw.trim() !== "base"
+      ? raw.trim()
+      : DEFAULT_ENV;
+  }, [configQuery.data]);
+  const storedPlugins = useMemo(
+    () => normalizeStoredPlugins(configQuery.data),
+    [configQuery.data],
+  );
 
   const seedFromStored = (envMap: Record<string, string>) => {
     setRows(
@@ -85,10 +133,22 @@ export function FactoryEnvironmentSection({
     setError(null);
   };
 
+  const seedRuntimeFromStored = (envId: string, plugins: string[]) => {
+    setSandboxEnvironment(envId);
+    setPluginsText(plugins.join("\n"));
+  };
+
   useEffect(() => {
     if (!enabled || !canManage || configQuery.data === undefined) return;
     if (configQuery.dataUpdatedAt === seededAt) return;
     seedFromStored(normalizeStoredEnv(configQuery.data));
+    const rawEnv = configQuery.data.sandbox_environment;
+    seedRuntimeFromStored(
+      typeof rawEnv === "string" && rawEnv.trim() && rawEnv.trim() !== "base"
+        ? rawEnv.trim()
+        : DEFAULT_ENV,
+      normalizeStoredPlugins(configQuery.data),
+    );
     setSeededAt(configQuery.dataUpdatedAt);
   }, [enabled, canManage, configQuery.data, configQuery.dataUpdatedAt, seededAt]);
 
@@ -97,6 +157,13 @@ export function FactoryEnvironmentSection({
     const timer = window.setTimeout(() => setCopiedId(null), 1500);
     return () => window.clearTimeout(timer);
   }, [copiedId]);
+
+  const isRuntimeDirty = useMemo(() => {
+    if (sandboxEnvironment !== storedSandboxEnv) return true;
+    const current = parsePluginsText(pluginsText);
+    if (current.length !== storedPlugins.length) return true;
+    return current.some((url, i) => url !== storedPlugins[i]);
+  }, [sandboxEnvironment, storedSandboxEnv, pluginsText, storedPlugins]);
 
   const isDirty = useMemo(() => {
     const currentEntries = rows
@@ -164,6 +231,31 @@ export function FactoryEnvironmentSection({
     });
   };
 
+  const handleRuntimeSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const nextConfig: ProjectConfig = { ...(configQuery.data ?? {}) };
+    if (sandboxEnvironment !== DEFAULT_ENV) nextConfig.sandbox_environment = sandboxEnvironment;
+    else delete nextConfig.sandbox_environment;
+
+    const parsedPlugins = parsePluginsText(pluginsText);
+    if (parsedPlugins.length > 0) nextConfig.plugins = parsedPlugins;
+    else delete nextConfig.plugins;
+
+    updateConfig.mutate(
+      { id: projectId, name: projectName, config: nextConfig },
+      {
+        onSuccess: () => {
+          toast.success("Container environment & plugins saved");
+        },
+      },
+    );
+  };
+
+  const selectedEnvOption = sandboxEnvironments.find(
+    (e) => e.id === (sandboxEnvironment === DEFAULT_ENV ? "base" : sandboxEnvironment),
+  );
+  const includedEnvPlugins = selectedEnvOption?.default_plugins ?? [];
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const parsedEnv: Record<string, string> = {};
@@ -204,14 +296,148 @@ export function FactoryEnvironmentSection({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4" data-testid="project-environment-form">
-      <p className="text-muted-foreground">
-        Variables injected into every new or restarted sandbox pod in{" "}
-        <span className="font-medium text-foreground">{projectName}</span>. Values are stored
-        encrypted and mounted via per-pod Kubernetes Secrets. You can paste one or more{" "}
-        <code className="rounded bg-muted px-1 py-0.5 text-xs">KEY=VALUE</code> lines into a name
-        field.
-      </p>
+    <div className="space-y-6">
+      <form
+        onSubmit={handleRuntimeSubmit}
+        className="space-y-4"
+        data-testid="project-runtime-environment-form"
+      >
+        <div className="space-y-1">
+          <h4 className="font-medium">Sandbox container &amp; plugins</h4>
+          <p className="text-muted-foreground">
+            Container image, compute profile, and Antigravity plugins applied to every new sandbox
+            pod in <span className="font-medium text-foreground">{projectName}</span>.
+          </p>
+        </div>
+
+        {sandboxEnvironments.length > 0 && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="factory-sandbox-environment"
+              className="block text-sm font-medium text-foreground"
+            >
+              Container environment
+            </label>
+            <Select
+              value={sandboxEnvironment}
+              onValueChange={setSandboxEnvironment}
+              disabled={updateConfig.isPending}
+            >
+              <SelectTrigger
+                id="factory-sandbox-environment"
+                data-testid="factory-sandbox-environment"
+                className="w-full max-w-xl"
+              >
+                <SelectValue placeholder="Default (Base)" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={DEFAULT_ENV}>Default (Base)</SelectItem>
+                {sandboxEnvironments
+                  .filter((env) => env.id !== "base")
+                  .map((env) => (
+                    <SelectItem key={env.id} value={env.id}>
+                      {env.label}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+            {selectedEnvOption?.description && (
+              <p className="text-xs text-muted-foreground">{selectedEnvOption.description}</p>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="factory-sandbox-plugins"
+            className="block text-sm font-medium text-foreground"
+          >
+            Plugins (Git URLs)
+          </label>
+          <p className="text-xs text-muted-foreground">
+            One Antigravity plugin repository URL per line, cloned into the pod on startup (outside
+            the project repository).
+          </p>
+          <textarea
+            id="factory-sandbox-plugins"
+            data-testid="factory-sandbox-plugins"
+            rows={2}
+            value={pluginsText}
+            onChange={(e) => setPluginsText(e.target.value)}
+            disabled={updateConfig.isPending}
+            placeholder="https://github.com/org/my-plugin.git"
+            className="w-full max-w-xl rounded-md border border-input bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-ring disabled:opacity-50"
+          />
+          {!pluginsText.includes("workflow_CAD_AI") &&
+            !includedEnvPlugins.some((p) => p.includes("workflow_CAD_AI")) && (
+              <div>
+                <button
+                  type="button"
+                  disabled={updateConfig.isPending}
+                  onClick={() =>
+                    setPluginsText((prev) =>
+                      prev.trim()
+                        ? `${prev.trim()}\nhttps://github.com/pamplemousse21/workflow_CAD_AI.git`
+                        : "https://github.com/pamplemousse21/workflow_CAD_AI.git",
+                    )
+                  }
+                  className="cursor-pointer text-xs text-primary hover:underline"
+                >
+                  + Add CAD Engineering Studio (workflow_CAD_AI)
+                </button>
+              </div>
+            )}
+          {includedEnvPlugins.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Included automatically by this environment:{" "}
+              <span className="font-mono text-foreground">
+                {includedEnvPlugins
+                  .map((p) => p.split("/").pop()?.replace(/\.git$/, "") || p)
+                  .join(", ")}
+              </span>
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2">
+          {isRuntimeDirty && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={updateConfig.isPending}
+              onClick={() => seedRuntimeFromStored(storedSandboxEnv, storedPlugins)}
+            >
+              Reset
+            </Button>
+          )}
+          <Button
+            type="submit"
+            size="sm"
+            loading={updateConfig.isPending}
+            disabled={!isRuntimeDirty || updateConfig.isPending}
+            data-testid="factory-runtime-env-save"
+          >
+            Save environment
+          </Button>
+        </div>
+      </form>
+
+      <form
+        onSubmit={handleSubmit}
+        className="space-y-4 border-t border-border/60 pt-5"
+        data-testid="project-environment-form"
+      >
+        <div className="space-y-1">
+          <h4 className="font-medium">Environment variables</h4>
+          <p className="text-muted-foreground">
+            Variables injected into every new or restarted sandbox pod in{" "}
+            <span className="font-medium text-foreground">{projectName}</span>. Values are stored
+            encrypted and mounted via per-pod Kubernetes Secrets. You can paste one or more{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-xs">KEY=VALUE</code> lines into a
+            name field.
+          </p>
+        </div>
 
       {rows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border/70 px-4 py-6 text-center text-muted-foreground">
@@ -372,6 +598,7 @@ export function FactoryEnvironmentSection({
           </Button>
         </div>
       </div>
-    </form>
+      </form>
+    </div>
   );
 }
