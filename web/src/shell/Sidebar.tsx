@@ -247,7 +247,7 @@ import {
   type ProjectSummary,
 } from "@/hooks/useConversations";
 import { fetchConversationById, useOpenSessionRow } from "@/hooks/useOpenSessionRow";
-import { isOwnerLevel } from "@/lib/permissionsApi";
+import { isEditorLevel, isOwnerLevel } from "@/lib/permissionsApi";
 import { getProject, projectByIdKey, ProjectMembersNotMovedError } from "@/lib/projectsApi";
 import { useHosts, type Host } from "@/hooks/useHosts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -6928,7 +6928,7 @@ export function ConversationMenuItems({
           <CompactShortcutKeys keys={FORK_SESSION_KEYS} className="ml-auto pl-4" />
         )}
       </SessionActionMenuItem>
-      {isOwner ? (
+      {isOwner || isEditorLevel(conversation.permission_level) ? (
         <C.Item
           className="mobile-touch-target"
           data-testid="rename-conversation"
@@ -6951,7 +6951,7 @@ export function ConversationMenuItems({
             </div>
           </TooltipTrigger>
           <TooltipContent side="left">
-            Only the session owner can rename this session
+            Only editors or the session owner can rename this session
           </TooltipContent>
         </Tooltip>
       )}
@@ -8180,7 +8180,10 @@ function ConversationRowImpl({
   const recentClickTimesRef = useRef<number[]>([]);
   // The rename shortcut edits this row, like its Rename menu item, while the
   // row is on screen; otherwise the header title takes the edit.
-  const canRenameInline = isOwner && !isProvisionalRow && !selectionMode;
+  const canRenameInline =
+    (isOwner || isEditorLevel(conversation.permission_level)) &&
+    !isProvisionalRow &&
+    !selectionMode;
   useEffect(() => {
     if (!canRenameInline) return;
     return registerSidebarRename(conversation.id, () => {

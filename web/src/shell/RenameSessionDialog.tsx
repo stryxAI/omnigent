@@ -18,7 +18,7 @@ export function RenameSessionDialog({
   onOpenChange,
   inputTestId = "rename-session-input",
 }: {
-  conversation: Conversation;
+  conversation: Pick<Conversation, "id" | "title">;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   inputTestId?: string;

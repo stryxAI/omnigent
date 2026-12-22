@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { isIndentedSibling } from "@/lib/sessionFamilies";
+import { isEditorLevel } from "@/lib/permissionsApi";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -20,6 +21,7 @@ import {
   PanelsTopLeftIcon,
   PanelRightCloseIcon,
   PanelRightIcon,
+  PencilIcon,
   SearchIcon,
   ShareIcon,
   TerminalIcon,
@@ -53,6 +55,7 @@ import { HeaderConversationMenu } from "./HeaderConversationMenu";
 import { SessionActionMenuItem } from "@/components/SessionActionMenuItem";
 import { HeaderProjectTag } from "./HeaderProjectTag";
 import { HeaderTitle } from "./HeaderTitle";
+import { RenameSessionDialog } from "./RenameSessionDialog";
 import { SessionFamilySwitcher } from "./SessionFamilySwitcher";
 import { useSessionFamilyRows } from "@/hooks/useSessionFamilyRows";
 import { useNestedAgentsPlacement } from "@/lib/nestedAgentsPlacementPreferences";
@@ -652,10 +655,16 @@ export function ChatHeader({
         canAddNestedAgent={actionConversation != null && !actionConversation.archived}
       />
     ) : null;
+  const [editorRenameOpen, setEditorRenameOpen] = useState(false);
+  const canEditorRename =
+    !pending &&
+    !isChildSession &&
+    conversationId != null &&
+    (actionConversation != null || isEditorLevel(permissionLevel));
   const titleSlot =
-    !pending && !isMobile && actionConversation && !isChildSession ? (
+    canEditorRename && !isMobile ? (
       <HeaderTitle
-        conversationId={actionConversation.id}
+        conversationId={actionConversation?.id ?? conversationId}
         title={conversationTitle ?? UNTITLED_CONVERSATION_LABEL}
         idle={familyMenu ?? undefined}
       />
@@ -806,7 +815,7 @@ export function ChatHeader({
           ) : (
             <ViewModeToggle />
           ))}
-        {!pending && !actionConversation && canFork && (
+        {!pending && !actionConversation && (canFork || canEditorRename) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -821,22 +830,38 @@ export function ChatHeader({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
-              <SessionActionMenuItem
-                className="mobile-touch-target"
-                disabledReason={forkDisabledReason}
-                onSelect={onFork}
-              >
-                <GitForkIcon className="size-3.5" />
-                Fork
-              </SessionActionMenuItem>
+              {canFork && (
+                <SessionActionMenuItem
+                  className="mobile-touch-target"
+                  disabledReason={forkDisabledReason}
+                  onSelect={onFork}
+                >
+                  <GitForkIcon className="size-3.5" />
+                  Fork
+                </SessionActionMenuItem>
+              )}
+              {canEditorRename && (
+                <DropdownMenuItem
+                  className="mobile-touch-target"
+                  data-testid="editor-rename-conversation"
+                  onSelect={() => setEditorRenameOpen(true)}
+                >
+                  <PencilIcon className="size-3.5" />
+                  Rename
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
         {/* Fallback mobile kebab for sessions with no owner-managed menu.
-            It carries Fork, Share, Agent info, and the workspace-rail entries
+            It carries Fork, Rename (for editors), Share, Agent info, and the workspace-rail entries
             so a phone still needs only one trigger. */}
         {!pending &&
-          (hasHeaderMenu || workspaceItems || canFork || (isMobile && mobileMenu.terminalFirst)) &&
+          (hasHeaderMenu ||
+            workspaceItems ||
+            canFork ||
+            canEditorRename ||
+            (isMobile && mobileMenu.terminalFirst)) &&
           (!actionConversation || !isMobile) && (
             // Non-modal on mobile: modal mode's body-wide pointer-events:none
             // makes the menu the sole touch target, so touch-target adjustment
@@ -883,6 +908,16 @@ export function ChatHeader({
                     <GitForkIcon className="size-4" />
                     Fork
                   </SessionActionMenuItem>
+                )}
+                {canEditorRename && (
+                  <DropdownMenuItem
+                    onSelect={() => setEditorRenameOpen(true)}
+                    data-testid="fallback-rename-conversation"
+                    className="mobile-touch-target gap-2.5 px-2.5 py-2 text-ui"
+                  >
+                    <PencilIcon className="size-4" />
+                    Rename
+                  </DropdownMenuItem>
                 )}
                 {canShare && (
                   <DropdownMenuItem
@@ -1026,6 +1061,13 @@ export function ChatHeader({
         )}
       </MobileHeaderButtonGroup>
       {leadPortrait}
+      {!actionConversation && canEditorRename && conversationId && (
+        <RenameSessionDialog
+          conversation={{ id: conversationId, title: conversationTitle ?? "" }}
+          open={editorRenameOpen}
+          onOpenChange={setEditorRenameOpen}
+        />
+      )}
     </header>
   );
 }
