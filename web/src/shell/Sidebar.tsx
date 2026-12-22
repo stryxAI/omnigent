@@ -7076,7 +7076,7 @@ export function ConversationMenuItems({
         already known-offline (canStop). Owner-gated like Delete:
         non-owners see it disabled with an explanatory tooltip. */}
       {canStop &&
-        (isOwner ? (
+        (isOwner || isEditorLevel(conversation.permission_level) ? (
           <C.Item
             className="mobile-touch-target"
             data-testid="stop-conversation"
@@ -7097,11 +7097,11 @@ export function ConversationMenuItems({
               </div>
             </TooltipTrigger>
             <TooltipContent side="left">
-              Only the session owner can stop this session
+              Only editors or the session owner can stop this session
             </TooltipContent>
           </Tooltip>
         ))}
-      {isOwner ? (
+      {isOwner || isEditorLevel(conversation.permission_level) ? (
         <C.Item
           className="mobile-touch-target"
           data-testid="archive-conversation"
@@ -7132,18 +7132,11 @@ export function ConversationMenuItems({
             </div>
           </TooltipTrigger>
           <TooltipContent side="left">
-            Only the session owner can {isArchived ? "unarchive" : "archive"} this session
+            Only editors or the session owner can {isArchived ? "unarchive" : "archive"} this session
           </TooltipContent>
         </Tooltip>
       )}
-      {/* One destructive slot, resolved by ownership — NOT two items. The owner
-          deletes the session; a shared-with viewer leaves it (gives up their own
-          grant). Non-owners used to get Delete rendered disabled here, an
-          always-dead row; Leave is the action that row should have offered all
-          along, so it reuses the slot, the trash icon, and the destructive
-          styling rather than adding a button beneath it. Single-user mode has no
-          sharing, so it keeps the plain owner Delete. */}
-      {isOwner || isSingleUser ? (
+      {isOwner || isEditorLevel(conversation.permission_level) || isSingleUser ? (
         <C.Item
           className="mobile-touch-target"
           data-testid="delete-conversation"
@@ -8636,7 +8629,7 @@ function ConversationRowImpl({
           {/* Archive is owner-only, same as the kebab's Archive item; non-owners
               don't get the quick affordance and instead see that item disabled
               with an explanation. */}
-          {showQuickActions && isOwner && (
+          {showQuickActions && (isOwner || isEditorLevel(conversation.permission_level)) && (
             <Tooltip disableHoverableContent>
               <TooltipContent
                 shortcut={
@@ -10156,56 +10149,52 @@ function BulkActionBar({
     () => selectedConversations.filter((c) => isOwnedByViewer(c, viewerId)),
     [selectedConversations, viewerId],
   );
+  const editableSelected = useMemo(
+    () =>
+      selectedConversations.filter(
+        (c) => isOwnedByViewer(c, viewerId) || isEditorLevel(c.permission_level),
+      ),
+    [selectedConversations, viewerId],
+  );
   // Selected sessions automations run from: those automations are deleted first.
   const serverInfo = useServerInfo();
   const automationSourceTaskIds = useMemo(
-    () => ownedSelected.flatMap((c) => automationDeletedWith(serverInfo, c) ?? []),
-    [ownedSelected, serverInfo],
+    () => editableSelected.flatMap((c) => automationDeletedWith(serverInfo, c) ?? []),
+    [editableSelected, serverInfo],
   );
   const deleteSourceAutomations = useDeleteSourceAutomations();
 
   const archivedSelected = useMemo(
-    () => ownedSelected.filter((c) => c.archived === true),
-    [ownedSelected],
+    () => editableSelected.filter((c) => c.archived === true),
+    [editableSelected],
   );
 
   const nonArchivedSelected = useMemo(
-    () => ownedSelected.filter((c) => c.archived !== true),
-    [ownedSelected],
+    () => editableSelected.filter((c) => c.archived !== true),
+    [editableSelected],
   );
 
   const allSelectedSameArchiveGroup =
-    ownedSelected.length > 0 && (archivedSelected.length === 0 || nonArchivedSelected.length === 0);
+    editableSelected.length > 0 &&
+    (archivedSelected.length === 0 || nonArchivedSelected.length === 0);
 
   const count = selectedIds.size;
   const isBusy = bulkArchive.isPending || bulkDelete.isPending || bulkMove.isPending;
 
-  // Delete acts only on owned rows, so surface that count on the control when it
-  // differs from "N selected" — otherwise a mixed-ownership selection (reachable
-  // in projects scope, where a folder can hold others' sessions) reads
-  // "3 selected" while Delete hits fewer. Used for both the tooltip (visual) and
-  // the aria-label (assistive tech). Archive needs no such hint: its gate
-  // (`allSelectedSameArchiveGroup`) only enables it when every owned row shares
-  // one archive state, and archived rows never appear in a selectable section.
   const deleteLabel =
-    ownedSelected.length > 0 && ownedSelected.length !== count
-      ? `Delete ${ownedSelected.length}`
+    editableSelected.length > 0 && editableSelected.length !== count
+      ? `Delete ${editableSelected.length}`
       : "Delete";
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [moveSearch, setMoveSearch] = useState("");
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const moveTooltip = useMenuGuardedTooltip(moveMenuOpen);
-  // Worktree sessions among the selection each carry one local git branch
-  // (git_branch); the delete modal lists them so each branch can be opted
-  // into cleanup individually. `branchesToDelete` holds the session ids whose
-  // branch the user ticked — default empty (opt-in, matching single-session
-  // delete, since branch deletion is irreversible).
   const [branchesToDelete, setBranchesToDelete] = useState<Set<string>>(new Set());
 
   const worktreeSelected = useMemo(
-    () => ownedSelected.filter((c) => c.git_branch),
-    [ownedSelected],
+    () => editableSelected.filter((c) => c.git_branch),
+    [editableSelected],
   );
   const allBranchesSelected =
     worktreeSelected.length > 0 && worktreeSelected.every((c) => branchesToDelete.has(c.id));
@@ -10313,7 +10302,7 @@ function BulkActionBar({
   }
 
   async function handleDelete() {
-    const ids = ownedSelected.map((c) => c.id);
+    const ids = editableSelected.map((c) => c.id);
     if (ids.length === 0) return;
     setConfirmDeleteOpen(false);
     // The rows leave the sidebar optimistically, so the selection is already
@@ -10336,7 +10325,7 @@ function BulkActionBar({
       selected: count,
       unread: unreadSelected.length,
       flaggable: flaggableSelected.length,
-      owned: ownedSelected.length,
+      owned: editableSelected.length,
       ownedArchived: archivedSelected.length,
       canMove: canMoveSelection,
       busy: isBusy,
@@ -10536,8 +10525,8 @@ function BulkActionBar({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className={cn("shrink-0", ownedSelected.length > 0 && "text-destructive")}
-                  disabled={isBusy || ownedSelected.length === 0}
+                  className={cn("shrink-0", editableSelected.length > 0 && "text-destructive")}
+                  disabled={isBusy || editableSelected.length === 0}
                   onClick={() => setConfirmDeleteOpen(true)}
                   aria-label={deleteLabel}
                   data-testid="bulk-delete"
@@ -10574,8 +10563,8 @@ function BulkActionBar({
           <DialogHeader>
             <DialogTitle>
               {automationSourceTaskIds.length > 0
-                ? `Delete ${ownedSelected.length} ${ownedSelected.length === 1 ? "session" : "sessions"} and ${automationSourceTaskIds.length} ${automationSourceTaskIds.length === 1 ? "automation" : "automations"}?`
-                : `Delete ${ownedSelected.length} session(s)?`}
+                ? `Delete ${editableSelected.length} ${editableSelected.length === 1 ? "session" : "sessions"} and ${automationSourceTaskIds.length} ${automationSourceTaskIds.length === 1 ? "automation" : "automations"}?`
+                : `Delete ${editableSelected.length} session(s)?`}
             </DialogTitle>
             <DialogDescription>
               This will permanently delete the selected sessions and all their history. This cannot

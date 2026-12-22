@@ -519,7 +519,7 @@ function useHeaderConversation(conversationId: string | undefined, conversations
     s.conversationId === serverConversationId ? s.backgroundTaskCount : 0,
   );
   const actionConversation = useMemo<Conversation | null>(() => {
-    if (!isKnownTopLevel || !isOwnerLevel(permissionLevel)) return null;
+    if (!isKnownTopLevel || !isEditorLevel(permissionLevel)) return null;
     if (activeConv) return activeConv;
     if (!activeSessionMatchesConversation || !activeSession) return null;
     return {

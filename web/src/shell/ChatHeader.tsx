@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { useState, type ReactNode } from "react";
 import { isIndentedSibling } from "@/lib/sessionFamilies";
-import { isEditorLevel } from "@/lib/permissionsApi";
+import { isEditorLevel, isOwnerLevel } from "@/lib/permissionsApi";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -630,6 +630,7 @@ export function ChatHeader({
       !isMobile &&
       !projectReadOnly &&
       actionConversation &&
+      isOwnerLevel(permissionLevel) &&
       !isChildSession &&
       !isIndentedSibling(actionConversation) ? (
       <HeaderProjectTag
@@ -652,7 +653,9 @@ export function ChatHeader({
         conversationId={conversationId}
         title={conversationTitle ?? UNTITLED_CONVERSATION_LABEL}
         members={familyRows}
-        canAddNestedAgent={actionConversation != null && !actionConversation.archived}
+        canAddNestedAgent={
+          actionConversation != null && isOwnerLevel(permissionLevel) && !actionConversation.archived
+        }
       />
     ) : null;
   const [editorRenameOpen, setEditorRenameOpen] = useState(false);

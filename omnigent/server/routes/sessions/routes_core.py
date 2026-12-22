@@ -5112,7 +5112,7 @@ def register_core_routes(
         )
         if viewer_preference_only:
             required_level = LEVEL_READ
-        elif body.archived is not None or set_project or set_nest or set_launch_args:
+        elif set_project or set_nest or set_launch_args:
             required_level = LEVEL_OWNER
         elif set_share_workspace:
             required_level = LEVEL_MANAGE

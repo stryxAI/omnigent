@@ -2821,7 +2821,7 @@ def register_events_routes(
 
         if body.type == _STOP_SESSION_TYPE:
             await _require_access(
-                user_id, session_id, LEVEL_OWNER, permission_store, conversation_store
+                user_id, session_id, LEVEL_EDIT, permission_store, conversation_store
             )
         if body.type in (_INTERRUPT_TYPE, _STOP_SESSION_TYPE):
             recoverer = getattr(request.app.state, "host_session_recoverer", None)
@@ -5416,21 +5416,16 @@ def register_events_routes(
             worktree cleanup cannot run.
         """
         user_id = _require_user(request, auth_provider)
-        if permission_store is not None and user_id is not None:
-            is_admin = await asyncio.to_thread(permission_store.is_admin, user_id)
-            if not effective_admin(is_admin):
-                grant = await asyncio.to_thread(permission_store.get, user_id, session_id)
-                if grant is None or grant.level < LEVEL_OWNER:
-                    if grant is not None:
-                        raise OmnigentError(
-                            "Only the session owner can delete this session",
-                            code=ErrorCode.FORBIDDEN,
-                        )
-                    raise OmnigentError(
-                        "Conversation not found",
-                        code=ErrorCode.NOT_FOUND,
-                    )
-        conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+        conv = await _require_access(
+            user_id,
+            session_id,
+            LEVEL_EDIT,
+            permission_store,
+            conversation_store,
+            read_conversation=True,
+        )
+        if conv is None:
+            conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
         if conv is None:
             raise _session_not_found()
         if agent_scope_enabled(request):

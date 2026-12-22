@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { isOwnerLevel } from "@/lib/permissionsApi";
 import { isIndentedSibling, isSessionPinned } from "@/lib/sessionFamilies";
 import { useFactorySessionProjectFixed } from "@/projectHome/useFactorySessionRole";
 import { PIN_WRITE_MUTATION_KEY } from "@/lib/sessionListCache";
@@ -149,8 +150,9 @@ export function HeaderConversationMenu({
   const revealSpace = useRevealSpaceInSession(conversation.id);
   // Pin writes don't overlap, so Pin/Unpin is disabled while one is saving.
   const pinSaving = useIsMutating({ mutationKey: PIN_WRITE_MUTATION_KEY }) > 0;
+  const isOwner = isOwnerLevel(conversation.permission_level);
   const moveToProject = useMoveToProject();
-  const canMoveProject = !projectReadOnly && !hasFixedFactoryProject(conversation);
+  const canMoveProject = isOwner && !projectReadOnly && !hasFixedFactoryProject(conversation);
   const archive = useArchiveConversation();
   const archivePrompt = useArchivePrompt();
   const deleteConversation = useStopAndDeleteConversation();
@@ -161,12 +163,11 @@ export function HeaderConversationMenu({
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [automationOpen, setAutomationOpen] = useState(false);
   const automationsEnabled = useAutomationsEnabled();
-  // This menu is only offered to the session's owner (see ChatHeader).
   const canCreateAutomation = canCreateAutomationFromSession({
     info,
     automationsEnabled,
     conversation,
-    isOwner: true,
+    isOwner,
   });
   const automationSourceOf = automationDeletedWith(info, conversation);
   const deleteSourceAutomations = useDeleteSourceAutomations();
@@ -174,7 +175,7 @@ export function HeaderConversationMenu({
   const isPinned = isSessionPinned(conversation);
   const canPin = !isIndentedSibling(conversation);
   const isArchived = conversation.archived === true;
-  const canAddAgent = !isArchived && info !== "loading" && info.sibling_sessions;
+  const canAddAgent = isOwner && !isArchived && info !== "loading" && info.sibling_sessions;
   const addAgentPath = `/?sibling=${encodeURIComponent(conversation.id)}`;
   const label = conversationDisplayLabel(conversation);
   // Mobile taps need a bigger target than the dense desktop row.
