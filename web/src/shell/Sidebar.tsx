@@ -41,7 +41,7 @@ import {
 import { useSessionRowQuickActions } from "@/lib/sessionRowQuickActionsPreferences";
 import { useNestedAgentsPlacement } from "@/lib/nestedAgentsPlacementPreferences";
 import { FactoryAvatar } from "@/projectHome/FactoryAvatar";
-import { apiRoleId, personName } from "@/projectHome/factoryTicketLabels";
+import { apiRoleId } from "@/projectHome/factoryTicketLabels";
 import { StryxOwlIcon } from "@/components/icons/StryxOwlIcon";
 import { canEditBoard, canManageShares, LEAD_IDENTITY_ID } from "@/lib/factoryApi";
 import {
@@ -2907,11 +2907,6 @@ function SharedProjectFolder({
         }}
       >
         <span className="truncate">{project.name}</span>
-        {project.owner_id && (
-          <span className="truncate text-ui-xs text-muted-foreground">
-            {personName(project.owner_id)}
-          </span>
-        )}
         {!temporary && (
           <UsersIcon
             aria-label="Shared project"
