@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, StrictBool
 
 from omnigent.errors import ErrorCode, OmnigentError
@@ -267,5 +267,28 @@ def create_sharing_router(
                 write_sibling_session_destinations_override, sibling_destinations
             )
         return _state_response(request)
+
+    @router.get("/users/search")
+    async def search_users(
+        request: Request,
+        q: str = Query(default="", max_length=200),
+        limit: int = Query(default=20, ge=1, le=50),
+    ) -> dict[str, Any]:
+        """Search active workspace users for sharing autocomplete."""
+        if permission_store is None:
+            return {"users": []}
+        caller = get_user_id(request, auth_provider)
+        if caller is None:
+            raise OmnigentError("Authentication required", code=ErrorCode.UNAUTHORIZED)
+        users = await asyncio.to_thread(permission_store.list_users, limit=1000)
+        needle = q.strip().lower()
+        matches = [u for u in users if not needle or needle in u.id.lower()]
+        matches.sort(
+            key=lambda u: (
+                0 if (needle and u.id.lower().startswith(needle)) else 1,
+                u.id.lower(),
+            )
+        )
+        return {"users": [{"user_id": u.id} for u in matches[:limit]]}
 
     return router

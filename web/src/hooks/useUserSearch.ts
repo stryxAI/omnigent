@@ -1,18 +1,47 @@
 /**
  * User search/autocomplete hook for the permissions "add user" field.
  *
- * Inversion of control: the actual search logic is supplied by the host via
- * `OmnigentHostConfig.searchUsers` (see `lib/host.ts`). When no host searcher
- * is configured (standalone, or before the host wires it), this hook is inert —
- * it never fetches and returns no suggestions, so callers fall back to a plain
- * text input.
+ * Uses the host-injected `OmnigentHostConfig.searchUsers` when present (e.g.
+ * Databricks), and falls back to the standalone server's `GET /v1/users/search`
+ * endpoint in multi-user deployments so workspace members autocomplete cleanly
+ * across projects, conversations, and spaces.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { getOmnigentUserSearch, type UserSuggestion } from "@/lib/host";
+import { authenticatedFetch } from "@/lib/identity";
 
-const DEBOUNCE_MS = 300;
+const DEBOUNCE_MS = 200;
+
+async function searchWorkspaceUsers(
+  query: string,
+  options?: { signal?: AbortSignal },
+): Promise<UserSuggestion[]> {
+  const res = await authenticatedFetch(
+    `/v1/users/search?q=${encodeURIComponent(query)}&limit=20`,
+    { signal: options?.signal },
+  );
+  if (!res.ok) return [];
+  const data = (await res.json()) as {
+    users?: Array<{ user_id?: string; display_name?: string | null }>;
+  };
+  return (data.users ?? [])
+    .filter((u): u is { user_id: string; display_name?: string | null } => typeof u.user_id === "string")
+    .map((u) => ({
+      userId: u.user_id,
+      ...(u.display_name ? { displayName: u.display_name } : {}),
+    }));
+}
+
+export function useEffectiveUserSearch() {
+  const hostSearch = getOmnigentUserSearch();
+  const info = useServerInfo();
+  if (hostSearch) return hostSearch;
+  if (info !== "loading" && !info.single_user) return searchWorkspaceUsers;
+  return undefined;
+}
 
 interface UseUserSearchResult {
   suggestions: UserSuggestion[];
@@ -21,12 +50,12 @@ interface UseUserSearchResult {
   isSettled: boolean;
   hasError: boolean;
   retrySearch: () => void;
-  /** True when a host searcher is configured (the combobox should be shown). */
+  /** True when a user searcher is active (the combobox should be shown). */
   enabled: boolean;
 }
 
 export function useUserSearch(query: string): UseUserSearchResult {
-  const searchUsers = getOmnigentUserSearch();
+  const searchUsers = useEffectiveUserSearch();
 
   // Debounce the typed query so we don't fire a request per keystroke.
   const [debouncedQuery, setDebouncedQuery] = useState(query);

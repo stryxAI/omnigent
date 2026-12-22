@@ -53,12 +53,12 @@ import {
 } from "@/hooks/usePermissions";
 import { sessionQueryOptions, useSession } from "@/hooks/useSession";
 import { usePublicSharingMaxLevel } from "@/hooks/useSharing";
-import { useUserSearch } from "@/hooks/useUserSearch";
+import { useEffectiveUserSearch, useUserSearch } from "@/hooks/useUserSearch";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { SHARING_OFF_REASON } from "@/lib/capabilities";
 import { copyText } from "@/lib/clipboard";
 import { updateSession } from "@/lib/sessionsApi";
-import { getOmnigentUserSearch, type UserSuggestion } from "@/lib/host";
+import type { UserSuggestion } from "@/lib/host";
 import { getShareableSessionLink } from "@/lib/shareLink";
 import {
   type ProjectVisibilityMode,
@@ -1114,9 +1114,7 @@ interface AddUserFieldProps {
  * are an aid, not a constraint.
  */
 export function AddUserField({ value, onChange, disabled, id = "perm-user" }: AddUserFieldProps) {
-  // Read once: the host installs config eagerly before first render, so the
-  // branch is stable for the lifetime of the modal.
-  const searchUsers = getOmnigentUserSearch();
+  const searchUsers = useEffectiveUserSearch();
   if (!searchUsers) {
     return (
       <Input
