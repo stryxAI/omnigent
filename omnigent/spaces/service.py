@@ -2143,9 +2143,17 @@ class SpaceService:
         page = pins[start : start + _page_limit(limit, MAX_PINNED_SPACES)]
         readable = self._readable_pins(page)
         ids = [pin["id"] for pin in page if pin.get("id") in readable]
+        scopes = self.access.share_scopes_many(ids)
         following = start + len(page)
         return {
-            "pinned": [{"id": app_id, "name": readable[app_id].name} for app_id in ids],
+            "pinned": [
+                {
+                    "id": app_id,
+                    "name": readable[app_id].name,
+                    "share_scope": scopes.get(app_id),
+                }
+                for app_id in ids
+            ],
             "has_owned": self._owns_any(),
             "next_cursor": _encode_position(following) if following < len(pins) else None,
         }

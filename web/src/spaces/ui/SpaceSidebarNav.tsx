@@ -20,6 +20,7 @@ import { Loader2Icon, PanelsTopLeftIcon } from "lucide-react";
 
 import { SessionStateBadge } from "@/components/SessionStateBadge";
 import { Button } from "@/components/ui/button";
+import { ShareScopeBadge } from "@/components/ShareScopeBadge";
 import type { Conversation } from "@/hooks/useConversations";
 import { useSessionIndicatorState } from "@/hooks/useSessionIndicatorState";
 import type { SessionState } from "@/hooks/useSessionState";
@@ -200,7 +201,8 @@ function PinnedSpaceRow({
           aria-busy={opening || undefined}
           title={pin.name}
         >
-          <span className="truncate">{pin.name}</span>
+          <span className="min-w-0 flex-1 truncate">{pin.name}</span>
+          {pin.share_scope && <ShareScopeBadge scope={pin.share_scope} size="xs" />}
         </Link>
       </Button>
       {opening ? (

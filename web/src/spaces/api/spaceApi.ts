@@ -982,6 +982,7 @@ export async function callSpaceRpc(
 export interface PinnedSpace {
   id: string;
   name: string;
+  share_scope?: "public" | "shared" | "private" | null;
 }
 
 export interface SpaceShelf {
@@ -997,7 +998,18 @@ function parseShelf(value: unknown): SpaceShelf {
   return {
     pinned: value.pinned.flatMap((pin) =>
       isRecord(pin) && typeof pin.id === "string" && typeof pin.name === "string"
-        ? [{ id: pin.id, name: pin.name }]
+        ? [
+            {
+              id: pin.id,
+              name: pin.name,
+              share_scope:
+                pin.share_scope === "public" ||
+                pin.share_scope === "shared" ||
+                pin.share_scope === "private"
+                  ? pin.share_scope
+                  : null,
+            },
+          ]
         : [],
     ),
     hasOwned: value.has_owned === true,
