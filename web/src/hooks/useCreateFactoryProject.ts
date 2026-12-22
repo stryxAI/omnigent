@@ -10,6 +10,7 @@ import { useServerInfo } from "@/lib/CapabilitiesContext";
 import {
   type FactoryShareLevel,
   factoryKeys,
+  factorySharesKey,
   setFactoryEnabled,
   shareFactoryProject,
 } from "@/lib/factoryApi";
@@ -207,8 +208,8 @@ export function useCreateFactoryProject() {
         if (!isCurrent()) return null;
         queryClient.setQueryData(factoryKeys.optIn(project.id), confirmed);
         void queryClient.invalidateQueries({ queryKey: ["projects"] });
-        void queryClient.invalidateQueries({ queryKey: ["factory", "shared-projects"] });
-        void queryClient.invalidateQueries({ queryKey: factoryKeys.shares(project.id) });
+        void queryClient.invalidateQueries({ queryKey: ["projects", "shared"] });
+        void queryClient.invalidateQueries({ queryKey: factorySharesKey(project.id) });
         return { project, factory: factoryAvailable(), leadSessionId };
       } catch (error) {
         if (!isCurrent()) return null;
