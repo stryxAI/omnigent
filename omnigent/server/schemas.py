@@ -1922,6 +1922,7 @@ class _SessionCreateRequestBase(_SandboxProfileSelection):
     subagent_routing_override: str | None = None
     harness_override: str | None = None
     smart_routing_message: str | None = None
+    visibility: Literal["inherit", "public", "private"] | None = None
 
     @model_validator(mode="after")
     def _check_startup_input(self) -> Self:
@@ -2170,6 +2171,7 @@ class SessionCreateMetadata(_SandboxProfileSelection):
     parent_session_id: str | None = None
     host_type: Literal["external", "managed"] = "external"
     sandbox_provider: str | None = None
+    visibility: Literal["inherit", "public", "private"] | None = None
 
     model_config = ConfigDict(extra="forbid")
 

@@ -558,6 +558,7 @@ export async function createSession(
     terminalLaunchArgs?: string[];
     modelOverride?: string;
     reasoningEffort?: string;
+    visibility?: "inherit" | "public" | "private";
   } = {},
 ): Promise<Session> {
   const body: {
@@ -581,6 +582,7 @@ export async function createSession(
     terminal_launch_args?: string[];
     model_override?: string;
     reasoning_effort?: string;
+    visibility?: "inherit" | "public" | "private";
   } = { agent_id: agentId, initial_items: initialItems };
   if (options.workflowId !== undefined) body.workflow_id = options.workflowId;
   if (options.projectId !== undefined) {
@@ -618,6 +620,9 @@ export async function createSession(
   }
   if (options.modelOverride !== undefined) body.model_override = options.modelOverride;
   if (options.reasoningEffort !== undefined) body.reasoning_effort = options.reasoningEffort;
+  if (options.visibility !== undefined && options.visibility !== "inherit") {
+    body.visibility = options.visibility;
+  }
   const res = await authenticatedFetch("/v1/sessions", {
     method: "POST",
     headers: {
@@ -1196,6 +1201,7 @@ export async function createBundledSession(
     terminal_launch_args?: string[];
     git?: { branch_name: string; base_branch?: string; existing_worktree?: boolean } | null;
     mcp_registry_services?: string[];
+    visibility?: "inherit" | "public" | "private";
   } = {},
   initialFiles: File[] = [],
 ): Promise<{ id: string; agentId?: string }> {

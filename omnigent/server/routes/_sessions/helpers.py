@@ -140,6 +140,7 @@ from omnigent.server._elicitation_registry import (
 )
 from omnigent.server.agent_session_scope import require_session_scope
 from omnigent.server.auth import (
+    LEVEL_EDIT,
     LEVEL_OWNER,
     LEVEL_READ,
     RESERVED_USER_PUBLIC,
@@ -815,6 +816,58 @@ async def _grant_default_public(
         return
     await asyncio.to_thread(permission_store.ensure_user, RESERVED_USER_PUBLIC)
     await asyncio.to_thread(permission_store.grant, RESERVED_USER_PUBLIC, session_id, LEVEL_READ)
+
+
+async def _apply_initial_visibility(
+    app_state: Any,
+    permission_store: PermissionStore | None,
+    conversation_store: ConversationStore,
+    session_id: str,
+    *,
+    visibility: str | None,
+    has_project: bool,
+    managed: bool,
+    workspace: str | None,
+    host_id: str | None = None,
+) -> dict[str, str]:
+    """Apply an explicit per-session visibility override or fall back to defaults.
+
+    - ``"private"``: skips default-public grants and sets the private project-visibility
+      label when filed in a project so shared project members cannot see the conversation.
+    - ``"public"``: grants ``LEVEL_EDIT`` to ``RESERVED_USER_PUBLIC`` (workspace-wide).
+    - ``None`` / ``"inherit"``: preserves existing server default-public and project
+      inheritance behavior.
+    """
+    from omnigent.stores.conversation_store import (
+        PROJECT_VISIBILITY_LABEL_KEY,
+        PROJECT_VISIBILITY_PRIVATE,
+    )
+
+    if visibility == "private":
+        if has_project:
+            await asyncio.to_thread(
+                conversation_store.set_labels,
+                session_id,
+                {PROJECT_VISIBILITY_LABEL_KEY: PROJECT_VISIBILITY_PRIVATE},
+            )
+            return {PROJECT_VISIBILITY_LABEL_KEY: PROJECT_VISIBILITY_PRIVATE}
+        return {}
+    if visibility == "public":
+        if permission_store is not None:
+            await asyncio.to_thread(permission_store.ensure_user, RESERVED_USER_PUBLIC)
+            await asyncio.to_thread(
+                permission_store.grant, RESERVED_USER_PUBLIC, session_id, LEVEL_EDIT
+            )
+        return {}
+    await _grant_default_public(
+        app_state,
+        permission_store,
+        session_id,
+        managed=managed,
+        workspace=workspace,
+        host_id=host_id,
+    )
+    return {}
 
 
 def announce_hosts_changed(user_id: str | None) -> None:
@@ -14655,6 +14708,7 @@ __all__ = [
     "_forward_session_change_to_runner",
     "_get_runner_client",
     "_get_runner_client_for_resource_access",
+    "_apply_initial_visibility",
     "_grant_default_public",
     "_handle_advise_models_mcp",
     "_handle_external_session_todos",

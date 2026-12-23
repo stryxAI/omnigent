@@ -182,6 +182,12 @@ export {
 } from "@/lib/sandboxRepositories";
 import { SandboxRepositoryPicker } from "./SandboxRepositoryPicker";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { useSidebarSharedProjects } from "@/hooks/useSidebarSharedProjects";
+import type { ShareScope } from "@/components/ShareScopeBadge";
+import {
+  SessionVisibilityToggle,
+  type SessionVisibilityChoice,
+} from "@/components/SessionVisibilityToggle";
 import { HarnessFixDialog } from "@/pages/settings/HarnessFixDialog";
 import { applyHarnessFixResult, harnessFixMode, harnessStatus } from "@/lib/harnessFix";
 import { HarnessSetupDialog } from "@/shell/HarnessSetupDialog";
@@ -2685,6 +2691,7 @@ function NewChatLandingContent({
   // has no config to read. Resolved before the agent catalog below so the
   // configured agent can be pinned into discovery.
   const { data: projectList, isLoading: projectListLoading } = useProjects();
+  const sidebarSharedProjects = useSidebarSharedProjects("all");
   const resolvedProject = useProjectNameResolution(projectParam, projectList);
   const explicitProjectId = projectHomeId ?? searchParams.get("project_id") ?? null;
   const configProjectId =
@@ -3402,6 +3409,25 @@ function NewChatLandingContent({
   // Pre-filled from the `?project=` param so the sidebar's per-project
   // "new session" pencil lands here with the project already selected.
   const [selectedProject, setSelectedProject] = useState<string>(() => projectParam);
+  const [visibilityChoice, setVisibilityChoice] = useState<SessionVisibilityChoice>("inherit");
+  const effectiveProjectShareScope = useMemo<ShareScope>(() => {
+    if (!selectedProject && !configProjectId) return "private";
+    const own =
+      (configProjectId ? projectList?.find((p) => p.id === configProjectId) : undefined) ??
+      (selectedProject ? projectList?.find((p) => p.name === selectedProject) : undefined);
+    if (own?.share_scope) return own.share_scope;
+    const shared =
+      (configProjectId
+        ? sidebarSharedProjects.projects.find((p) => p.id === configProjectId)
+        : undefined) ??
+      (selectedProject
+        ? sidebarSharedProjects.projects.find((p) => p.name === selectedProject)
+        : undefined);
+    return shared?.share_scope ?? "private";
+  }, [selectedProject, configProjectId, projectList, sidebarSharedProjects.projects]);
+  useEffect(() => {
+    setVisibilityChoice("inherit");
+  }, [selectedProject, configProjectId]);
   // The landing screen stays mounted while the `?project=` param changes (e.g.
   // clicking a different project's pencil), so the lazy initializer above won't
   // re-run — sync the selection to the param whenever it changes.
@@ -7347,7 +7373,11 @@ function NewChatLandingContent({
         if (createProjectId !== null) {
           // Atomic filing: the server sets first-class `project_id` at create.
           metadata.project_id = createProjectId;
-        } else if (selectedProject) {
+        }
+        if (visibilityChoice !== "inherit") {
+          metadata.visibility = visibilityChoice;
+        }
+        if (createProjectId === null && selectedProject) {
           // Born-filed: stamp the project's `omni_project` label so a bundled
           // session groups under its project from its first sidebar appearance,
           // same as the JSON path (see `createLabels`).
@@ -7425,6 +7455,7 @@ function NewChatLandingContent({
           ...(agentFromProjectConfig ? {} : { agent_id: effectiveAgentId }),
           ...(mcpServicesForLaunch.length ? { mcp_registry_services: mcpServicesForLaunch } : {}),
           ...(createProjectId !== null ? { project_id: createProjectId } : {}),
+          ...(visibilityChoice !== "inherit" ? { visibility: visibilityChoice } : {}),
           ...(sandboxSelected
             ? {
                 host_type: "managed",
@@ -7969,8 +8000,24 @@ function NewChatLandingContent({
     />
   );
 
+  const showVisibilityToggle =
+    !siblingSourceId &&
+    homeProjectDraft === null &&
+    info !== "loading" &&
+    info.public_sharing_enabled;
+
   const workspaceTrailingContent = (
     <>
+      {showVisibilityToggle && (
+        <SessionVisibilityToggle
+          value={visibilityChoice}
+          onChange={setVisibilityChoice}
+          inheritedScope={effectiveProjectShareScope}
+          hasProject={Boolean(selectedProject || configProjectId)}
+          disabled={creating}
+          className="ml-auto"
+        />
+      )}
       {mcpRegistryPicker}
       {onClose && (
         <Tooltip>
@@ -7979,7 +8026,7 @@ function NewChatLandingContent({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="ml-auto shrink-0 text-muted-foreground"
+              className={cn(!showVisibilityToggle && "ml-auto", "shrink-0 text-muted-foreground")}
               aria-label="Close new session composer"
               onClick={onClose}
             >

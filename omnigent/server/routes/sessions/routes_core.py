@@ -218,6 +218,7 @@ from omnigent.server.routes._sessions.helpers import (
     _filesystem_attachment_in_history,
     _forward_session_change_to_runner,
     _get_runner_client,
+    _apply_initial_visibility,
     _grant_default_public,
     _is_codex_native_subagent,
     _live_settings_change,
@@ -2794,14 +2795,21 @@ def register_core_routes(
                 and orchestration_source is None
                 and body.sibling_source_id is None
             ):
-                await _grant_default_public(
+                vis_labels = await _apply_initial_visibility(
                     request.app.state,
                     permission_store,
+                    conversation_store,
                     resp.id,
+                    visibility=body.visibility,
+                    has_project=bool(
+                        body.project_id or (conv is not None and conv.project_id)
+                    ),
                     managed=body.host_type == "managed",
                     workspace=conv.workspace if conv is not None else None,
                     host_id=launch_host_id,
                 )
+                if vis_labels:
+                    resp.labels.update(vis_labels)
             if body.sibling_source_id is not None and conv is not None:
                 from omnigent.server.session_families import project_families
 
@@ -3377,10 +3385,13 @@ def register_core_routes(
                 and parsed_metadata.parent_session_id is None
                 and parsed_metadata.sibling_source_id is None
             ):
-                await _grant_default_public(
+                await _apply_initial_visibility(
                     request.app.state,
                     permission_store,
+                    conversation_store,
                     result.session_id,
+                    visibility=parsed_metadata.visibility,
+                    has_project=bool(parsed_metadata.project_id),
                     managed=parsed_metadata.host_type == "managed",
                     workspace=parsed_metadata.workspace,
                     host_id=parsed_metadata.host_id,
