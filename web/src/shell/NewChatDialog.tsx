@@ -4,6 +4,7 @@ import {
   removeNestedSessionDraft,
 } from "@/lib/nestedSessionDrafts";
 import { PROMPT_APPEND_PARAM, SPACE_START_PARAM } from "@/spaces/host/spacePages";
+import { SPACE_SKILL_INSTRUCTION } from "@/spaces/host/spaceBuild";
 import { landingDrafts } from "./landingDrafts";
 import { NewSessionFactory, NewSessionGreeting } from "./newSessionHome/NewSessionHome";
 import {
@@ -2306,6 +2307,8 @@ interface KeptLinkedPrompt {
   id: string;
   text: string;
   at: number;
+  /** Space that generated this prompt, if started from a Space. */
+  spaceId?: string;
 }
 
 // Scoped to the server and composer (sibling partition); nothing is kept
@@ -2318,13 +2321,18 @@ function linkedPromptStorageKey(siblingSourceId: string | null): string | null {
     : `omnigent:linked-prompt:${JSON.stringify([server, siblingSourceId])}`;
 }
 
-function keepLinkedPrompt(siblingSourceId: string | null, text: string): KeptLinkedPrompt | null {
+function keepLinkedPrompt(
+  siblingSourceId: string | null,
+  text: string,
+  spaceId?: string,
+): KeptLinkedPrompt | null {
   const key = linkedPromptStorageKey(siblingSourceId);
   if (key === null) return null;
-  const kept = {
+  const kept: KeptLinkedPrompt = {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
     text,
     at: Date.now(),
+    ...(spaceId ? { spaceId } : {}),
   };
   try {
     sessionStorage.setItem(key, JSON.stringify({ ...kept, user: getCurrentUserId() }));
@@ -2351,12 +2359,23 @@ function parseKeptLinkedPrompt(raw: string | null): (KeptLinkedPrompt & { user?:
     typeof kept.id === "string" &&
     typeof kept.text === "string" &&
     typeof kept.at === "number"
-    ? { id: kept.id, text: kept.text, at: kept.at, user: "user" in kept ? kept.user : undefined }
+    ? {
+        id: kept.id,
+        text: kept.text,
+        at: kept.at,
+        spaceId: "spaceId" in kept && typeof kept.spaceId === "string" ? kept.spaceId : undefined,
+        user: "user" in kept ? kept.user : undefined,
+      }
     : null;
+}
+
+function isStaleSpacePromptText(text: string, currentSpaceStart: string | undefined): boolean {
+  return currentSpaceStart === undefined && text.trimStart().startsWith(SPACE_SKILL_INSTRUCTION);
 }
 
 function readKeptLinkedPrompt(
   siblingSourceId: string | null,
+  currentSpaceStart?: string,
 ): (KeptLinkedPrompt & { user?: unknown }) | null {
   const key = linkedPromptStorageKey(siblingSourceId);
   if (key === null) return null;
@@ -2371,6 +2390,12 @@ function readKeptLinkedPrompt(
       Date.now() - kept.at < LINKED_PROMPT_TTL_MS &&
       !(viewer !== null && typeof kept.user === "string" && kept.user !== viewer)
     ) {
+      if (
+        (kept.spaceId !== undefined && kept.spaceId !== currentSpaceStart) ||
+        isStaleSpacePromptText(kept.text, currentSpaceStart)
+      ) {
+        return null;
+      }
       return submittedKeptPromptIds.has(kept.id) ? null : kept;
     }
     sessionStorage.removeItem(key);
@@ -2587,10 +2612,19 @@ function NewChatLandingContent({
     landingDrafts.set(siblingSourceId, state);
     return state;
   });
-  const landingDraft = draftState.draft;
   const navigate = useNavigate();
   const replaceSearchParams = useReplaceSearchParams();
   const [searchParams] = useSearchParams();
+  const currentSpaceStart = searchParams.get(SPACE_START_PARAM) ?? undefined;
+  // A draft generated for a Space (`spaceId` set) belongs exclusively to that
+  // Space's start flow. Opening a plain New Conversation (or a different Space)
+  // must never inherit an auto-prefilled Space coordinator prompt.
+  const landingDraft =
+    draftState.draft !== null &&
+    ((draftState.draft.spaceId !== undefined && draftState.draft.spaceId !== currentSpaceStart) ||
+      isStaleSpacePromptText(draftState.draft.message, currentSpaceStart))
+      ? null
+      : draftState.draft;
   const linkedPrompt = searchParams.get("prompt");
   // Text to add after the message already here (a space's later Reply); without one, the prompt.
   const linkedAppend = searchParams.get(PROMPT_APPEND_PARAM);
@@ -2869,7 +2903,9 @@ function NewChatLandingContent({
   // same text takes over cleanup of the kept copy; a different one (e.g. a
   // failed create's recovered text) supersedes it.
   const [keptLinkedPrompt] = useState(() =>
-    handoff === null && !linkedPrompt?.trim() ? readKeptLinkedPrompt(siblingSourceId) : null,
+    handoff === null && !linkedPrompt?.trim()
+      ? readKeptLinkedPrompt(siblingSourceId, currentSpaceStart)
+      : null,
   );
   const restoresKeptLinkedPrompt = keptLinkedPrompt !== null && landingDraft === null;
   const [ownsKeptLinkedPrompt] = useState(
@@ -2899,9 +2935,15 @@ function NewChatLandingContent({
   // tags that text's tokens pointed at.
   const restoresDraftText = handoff === null && !linkedPrompt?.trim() && !restoresKeptLinkedPrompt;
   const restoresStoredDraft = landingDraft === null && restoresDraftText;
-  const [storedDraft] = useState(() =>
-    restoresStoredDraft ? readStoredLandingDraft(siblingSourceId, cacheUser) : null,
-  );
+  const [storedDraft] = useState(() => {
+    if (!restoresStoredDraft) return null;
+    const stored = readStoredLandingDraft(siblingSourceId, cacheUser);
+    if (stored !== null && isStaleSpacePromptText(stored.message, currentSpaceStart)) {
+      storeLandingDraft(siblingSourceId, cacheUser, null);
+      return null;
+    }
+    return stored;
+  });
   // Unknown viewer: restore once identity resolves, unless the composer is used first.
   const storedDraftPendingRef = useRef(restoresStoredDraft && cacheUser === null);
   const draftViewerRef = useRef(cacheUser);
@@ -2959,7 +3001,7 @@ function NewChatLandingContent({
         spaceId: linkSpaceRef.current,
       });
       syncsParkedDraftRef.current = true;
-      keptLinkedRef.current = keepLinkedPrompt(siblingSourceId, next);
+      keptLinkedRef.current = keepLinkedPrompt(siblingSourceId, next, linkSpaceRef.current);
     } else if (handoff !== null) {
       // The handoff replaced the draft, so a prompt kept for this composer is stale.
       linkSpaceRef.current = undefined;
@@ -2984,6 +3026,28 @@ function NewChatLandingContent({
     draftState,
     siblingSourceId,
   ]);
+  // If the composer stays mounted while the user leaves a Space start flow
+  // (e.g. clicking "+ New conversation" or a project's new-session button),
+  // clear the Space's auto-prefilled coordinator prompt immediately.
+  useEffect(() => {
+    if (
+      linkSpaceRef.current === undefined ||
+      currentSpaceStart === linkSpaceRef.current ||
+      searchParams.has("prompt")
+    ) {
+      return;
+    }
+    linkSpaceRef.current = undefined;
+    syncsParkedDraftRef.current = false;
+    const kept = keptLinkedRef.current;
+    keptLinkedRef.current = null;
+    if (kept !== null) forgetKeptLinkedPrompt(siblingSourceId, kept);
+    if (draftState.draft?.spaceId !== undefined) {
+      writeLandingDraft(draftState, null);
+    }
+    setMessage("");
+    resetTaggedMentionsRef.current();
+  }, [currentSpaceStart, searchParams, draftState, siblingSourceId]);
   // Once the user acts on the prompt, a reload must not bring the link's text
   // back over their work. Any change to the text counts (typing, dictation,
   // slash completion, clearing).
@@ -6262,7 +6326,11 @@ function NewChatLandingContent({
         keptLinkedRef.current = null;
         forgetKeptLinkedPrompt(siblingSourceId, null);
         linkSpaceRef.current = undefined;
-        const stored = readStoredLandingDraft(siblingSourceId, cacheUser);
+        const rawStored = readStoredLandingDraft(siblingSourceId, cacheUser);
+        const stored =
+          rawStored !== null && isStaleSpacePromptText(rawStored.message, currentSpaceStart)
+            ? null
+            : rawStored;
         setMessage(stored?.message ?? "");
         resetTaggedMentionsRef.current(stored?.mentions);
         return;
@@ -6273,7 +6341,11 @@ function NewChatLandingContent({
     } else if (storedDraftPendingRef.current) {
       if (cacheUser === null) return;
       storedDraftPendingRef.current = false;
-      const stored = readStoredLandingDraft(siblingSourceId, cacheUser);
+      const rawStored = readStoredLandingDraft(siblingSourceId, cacheUser);
+      const stored =
+        rawStored !== null && isStaleSpacePromptText(rawStored.message, currentSpaceStart)
+          ? null
+          : rawStored;
       if (stored !== null) {
         setMessage(stored.message);
         resetTaggedMentionsRef.current(stored.mentions);
@@ -6282,6 +6354,7 @@ function NewChatLandingContent({
     }
     if (
       submittedRef.current ||
+      linkSpaceRef.current !== undefined ||
       (siblingSourceId && draftState.nestedProvisional !== nestedProvisionalRef.current)
     )
       return;
@@ -6298,6 +6371,7 @@ function NewChatLandingContent({
     siblingSourceId,
     cacheUser,
     composerId,
+    currentSpaceStart,
   ]);
   attachPastedFilesRef.current = attachPastedFiles;
   chipTokensRef.current = ownedChipTokens;
