@@ -2,8 +2,9 @@
 // Managers change how its sessions think and spend; only the owner changes
 // what runs with their credentials and where, and no mode that skips approval.
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ComposerAgentIcon } from "@/components/ComposerAgentIcon";
+import { nativeEffortOptions } from "@/components/HarnessConfigControls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -15,7 +16,17 @@ import {
 } from "@/components/ui/select";
 import { useProjectConfig } from "@/hooks/useConversations";
 import { useAvailableAgents } from "@/hooks/useAvailableAgents";
+import { useHostModelOptions, useHosts } from "@/hooks/useHosts";
+import {
+  newSandboxModelOptions,
+  useNewSandboxModelCatalog,
+} from "@/hooks/useNewSandboxModelCatalog";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { ANTIGRAVITY_MODEL_OPTIONS } from "@/lib/antigravityModels";
+import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { getCurrentUserId } from "@/lib/identity";
 import type { ProjectIdentity } from "@/lib/factoryApi";
+import type { NativeModelOption } from "@/lib/types";
 import { selectableSessionAgents } from "@/lib/agentGrouping";
 import { CLAUDE_NATIVE_PERMISSION_MODES } from "@/lib/claudePermissionMode";
 import {
@@ -164,6 +175,69 @@ export function IdentitySessionSettings({
   className?: string;
 }) {
   const permission = owner && agentChanged ? undefined : savedPermission;
+  const info = useServerInfo();
+  const project = useProjectConfig(projectId);
+  const projectConfig = project.data;
+  const ownAgent = agentId ?? "";
+  const resolvedAgentId = ownAgent || projectConfig?.agent_id || "";
+  const available = useAvailableAgents({ pinnedAgentIds: resolvedAgentId ? [resolvedAgentId] : [] });
+  const agents = available.data ?? [];
+  const hosts = useHosts();
+  const onlineHosts = useMemo(
+    () => (hosts.data ?? []).filter((h) => h.status === "online"),
+    [hosts.data],
+  );
+  const agentFor = (id: string) => agents.find((agent) => agent.id === id);
+  const harnessOf = (id: string) =>
+    agentFor(id)?.harness || nativeCodingAgentForAvailableAgent(agentFor(id))?.harness;
+  const effectiveHarness = canonicalNativeHarness(
+    permission?.effective_harness ||
+      (typeof overrides.harness === "string" ? overrides.harness : "") ||
+      harnessOf(resolvedAgentId) ||
+      projectConfig?.harness ||
+      "",
+  );
+
+  // Model & effort catalog for the role's active harness (sandbox preview first,
+  // then live host catalog, then built-in Antigravity/Claude model lists).
+  const isSandboxProject =
+    projectConfig?.host_type === "managed" ||
+    (!projectConfig?.host_id && info !== "loading" && Boolean(info.sandbox_provider));
+  const sandboxProvider =
+    projectConfig?.sandbox_provider ?? (info !== "loading" ? info.sandbox_provider : null);
+  const sandboxCatalog = useNewSandboxModelCatalog(
+    sandboxProvider,
+    effectiveHarness || null,
+    resolvedAgentId || null,
+    getCurrentUserId(),
+    isSandboxProject && Boolean(effectiveHarness),
+  );
+  const catalogHostId =
+    (projectConfig?.host_id && onlineHosts.some((h) => h.host_id === projectConfig.host_id)
+      ? projectConfig.host_id
+      : onlineHosts[0]?.host_id) ?? null;
+  const { data: hostModelOptions } = useHostModelOptions(
+    catalogHostId,
+    effectiveHarness,
+    Boolean(effectiveHarness) && catalogHostId !== null,
+    { poll: false },
+  );
+
+  const rawModelOptions = useMemo<readonly NativeModelOption[]>(() => {
+    if (effectiveHarness === "antigravity-native") return ANTIGRAVITY_MODEL_OPTIONS;
+    const fromSandbox = newSandboxModelOptions(
+      effectiveHarness || null,
+      sandboxCatalog.catalog,
+      false,
+    );
+    if (fromSandbox.length > 0) return fromSandbox;
+    if (hostModelOptions && hostModelOptions.length > 0) return hostModelOptions;
+    if (effectiveHarness === "claude-native") {
+      return CLAUDE_NATIVE_MODELS.map((m) => ({ id: m.id, model: m.id, displayName: m.label }));
+    }
+    return [];
+  }, [effectiveHarness, sandboxCatalog.catalog, hostModelOptions]);
+
   const configuredByOwner = ownerSet ?? [
     ...(agentId !== null ? ["agent_id"] : []),
     ...OWNER_ONLY_OVERRIDE_KEYS.filter((key) => key in overrides),
@@ -175,6 +249,64 @@ export function IdentitySessionSettings({
     : configuredByOwner;
   const set = (key: string, value: unknown) => onChange(withOverride(overrides, key, value));
   const text = (key: string) => (typeof overrides[key] === "string" ? overrides[key] : "");
+
+  const currentModel = text("model");
+  const currentEffort = text("effort");
+
+  const modelSelectOptions = useMemo(() => {
+    if (rawModelOptions.length === 0) return [];
+    const seen = new Set<string>();
+    const opts: { value: string; label: string }[] = [
+      { value: INHERIT, label: "Project default" },
+    ];
+    for (const item of rawModelOptions) {
+      if (!item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      opts.push({ value: item.id, label: item.displayName || item.id });
+    }
+    if (currentModel && !seen.has(currentModel)) {
+      opts.push({ value: currentModel, label: currentModel });
+    }
+    return opts;
+  }, [rawModelOptions, currentModel]);
+
+  const effortLadder = useMemo(
+    () =>
+      nativeEffortOptions(
+        effectiveHarness || null,
+        rawModelOptions,
+        currentModel || projectConfig?.model || null,
+      ),
+    [effectiveHarness, rawModelOptions, currentModel, projectConfig?.model],
+  );
+
+  const effortSelectOptions = useMemo(() => {
+    if (!effortLadder || effortLadder.length === 0) return [];
+    const opts: { value: string; label: string }[] = [
+      { value: INHERIT, label: "Project default" },
+      ...effortLadder,
+    ];
+    if (currentEffort && !effortLadder.some((e) => e.value === currentEffort)) {
+      opts.push({ value: currentEffort, label: currentEffort });
+    }
+    return opts;
+  }, [effortLadder, currentEffort]);
+
+  const handleModelChange = (nextModel: string) => {
+    let next = withOverride(overrides, "model", nextModel);
+    if (currentEffort) {
+      const nextLadder = nativeEffortOptions(
+        effectiveHarness || null,
+        rawModelOptions,
+        nextModel || projectConfig?.model || null,
+      );
+      if (nextLadder && nextLadder.length > 0 && !nextLadder.some((e) => e.value === currentEffort)) {
+        next = withOverride(next, "effort", "");
+      }
+    }
+    onChange(next);
+  };
+
   return (
     <fieldset
       className={cn(
@@ -205,19 +337,51 @@ export function IdentitySessionSettings({
       {!owner && permission && permissionShown && (
         <PermissionReadOnly saved={permission.saved_permission_mode ?? null} />
       )}
+      {owner && (
+        <OwnerSettings
+          permission={permission}
+          projectId={projectId}
+          overrides={overrides}
+          agentId={agentId}
+          onAgentChange={onAgentChange}
+          agentSelectionSupported={agentSelectionSupported}
+          onChange={onChange}
+          canEdit={canEdit}
+        />
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextSetting
-          label="Model"
-          value={text("model")}
-          readOnly={!canEdit}
-          onChange={(value) => set("model", value)}
-        />
-        <TextSetting
-          label="Effort"
-          value={text("effort")}
-          readOnly={!canEdit}
-          onChange={(value) => set("effort", value)}
-        />
+        {modelSelectOptions.length > 0 ? (
+          <SettingSelect
+            label="Model"
+            value={currentModel}
+            disabled={!canEdit}
+            onChange={handleModelChange}
+            options={modelSelectOptions}
+          />
+        ) : (
+          <TextSetting
+            label="Model"
+            value={currentModel}
+            readOnly={!canEdit}
+            onChange={(value) => set("model", value)}
+          />
+        )}
+        {effortSelectOptions.length > 0 ? (
+          <SettingSelect
+            label="Effort"
+            value={currentEffort}
+            disabled={!canEdit}
+            onChange={(value) => set("effort", value)}
+            options={effortSelectOptions}
+          />
+        ) : (
+          <TextSetting
+            label="Effort"
+            value={currentEffort}
+            readOnly={!canEdit}
+            onChange={(value) => set("effort", value)}
+          />
+        )}
         <SwitchSetting
           label="Cost control"
           value={text("cost_control")}
@@ -240,18 +404,6 @@ export function IdentitySessionSettings({
             Instructions can still be saved separately.
           </p>
         )}
-      {owner && (
-        <OwnerSettings
-          permission={permission}
-          projectId={projectId}
-          overrides={overrides}
-          agentId={agentId}
-          onAgentChange={onAgentChange}
-          agentSelectionSupported={agentSelectionSupported}
-          onChange={onChange}
-          canEdit={canEdit}
-        />
-      )}
     </fieldset>
   );
 }
@@ -452,9 +604,15 @@ function OwnerSettings({
   function chooseAgent(next: string) {
     if (!resolved || !agentSelectionSupported) return;
     let changed = overrides;
+    const prevHarness = effectiveHarness(agentId);
     onAgentChange(next || null);
-    // A mode belongs to its agent's harness, so one the new agent doesn't offer goes.
+    // A mode, model, and effort belong to their agent's harness — clear stale
+    // values when switching to a different harness.
     const nextHarness = effectiveHarness(next || projectConfig?.agent_id || "");
+    if (nextHarness !== prevHarness) {
+      changed = withOverride(changed, "model", "");
+      changed = withOverride(changed, "effort", "");
+    }
     const offered = identityPermissionModes(nextHarness);
     const comparableMode =
       nextHarness === "codex-native" && mode === "default" ? "approve-for-me" : mode;
@@ -465,7 +623,7 @@ function OwnerSettings({
     onChange(changed);
   }
   return (
-    <div className="flex flex-col gap-3 border-t border-border/60 pt-3">
+    <div className="flex flex-col gap-3 border-b border-border/60 pb-3">
       <p className="text-muted-foreground">
         Only you can change these settings: they choose what runs as you, and where.
       </p>
@@ -495,11 +653,15 @@ function OwnerSettings({
             : "Loading session defaults and agents…"}
         </p>
       )}
-      {resolved && harness.endsWith("-native") && modes.length === 0 && (
-        <p role="alert" className="text-destructive">
-          This harness has no supported permission mode for Factory role sessions.
-        </p>
-      )}
+      {resolved &&
+        harness.endsWith("-native") &&
+        modes.length === 0 &&
+        harness !== "antigravity-native" &&
+        harness !== "pi-native" && (
+          <p role="alert" className="text-destructive">
+            This harness has no supported permission mode for Factory role sessions.
+          </p>
+        )}
       {(unsupportedMode || (resolved && needsExplicitMode(harness, ownAgent) && !mode)) && (
         <p role="alert" className="text-destructive">
           {unsupportedMode
