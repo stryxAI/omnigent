@@ -37,6 +37,7 @@ export function FactorySessionIdentity({
           <FactoryAvatar
             name={role.name}
             colorKey={role.id}
+            shape="square"
             className="size-20 shadow-sm ring-8 ring-muted/20 [&_[data-slot=avatar-fallback]]:text-2xl"
           />
           <span className="absolute -right-0.5 -bottom-0.5 grid size-7 place-items-center rounded-full border border-border/70 bg-background shadow-xs">

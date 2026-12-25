@@ -8523,6 +8523,7 @@ function ConversationRowImpl({
                 <FactoryAvatar
                   name={factoryRole.name}
                   colorKey={factoryRole.id}
+                  shape="square"
                   className="size-4"
                 />
               ) : showHarness ? (

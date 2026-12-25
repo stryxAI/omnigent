@@ -13,20 +13,24 @@ export const FactoryAvatar = forwardRef<
     name: string;
     /** What picks the color, so a renamed role keeps it; defaults to the name. */
     colorKey?: string;
+    /** `"square"` distinguishes Factory agent roles from circular human avatars. */
+    shape?: "circle" | "square";
   }
->(function FactoryAvatar({ name, colorKey, className, ...props }, ref) {
+>(function FactoryAvatar({ name, colorKey, shape = "circle", className, ...props }, ref) {
+  const radius = shape === "square" ? "rounded-[24%]" : undefined;
   return (
     // Not the shared `sm` size: its rules outrank a caller's size and initials classes.
     <Avatar
       aria-hidden
       data-testid="factory-avatar"
+      data-shape={shape}
       {...props}
       ref={ref}
       size="default"
-      className={cn("size-5 after:hidden", className)}
+      className={cn("size-5 after:hidden", radius, className)}
     >
       <AvatarFallback
-        className="text-[0.5625rem] font-semibold text-white"
+        className={cn("text-[0.5625rem] font-semibold text-white", radius)}
         style={{ backgroundColor: userColor(colorKey ?? name) }}
       >
         {userInitials(name)}

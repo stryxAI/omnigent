@@ -357,7 +357,7 @@ export function FactoryTeamEditor({
             )}
             {lead && (
               <TeamNavItem active={pane === lead.id} onClick={() => select(lead.id)}>
-                <FactoryAvatar name={lead.name} colorKey={lead.id} />
+                <FactoryAvatar name={lead.name} colorKey={lead.id} shape="square" />
                 <span className="truncate">{lead.name}</span>
               </TeamNavItem>
             )}
@@ -367,7 +367,7 @@ export function FactoryTeamEditor({
                 active={pane === identity.id}
                 onClick={() => select(identity.id)}
               >
-                <FactoryAvatar name={identity.name} colorKey={identity.id} />
+                <FactoryAvatar name={identity.name} colorKey={identity.id} shape="square" />
                 <span className="truncate">{identity.name}</span>
               </TeamNavItem>
             ))}
@@ -520,7 +520,7 @@ function RetiredNavItem({
           className="min-w-0 flex-1"
           title={identity.retired?.reason}
         >
-          <FactoryAvatar name={identity.name} colorKey={identity.id} className="opacity-60" />
+          <FactoryAvatar name={identity.name} colorKey={identity.id} shape="square" className="opacity-60" />
           <span className="truncate text-muted-foreground">{identity.name}</span>
           <span className="sr-only"> (retired)</span>
         </TeamNavItem>
@@ -872,6 +872,7 @@ function MemberHeader({
         <FactoryAvatar
           name={name}
           colorKey={colorKey}
+          shape="square"
           className="size-6 [&_[data-slot=avatar-fallback]]:text-xs"
         />
       ) : (

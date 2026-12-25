@@ -344,7 +344,7 @@ function TeamMemberRow({
   const statusId = useId();
   const name = (
     <>
-      <FactoryAvatar name={identity.name} colorKey={identity.id} />
+      <FactoryAvatar name={identity.name} colorKey={identity.id} shape="square" />
       <span className="min-w-0 flex-1 truncate">{identity.name}</span>
     </>
   );

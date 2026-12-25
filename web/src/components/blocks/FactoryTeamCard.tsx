@@ -197,6 +197,7 @@ function TeamRow({
         <FactoryAvatar
           name={identity.name}
           colorKey={identity.id}
+          shape="square"
           className={cn("size-8 [&_[data-slot=avatar-fallback]]:text-xs", retired && "opacity-50")}
         />
         {harness && (
