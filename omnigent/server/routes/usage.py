@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, Query, Request
 
 from omnigent._wrapper_labels import WRAPPER_LABEL_KEY
@@ -25,12 +28,136 @@ from omnigent.server.routes._sessions.helpers import (
     _resolve_harness_impl,
     _resolve_llm_model,
 )
-from omnigent.server.schemas import DailyCost, SessionUsage, UsageReport
+from omnigent.server.schemas import (
+    DailyCost,
+    OpenRouterCredits,
+    ProviderCreditsResponse,
+    SessionUsage,
+    UsageReport,
+)
 from omnigent.stores import ConversationStore, PermissionStore, ProjectStore
 
 # The daily rollup floor for an "all-time" sum: earlier than any real row, so
 # ``sum_daily_cost`` with this lower bound totals every recorded day.
 _EPOCH_DAY = "0000-00-00"
+
+_OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits"
+_OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key"
+_OPENROUTER_CACHE_TTL_SECONDS = 30.0
+_openrouter_cache: tuple[float, OpenRouterCredits] | None = None
+
+
+def _float_or_none(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+async def _fetch_openrouter_credits(*, refresh: bool = False) -> OpenRouterCredits | None:
+    """Fetch live OpenRouter credit balance and key spend using ``OPENROUTER_API_KEY``."""
+    global _openrouter_cache
+
+    api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    now_mono = time.monotonic()
+    if (
+        not refresh
+        and _openrouter_cache is not None
+        and now_mono - _openrouter_cache[0] < _OPENROUTER_CACHE_TTL_SECONDS
+    ):
+        return _openrouter_cache[1]
+
+    headers = {"Authorization": f"Bearer {api_key}"}
+    fetched_at = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(6.0)) as client:
+            credits_res, key_res = await asyncio.gather(
+                client.get(_OPENROUTER_CREDITS_URL, headers=headers),
+                client.get(_OPENROUTER_KEY_URL, headers=headers),
+                return_exceptions=True,
+            )
+    except Exception:
+        return OpenRouterCredits(
+            available=False,
+            error="Unable to reach OpenRouter API",
+            fetched_at=fetched_at,
+        )
+
+    if isinstance(credits_res, BaseException):
+        return OpenRouterCredits(
+            available=False,
+            error="Unable to reach OpenRouter API",
+            fetched_at=fetched_at,
+        )
+
+    if credits_res.status_code != 200:
+        return OpenRouterCredits(
+            available=False,
+            error=f"OpenRouter returned HTTP {credits_res.status_code}",
+            fetched_at=fetched_at,
+        )
+
+    try:
+        credits_payload = credits_res.json()
+        credits_data = (
+            credits_payload.get("data", credits_payload)
+            if isinstance(credits_payload, dict)
+            else {}
+        )
+        total_credits = float(credits_data.get("total_credits", 0.0) or 0.0)
+        total_usage = float(credits_data.get("total_usage", 0.0) or 0.0)
+    except (ValueError, TypeError):
+        return OpenRouterCredits(
+            available=False,
+            error="Unexpected OpenRouter credits response",
+            fetched_at=fetched_at,
+        )
+
+    key_usage_daily: float | None = None
+    key_usage_weekly: float | None = None
+    key_usage_monthly: float | None = None
+    key_limit: float | None = None
+    key_limit_remaining: float | None = None
+    is_free_tier = False
+
+    if not isinstance(key_res, BaseException) and key_res.status_code == 200:
+        try:
+            key_payload = key_res.json()
+            key_data = (
+                key_payload.get("data", key_payload)
+                if isinstance(key_payload, dict)
+                else {}
+            )
+            if isinstance(key_data, dict):
+                key_usage_daily = _float_or_none(key_data.get("usage_daily"))
+                key_usage_weekly = _float_or_none(key_data.get("usage_weekly"))
+                key_usage_monthly = _float_or_none(key_data.get("usage_monthly"))
+                key_limit = _float_or_none(key_data.get("limit"))
+                key_limit_remaining = _float_or_none(key_data.get("limit_remaining"))
+                is_free_tier = bool(key_data.get("is_free_tier", False))
+        except (ValueError, TypeError):
+            pass
+
+    result = OpenRouterCredits(
+        available=True,
+        total_credits=total_credits,
+        total_usage=total_usage,
+        remaining_credits=max(0.0, total_credits - total_usage),
+        key_usage_daily=key_usage_daily,
+        key_usage_weekly=key_usage_weekly,
+        key_usage_monthly=key_usage_monthly,
+        key_limit=key_limit,
+        key_limit_remaining=key_limit_remaining,
+        is_free_tier=is_free_tier,
+        fetched_at=fetched_at,
+    )
+    _openrouter_cache = (time.monotonic(), result)
+    return result
 
 
 def _utc_today() -> str:
@@ -451,5 +578,15 @@ def create_usage_router(
             permission_store=permission_store,
             factory_runtime=factory_runtime,
         )
+
+    @router.get("/usage/credits", response_model=ProviderCreditsResponse)
+    async def get_usage_credits(
+        request: Request,
+        refresh: bool = Query(default=False),
+    ) -> ProviderCreditsResponse:
+        """Return live provider credit balances (currently OpenRouter)."""
+        require_user(request, auth_provider)
+        openrouter = await _fetch_openrouter_credits(refresh=refresh)
+        return ProviderCreditsResponse(openrouter=openrouter)
 
     return router

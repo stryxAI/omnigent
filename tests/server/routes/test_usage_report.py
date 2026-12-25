@@ -260,3 +260,79 @@ def test_sum_daily_cost_range(db_uri: str) -> None:
     assert store.sum_daily_cost("alice", "0000-00-00") == 7.0  # all-time
     assert store.sum_daily_cost("alice", "2026-08-01") == 0.0  # nothing in range
     assert store.sum_daily_cost("nobody", "0000-00-00") == 0.0
+
+
+def test_fetch_openrouter_credits_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from omnigent.server.routes import usage as usage_mod
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(usage_mod, "_openrouter_cache", None)
+    assert asyncio.run(usage_mod._fetch_openrouter_credits()) is None
+
+
+def test_fetch_openrouter_credits_success_and_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import httpx
+    from omnigent.server.routes import usage as usage_mod
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-key")
+    monkeypatch.setattr(usage_mod, "_openrouter_cache", None)
+
+    calls: list[str] = []
+
+    class FakeClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
+            calls.append(url)
+            req = httpx.Request("GET", url)
+            if url.endswith("/credits"):
+                return httpx.Response(
+                    200,
+                    json={"data": {"total_credits": 2800.0, "total_usage": 2533.5}},
+                    request=req,
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "usage_daily": 47.7,
+                        "usage_weekly": 149.95,
+                        "usage_monthly": 149.95,
+                        "limit": None,
+                        "limit_remaining": None,
+                        "is_free_tier": False,
+                    }
+                },
+                request=req,
+            )
+
+    monkeypatch.setattr(usage_mod.httpx, "AsyncClient", FakeClient)
+
+    first = asyncio.run(usage_mod._fetch_openrouter_credits())
+    assert first is not None
+    assert first.available is True
+    assert first.total_credits == 2800.0
+    assert first.total_usage == 2533.5
+    assert first.remaining_credits == pytest.approx(266.5)
+    assert first.key_usage_daily == pytest.approx(47.7)
+    assert first.key_usage_weekly == pytest.approx(149.95)
+    assert len(calls) == 2
+
+    # Second call within TTL hits cache.
+    second = asyncio.run(usage_mod._fetch_openrouter_credits())
+    assert second == first
+    assert len(calls) == 2
+
+    # refresh=True bypasses cache.
+    third = asyncio.run(usage_mod._fetch_openrouter_credits(refresh=True))
+    assert third is not None
+    assert len(calls) == 4

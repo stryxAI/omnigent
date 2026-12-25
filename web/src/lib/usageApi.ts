@@ -44,6 +44,25 @@ interface UsageReportWire {
   sessions: SessionUsageWire[];
 }
 
+interface OpenRouterCreditsWire {
+  available: boolean;
+  error?: string | null;
+  total_credits: number;
+  total_usage: number;
+  remaining_credits: number;
+  key_usage_daily?: number | null;
+  key_usage_weekly?: number | null;
+  key_usage_monthly?: number | null;
+  key_limit?: number | null;
+  key_limit_remaining?: number | null;
+  is_free_tier?: boolean;
+  fetched_at: number;
+}
+
+interface ProviderCreditsWire {
+  openrouter?: OpenRouterCreditsWire | null;
+}
+
 // ── App types (camelCase) ───────────────────────────────────────
 
 export interface DailyCost {
@@ -83,6 +102,25 @@ export interface UsageReport {
   totalCostUsd: number;
   dailyCosts: DailyCost[];
   sessions: SessionUsage[];
+}
+
+export interface OpenRouterCredits {
+  available: boolean;
+  error: string | null;
+  totalCredits: number;
+  totalUsage: number;
+  remainingCredits: number;
+  keyUsageDaily: number | null;
+  keyUsageWeekly: number | null;
+  keyUsageMonthly: number | null;
+  keyLimit: number | null;
+  keyLimitRemaining: number | null;
+  isFreeTier: boolean;
+  fetchedAt: number;
+}
+
+export interface ProviderCredits {
+  openrouter: OpenRouterCredits | null;
 }
 
 // ── Formatting helpers ──────────────────────────────────────────
@@ -135,5 +173,31 @@ export async function fetchUsageReport(scope: UsageScope = "workspace"): Promise
       llmModel: s.llm_model ?? null,
       agentName: s.agent_name ?? null,
     })),
+  };
+}
+
+export async function fetchProviderCredits(refresh = false): Promise<ProviderCredits> {
+  const qs = refresh ? "?refresh=true" : "";
+  const res = await authenticatedFetch(`/v1/usage/credits${qs}`);
+  if (!res.ok) throw new Error(`Provider credits fetch failed: ${res.status}`);
+  const wire: ProviderCreditsWire = await res.json();
+  const or = wire.openrouter;
+  return {
+    openrouter: or
+      ? {
+          available: or.available,
+          error: or.error ?? null,
+          totalCredits: or.total_credits ?? 0,
+          totalUsage: or.total_usage ?? 0,
+          remainingCredits: or.remaining_credits ?? 0,
+          keyUsageDaily: or.key_usage_daily ?? null,
+          keyUsageWeekly: or.key_usage_weekly ?? null,
+          keyUsageMonthly: or.key_usage_monthly ?? null,
+          keyLimit: or.key_limit ?? null,
+          keyLimitRemaining: or.key_limit_remaining ?? null,
+          isFreeTier: or.is_free_tier === true,
+          fetchedAt: or.fetched_at ?? 0,
+        }
+      : null,
   };
 }

@@ -3,6 +3,7 @@ import { CalendarIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import { useOmnigentAnalytics } from "@/lib/analytics";
 import { PageScroll } from "@/components/PageScroll";
 import { CostTimelineChart } from "@/components/usage/CostTimelineChart";
+import { OpenRouterCreditsCard } from "@/components/usage/OpenRouterCreditsCard";
 import {
   sessionGroupKeys,
   USAGE_GROUP_OPTIONS,
@@ -10,7 +11,7 @@ import {
   type UsageGroupBy,
 } from "@/components/usage/UsageBreakdownCharts";
 import { UsageSessionTable } from "@/components/usage/UsageSessionTable";
-import { useUsageReport } from "@/hooks/useUsageReport";
+import { useProviderCredits, useUsageReport } from "@/hooks/useUsageReport";
 import { formatSessionCostUsd } from "@/lib/formatCost";
 import {
   formatExactTokens,
@@ -90,6 +91,7 @@ export function UsagePage() {
   const [groupBy, setGroupBy] = useState<UsageGroupBy>("project");
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const { data, isLoading, isError, refetch } = useUsageReport(scope);
+  const providerCredits = useProviderCredits();
   const { trackClick } = useOmnigentAnalytics();
 
   const [rangeKey, setRangeKey] = useState<RangeKey>("30d");
@@ -250,6 +252,14 @@ export function UsagePage() {
               className="rounded-md border border-border bg-background px-2 py-1 text-sm"
             />
           </div>
+        )}
+
+        {providerCredits.data?.openrouter && (
+          <OpenRouterCreditsCard
+            credits={providerCredits.data.openrouter}
+            isRefreshing={providerCredits.isRefreshing}
+            onRefresh={() => void providerCredits.refresh()}
+          />
         )}
 
         {isLoading && (

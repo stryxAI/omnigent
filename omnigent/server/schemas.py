@@ -4560,6 +4560,29 @@ class UsageReport(BaseModel):
     sessions: list[SessionUsage] = Field(default_factory=list)
 
 
+class OpenRouterCredits(BaseModel):
+    """Live credit balance and key spend from the OpenRouter API."""
+
+    available: bool = True
+    error: str | None = None
+    total_credits: float = 0.0
+    total_usage: float = 0.0
+    remaining_credits: float = 0.0
+    key_usage_daily: float | None = None
+    key_usage_weekly: float | None = None
+    key_usage_monthly: float | None = None
+    key_limit: float | None = None
+    key_limit_remaining: float | None = None
+    is_free_tier: bool = False
+    fetched_at: float = 0.0
+
+
+class ProviderCreditsResponse(BaseModel):
+    """Live provider credit balances exposed to the Usage page."""
+
+    openrouter: OpenRouterCredits | None = None
+
+
 # ── Permissions ────────────────────────────────────────────────────
 
 
