@@ -2397,6 +2397,17 @@ class KubernetesSandboxLauncher(SandboxHostLauncher):
         """Delete a sandbox Job, token Secret, and its persistent HOME PVC."""
         self._delete_compute(sandbox_id, delete_pvc=True)
 
+    def stop(self, sandbox_id: str) -> None:
+        """
+        Stop a Kubernetes sandbox's compute while preserving its persistent HOME PVC.
+
+        Deletes the Job (cascading to its Pod) and launch-token Secret so idle or
+        archived sandboxes consume zero CPU/RAM, while keeping the HOME PVC intact
+        for a later :meth:`resume`. Idempotent when already stopped.
+        """
+        click.echo(f"▸ Stopping Kubernetes sandbox '{sandbox_id}' (preserving HOME PVC)")
+        self._delete_compute(sandbox_id, delete_pvc=False)
+
     def resume(self, sandbox_id: str) -> None:
         """
         Prepare a dormant Kubernetes sandbox for recreation in place.
