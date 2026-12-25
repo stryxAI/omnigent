@@ -1535,14 +1535,14 @@ export async function createSideChat(
   settings?: SideChatModelSettings,
   options: { upToResponseId?: string } = {},
 ): Promise<{ childSessionId: string }> {
-  let source = await getSession(sourceId);
+  let source = await getSessionLiveness(sourceId);
   if (
     source.runnerOnline === false &&
     source.hostId != null &&
     (source.hostOnline !== false || source.hostResumable)
   ) {
     await retrySession(sourceId);
-    source = await getSession(sourceId);
+    source = await getSessionLiveness(sourceId);
   }
   const { runnerId } = source;
   const canUseRunner =
@@ -1832,6 +1832,21 @@ export async function bindOnlyOnlineRunner(sessionId: string): Promise<Session |
 export async function getSession(sessionId: string): Promise<Session> {
   const readMarker = muteReadMarker();
   const res = await authenticatedFetch(`/v1/sessions/${encodeURIComponent(sessionId)}`);
+  return reconcileMuteLabel(
+    sessionFromWire(await readJsonOrThrow<SessionResponseWire>(res)),
+    readMarker,
+  );
+}
+
+/**
+ * Lightweight session read carrying runner/host liveness without loading the
+ * full transcript (`items`) or recomputing subtree usage/costs.
+ */
+async function getSessionLiveness(sessionId: string): Promise<Session> {
+  const readMarker = muteReadMarker();
+  const res = await authenticatedFetch(
+    `/v1/sessions/${encodeURIComponent(sessionId)}?include_items=false&include_usage=false&include_liveness=true`,
+  );
   return reconcileMuteLabel(
     sessionFromWire(await readJsonOrThrow<SessionResponseWire>(res)),
     readMarker,

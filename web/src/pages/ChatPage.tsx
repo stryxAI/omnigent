@@ -46,6 +46,7 @@ import {
 } from "@/components/KeyboardShortcut";
 import { useLocation, useNavigate, useParams, useRebasePath } from "@/lib/routing";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   ChatComposer,
   type ComposerKeyIntent,
@@ -2721,6 +2722,48 @@ function ComposerImpl(
   const [commandError, setCommandError] = useState<string | null>(null);
   useDismissOnEscape(commandError !== null, () => setCommandError(null));
   const pendingSideChatSessionsRef = useRef(new Set<string>());
+  const [startingSideChatSessionIds, setStartingSideChatSessionIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const nativeSideChatTimersRef = useRef(new Map<string, number>());
+  const markSideChatStarting = useCallback((sourceId: string) => {
+    pendingSideChatSessionsRef.current.add(sourceId);
+    setStartingSideChatSessionIds((prev) => {
+      if (prev.has(sourceId)) return prev;
+      const next = new Set(prev);
+      next.add(sourceId);
+      return next;
+    });
+  }, []);
+  const clearSideChatStarting = useCallback((sourceId: string) => {
+    pendingSideChatSessionsRef.current.delete(sourceId);
+    const timer = nativeSideChatTimersRef.current.get(sourceId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      nativeSideChatTimersRef.current.delete(sourceId);
+    }
+    setStartingSideChatSessionIds((prev) => {
+      if (!prev.has(sourceId)) return prev;
+      const next = new Set(prev);
+      next.delete(sourceId);
+      return next;
+    });
+  }, []);
+  const sideChatToOpen = useChatStore((s) => s.sideChatToOpen);
+  useEffect(() => {
+    if (!sideChatToOpen) return;
+    const sourceId = sideChatToOpen.sourceId ?? useChatStore.getState().conversationId;
+    if (sourceId && nativeSideChatTimersRef.current.has(sourceId)) {
+      clearSideChatStarting(sourceId);
+    }
+  }, [sideChatToOpen, clearSideChatStarting]);
+  useEffect(
+    () => () => {
+      for (const timer of nativeSideChatTimersRef.current.values()) window.clearTimeout(timer);
+      nativeSideChatTimersRef.current.clear();
+    },
+    [],
+  );
   const [planModeBusy, setPlanModeBusy] = useState(false);
   const [goalDialogOpen, setGoalDialogOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
@@ -4734,8 +4777,13 @@ function ComposerImpl(
       !usesNativeSideChatFork(sessionHarness) &&
       !sendsAsMessage &&
       (skill === null || skill.command === parts[0]);
+    const opensNativeSideChat =
+      cmd === "/side" &&
+      usesNativeSideChatFork(sessionHarness) &&
+      !sendsAsMessage &&
+      trimmed !== "/side";
     if (
-      opensGenericSideChat &&
+      (opensGenericSideChat || opensNativeSideChat) &&
       pendingSideChatSessionsRef.current.has(useChatStore.getState().conversationId ?? "")
     )
       return;
@@ -4762,7 +4810,7 @@ function ComposerImpl(
     const openGenericSideChat = (question: string) => {
       const sourceId = useChatStore.getState().conversationId;
       if (sourceId === null || pendingSideChatSessionsRef.current.has(sourceId)) return;
-      pendingSideChatSessionsRef.current.add(sourceId);
+      markSideChatStarting(sourceId);
       const submitted = fullText;
       setCommandError(null);
       createSideChat(sourceId)
@@ -4781,7 +4829,7 @@ function ComposerImpl(
           () => toast.error("Couldn't start a side chat for this session."),
         )
         .finally(() => {
-          pendingSideChatSessionsRef.current.delete(sourceId);
+          clearSideChatStarting(sourceId);
         });
     };
 
@@ -4891,9 +4939,17 @@ function ComposerImpl(
       }
     }
 
-    // A menu-chosen command only runs as a command; an unhandled one must not
+    // Menu-chosen command only runs as a command; an unhandled one must not
     // reach the agent as an ordinary message.
     if (command !== undefined) return;
+    if (opensNativeSideChat) {
+      const sourceId = useChatStore.getState().conversationId;
+      if (sourceId !== null) {
+        markSideChatStarting(sourceId);
+        const timer = window.setTimeout(() => clearSideChatStarting(sourceId), 8_000);
+        nativeSideChatTimersRef.current.set(sourceId, timer);
+      }
+    }
     setCommandError(null);
     // Each "@" token becomes its marker where it sits in the sentence: files as
     // the harness's "[Attached: <path>]" wording (the vendor reads the on-disk
@@ -5477,6 +5533,7 @@ function ComposerImpl(
           hasMentions ||
           attachmentError !== null ||
           commandError !== null ||
+          (composerSessionId !== null && startingSideChatSessionIds.has(composerSessionId)) ||
           Boolean(btwSidechat)
         }
         keyboard={{ submitWithModEnter, preventsKeyboardSubmit }}
@@ -5731,6 +5788,17 @@ function ComposerImpl(
               {commandError !== null && (
                 <ComposerFeedbackRow data-escape-owner="">{commandError}</ComposerFeedbackRow>
               )}
+              {composerSessionId !== null && startingSideChatSessionIds.has(composerSessionId) && (
+                <ComposerFeedbackRow>
+                  <span
+                    className="inline-flex items-center gap-1.5"
+                    data-testid="starting-side-chat-feedback"
+                  >
+                    <Spinner className="size-3 shrink-0" aria-hidden="true" />
+                    Starting side chat…
+                  </span>
+                </ComposerFeedbackRow>
+              )}
             </>
           ),
         }}
@@ -5861,12 +5929,17 @@ function ComposerImpl(
                             isReadOnly ||
                             sendBlockedOffline ||
                             sendDisabledReason !== null ||
-                            hasPendingElicitation
+                            hasPendingElicitation ||
+                            (composerSessionId !== null &&
+                              startingSideChatSessionIds.has(composerSessionId))
                       }
                       title={
                         showInterruptButton
                           ? undefined
-                          : (sendDisabledReason ?? sendBlockedReason ?? undefined)
+                          : composerSessionId !== null &&
+                              startingSideChatSessionIds.has(composerSessionId)
+                            ? "Starting side chat…"
+                            : (sendDisabledReason ?? sendBlockedReason ?? undefined)
                       }
                       label={showInterruptButton ? "Interrupt" : "Send"}
                     />
