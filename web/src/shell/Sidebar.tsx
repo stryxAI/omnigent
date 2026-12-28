@@ -44,6 +44,7 @@ import { useNestedAgentsPlacement } from "@/lib/nestedAgentsPlacementPreferences
 import { FactoryAvatar } from "@/projectHome/FactoryAvatar";
 import { apiRoleId } from "@/projectHome/factoryTicketLabels";
 import { StryxOwlIcon } from "@/components/icons/StryxOwlIcon";
+import { useStryxGitAccess } from "@/lib/stryxGitApi";
 import {
   canEditBoard,
   canManageShares,
@@ -792,6 +793,7 @@ function useActiveNavItem(): {
   isWorkflowsPage: boolean;
   isSpacePage: boolean;
   isUsagePage: boolean;
+  isGitCiPage: boolean;
   activeExtensionPageId: string | null;
   newSessionProjectName: string | null;
   projectHomeName: string | null;
@@ -819,6 +821,7 @@ function useActiveNavItem(): {
   // /space (list), /space/new and /space/:spaceId.
   const isSpacePage = !isExtensionRoute && (leaf === "space" || segments.at(-2) === "space");
   const isUsagePage = !isExtensionRoute && leaf === "usage";
+  const isGitCiPage = !isExtensionRoute && leaf === "git-ci";
   // The Main page isn't New session, though it has no conversation id either.
   const isMainSessionPage = location.pathname === rebasePath("/main");
   const activeExtensionPageId =
@@ -839,6 +842,7 @@ function useActiveNavItem(): {
     !isWorkflowsPage &&
     !isSpacePage &&
     !isUsagePage &&
+    !isGitCiPage &&
     !isMainSessionPage &&
     !isExtensionRoute;
   const searchParams = new URLSearchParams(location.search);
@@ -858,6 +862,7 @@ function useActiveNavItem(): {
     isWorkflowsPage,
     isSpacePage,
     isUsagePage,
+    isGitCiPage,
     activeExtensionPageId,
     newSessionProjectName,
     projectHomeName,
@@ -1064,6 +1069,7 @@ function SidebarImpl({
   const navDestinations = useSidebarNavDestinations();
   useSidebarNavCommands(navDestinations);
   const usagePageEnabled = navDestinations.usage.enabled;
+  const stryxGitEnabled = useStryxGitAccess();
   const workflowsPageEnabled = isFeatureEnabled(serverInfo, "workflows");
   const canvasEnabled = navDestinations.canvas.enabled;
   const [selectionMode, setSelectionMode] = useState(false);
@@ -1322,6 +1328,7 @@ function SidebarImpl({
     isWorkflowsPage,
     isSpacePage,
     isUsagePage,
+    isGitCiPage,
     activeExtensionPageId,
     newSessionProjectName,
     projectHomeName,
@@ -1464,6 +1471,9 @@ function SidebarImpl({
     ...extensionNavEntries.map(({ id, label, icon, to }) => ({ id, label, icon, to })),
     ...(usagePageEnabled
       ? [{ id: "usage", label: "Usage", icon: WalletIcon, to: navDestinations.usage.to }]
+      : []),
+    ...(stryxGitEnabled
+      ? [{ id: "git-ci", label: "Git & CI", icon: GitBranchIcon, to: "/git-ci" }]
       : []),
   ].map((item) => ({ onClick: onNavClick, ...item }));
 
@@ -2233,6 +2243,37 @@ function SidebarImpl({
                           )}
                         />
                         Usage
+                      </Link>
+                    </Button>
+                  </PromotedNavItemMenu>
+                )}
+                {stryxGitEnabled && isNavItemShown("git-ci") && (
+                  <PromotedNavItemMenu id="git-ci" to="/git-ci">
+                    <Button
+                      asChild
+                      variant="ghost"
+                      className={cn(
+                        SIDEBAR_ROW,
+                        "w-full justify-start border-0 font-normal mobile-touch-target",
+                        SIDEBAR_HOVER_HIGHLIGHT,
+                        isGitCiPage && SIDEBAR_ACTIVE_HIGHLIGHT,
+                      )}
+                      data-testid="git-ci-nav"
+                    >
+                      <Link
+                        to="/git-ci"
+                        onClick={onNavClick}
+                        componentId="sidebar.git_ci"
+                      >
+                        <GitBranchIcon
+                          className={cn(
+                            "ui-icon",
+                            isGitCiPage
+                              ? "text-[var(--sidebar-active-foreground)]"
+                              : "text-muted-foreground",
+                          )}
+                        />
+                        Git &amp; CI
                       </Link>
                     </Button>
                   </PromotedNavItemMenu>

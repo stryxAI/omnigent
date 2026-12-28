@@ -1,0 +1,252 @@
+"""Proxy routes for Stryx Git & K3s/KVM CI (``/v1/stryx-git/*``).
+
+Access is gated by ``STRYX_GIT_UI_ALLOWED_USERS`` (comma-separated emails,
+defaulting to ``henri@stryx.ai`` while iterating on the UI; set ``*`` to open
+to all authenticated workspace members).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel
+
+from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.server.auth import AuthProvider
+from omnigent.server.routes._auth_helpers import require_user
+
+DEFAULT_ALLOWED_USERS = "henri@stryx.ai"
+DEFAULT_GIT_URL = "http://stryx-git:8790"
+DEFAULT_SECRETS_PATH = "/etc/stryx-git/secrets.json"
+
+
+def _allowed_users() -> set[str]:
+    raw = os.environ.get("STRYX_GIT_UI_ALLOWED_USERS", DEFAULT_ALLOWED_USERS)
+    return {item.strip().lower() for item in raw.split(",") if item.strip()}
+
+
+def _is_user_allowed(user_id: str | None) -> bool:
+    if not user_id:
+        return False
+    allowed = _allowed_users()
+    if "*" in allowed:
+        return True
+    return user_id.strip().lower() in allowed
+
+
+def _load_internal_secret() -> str:
+    env_sec = os.environ.get("STRYX_GIT_INTERNAL_SECRET", "").strip()
+    if env_sec:
+        return env_sec
+    secrets_path = Path(os.environ.get("STRYX_GIT_SECRETS_PATH", DEFAULT_SECRETS_PATH))
+    if secrets_path.is_file():
+        try:
+            data = json.loads(secrets_path.read_text(encoding="utf-8"))
+            return str(data.get("internal_secret") or "").strip()
+        except Exception:
+            return ""
+    return ""
+
+
+def _git_base_url() -> str:
+    return os.environ.get("STRYX_GIT_INTERNAL_URL", DEFAULT_GIT_URL).strip().rstrip("/")
+
+
+class CreateRepoBody(BaseModel):
+    name: str
+    project_id: str | None = None
+    default_branch: str = "main"
+    protected_branches: str = "main"
+
+
+class TriggerRunBody(BaseModel):
+    branch: str
+    jobs: list[str] | None = None
+    all_jobs: bool = False
+
+
+class MergeBranchBody(BaseModel):
+    branch: str
+    delete_branch: bool = False
+
+
+class ApproveBranchBody(BaseModel):
+    branch: str
+
+
+class CreateTokenBody(BaseModel):
+    label: str = "laptop"
+
+
+def create_stryx_git_router(
+    *,
+    auth_provider: AuthProvider | None = None,
+) -> APIRouter:
+    """Create the Stryx Git & CI proxy router (mounted under ``/v1``)."""
+    router = APIRouter(prefix="/stryx-git")
+
+    def _require_allowed(request: Request) -> str:
+        user_id = require_user(request, auth_provider)
+        if not user_id:
+            raise OmnigentError("Authentication required", code=ErrorCode.UNAUTHORIZED)
+        if not _is_user_allowed(user_id):
+            raise OmnigentError("Stryx Git & CI preview is restricted", code=ErrorCode.FORBIDDEN)
+        return user_id
+
+    async def _proxy(
+        method: str,
+        path: str,
+        *,
+        user_id: str,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+        timeout: float = 30.0,
+        expect_text: bool = False,
+    ) -> Any:
+        secret = _load_internal_secret()
+        if not secret:
+            raise HTTPException(status_code=503, detail="stryx-git internal secret not configured")
+        headers = {
+            "X-Stryx-Internal-Secret": secret,
+            "X-Stryx-User": user_id,
+        }
+        url = f"{_git_base_url()}{path}"
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"stryx-git unreachable: {exc}") from exc
+
+        if resp.status_code >= 400:
+            try:
+                err_data = resp.json()
+                detail = err_data.get("detail", err_data)
+            except Exception:
+                detail = resp.text or resp.reason_phrase
+            raise HTTPException(status_code=resp.status_code, detail=detail)
+
+        if expect_text:
+            return Response(content=resp.text, media_type="text/plain; charset=utf-8")
+        return resp.json()
+
+    @router.get("/access")
+    async def check_access(request: Request) -> dict[str, Any]:
+        try:
+            user_id = require_user(request, auth_provider)
+        except Exception:
+            return {"enabled": False}
+        enabled = _is_user_allowed(user_id) and bool(_load_internal_secret())
+        return {"enabled": enabled}
+
+    @router.get("/repos")
+    async def list_repos(request: Request) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "GET",
+            "/v1/repos",
+            user_id=user_id,
+            params={"include_branches": "true"},
+            timeout=20.0,
+        )
+
+    @router.post("/repos", status_code=201)
+    async def create_repo(request: Request, body: CreateRepoBody) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            "/v1/repos",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.get("/runs")
+    async def list_runs(
+        request: Request,
+        repo: str | None = None,
+        branch: str | None = None,
+        limit: int = 30,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"limit": limit}
+        if repo:
+            params["repo"] = repo
+        if branch:
+            params["branch"] = branch
+        return await _proxy("GET", "/v1/runs", user_id=user_id, params=params)
+
+    @router.get("/runs/{run_id}")
+    async def get_run(request: Request, run_id: int) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy("GET", f"/v1/runs/{run_id}", user_id=user_id)
+
+    @router.get("/runs/{run_id}/logs")
+    async def get_run_logs(request: Request, run_id: int, job: str | None = None) -> Response:
+        user_id = _require_allowed(request)
+        params = {"job": job} if job else None
+        return await _proxy(
+            "GET",
+            f"/v1/runs/{run_id}/logs",
+            user_id=user_id,
+            params=params,
+            expect_text=True,
+        )
+
+    @router.post("/repos/{repo}/run")
+    async def trigger_run(request: Request, repo: str, body: TriggerRunBody) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/run",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.post("/repos/{repo}/approve")
+    async def approve_branch(request: Request, repo: str, body: ApproveBranchBody) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/approve",
+            user_id=user_id,
+            json_body=body.model_dump(),
+        )
+
+    @router.post("/repos/{repo}/merge")
+    async def merge_branch(request: Request, repo: str, body: MergeBranchBody) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/merge",
+            user_id=user_id,
+            json_body=body.model_dump(),
+            timeout=1800.0,
+        )
+
+    @router.get("/tokens")
+    async def list_tokens(request: Request) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy("GET", "/v1/tokens", user_id=user_id)
+
+    @router.post("/tokens", status_code=201)
+    async def create_token(request: Request, body: CreateTokenBody) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy("POST", "/v1/tokens", user_id=user_id, json_body=body.model_dump())
+
+    @router.delete("/tokens/{pat_id}")
+    async def revoke_token(request: Request, pat_id: str) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy("DELETE", f"/v1/tokens/{quote(pat_id, safe='')}", user_id=user_id)
+
+    return router

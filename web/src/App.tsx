@@ -117,6 +117,10 @@ const UsagePage = withPageView(
   "usage",
   withPaneLoading(lazy(() => import("@/pages/UsagePage").then((m) => ({ default: m.UsagePage })))),
 );
+const GitCiPage = withPageView(
+  "git_ci",
+  withPaneLoading(lazy(() => import("@/pages/GitCiPage").then((m) => ({ default: m.GitCiPage })))),
+);
 const TaskDetailPage = withPageView(
   "tasks.detail",
   withPaneLoading(
@@ -447,6 +451,7 @@ function AppRoutes({ basename }: AppProps) {
               </FeatureGatedPage>
             }
           />
+          <Route path={`${prefix}/git-ci`} element={<GitCiPage />} />
           {/* Settings renders into the chat outlet so the conversations
               sidebar stays put — entering settings only swaps the card's
               content (the section nav) and the main area. The active section
