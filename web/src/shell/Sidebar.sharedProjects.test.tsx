@@ -929,8 +929,8 @@ it.each(
         });
         expect(link.classList.contains("pl-8")).toBe(ordinaryLink.classList.contains("pl-8"));
         expect(link.classList.contains("pl-8")).toBe(otherProjectLink.classList.contains("pl-8"));
-        expect(row.parentElement!.classList.contains("pl-6")).toBe(showHarness);
-        expect(otherProjectLink.closest("ul")).toHaveClass("pl-6");
+        expect(row.parentElement).not.toHaveClass("pl-6");
+        expect(otherProjectLink.closest("ul")).not.toHaveClass("pl-6");
         expect(link).toHaveClass("px-2");
         expect(ordinaryLink).toHaveClass("px-2");
         const avatar = within(link).getByTestId("factory-avatar");
@@ -949,7 +949,8 @@ it.each(
             within(ordinaryLink).getByTestId("session-row-harness").parentElement!.className,
           );
         } else {
-          expect(ordinaryLink).toHaveClass("flex-col", "justify-center");
+          // Stryx OS shows the creator avatar in flow on ordinary rows too.
+          expect(ordinaryLink).toHaveClass("items-center");
         }
       } else {
         expect(within(link).getByTestId("factory-avatar")).toBeVisible();

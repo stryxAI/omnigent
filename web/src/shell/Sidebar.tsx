@@ -2693,7 +2693,6 @@ function ProjectFolder({
       settings?.enabled === true ||
       !!roster?.data.length ||
       mergedRows.some(isFactoryRoleSession));
-  const showHarness = useContext(SidebarShowContext).includes("harness");
   const enclosingFolder = useMemo(
     () => ({
       id: projectId,
@@ -2878,7 +2877,7 @@ function ProjectFolder({
               </span>
             )
           }
-          indentRows={!factoryFolder || showHarness}
+          indentRows
           headerAction={
             placeholder ? undefined : (
               <ProjectFolderActions
@@ -3161,7 +3160,7 @@ function ProjectShowMoreRow({
   alignTitleWithFamilies?: boolean;
 }) {
   return (
-    <div className="pl-6">
+    <div className={cn(!alignTitleWithFamilies && "pl-6")}>
       {/* aria-disabled, not disabled, so keyboard focus survives a page load. */}
       <button
         type="button"
@@ -6625,7 +6624,10 @@ function ConversationSection({
             )
           ) : rowsScroller ? (
             // Padding, not the list's own, since windowed rows are absolutely placed.
-            <div className={cn(indentRows && "pl-6")}>
+            // In inline-family mode every row already reserves `pl-8` (32px), aligning
+            // its leading avatar directly under the folder name; only add `pl-6` in
+            // title-menu (`headsOnly`) mode where rows carry `px-2` (8px) instead.
+            <div className={cn(indentRows && headsOnly && "pl-6")}>
               <VirtualSessionRows
                 items={visibleFamilyRows}
                 scrollElementRef={rowsScroller}
@@ -6634,8 +6636,9 @@ function ConversationSection({
               />
             </div>
           ) : (
-            // Indent project chats a step under the project-folder name above.
-            <ul ref={listRef} className={cn("flex flex-col gap-px", indentRows && "pl-6")}>
+            // Align project chats consistently under the folder name across all
+            // project types (regular, shared, and factory).
+            <ul ref={listRef} className={cn("flex flex-col gap-px", indentRows && headsOnly && "pl-6")}>
               {visibleFamilyRows.map((conv) => renderRow(conv))}
             </ul>
           )}
@@ -8172,8 +8175,7 @@ function ConversationRowImpl({
       : null);
   const showRowIcon =
     showHarness || !!factoryRole || (!isProvisionalRow && isRealOwner(conversation.owner));
-  const iconInGutter =
-    !!factoryRole && enclosingFolder !== null && !enclosingFolder.factory && !showHarness;
+  const iconInGutter = false;
   const iconInFlow = showRowIcon && !iconInGutter;
   const inOwnProjectFolder =
     enclosingFolder !== null && sessionBelongsToProject(conversation, enclosingFolder, viewerId);
