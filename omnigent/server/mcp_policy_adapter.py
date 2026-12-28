@@ -280,6 +280,7 @@ class McpPolicyAdapter:
                 "identity_update",
                 "identity_session",
                 "artifact_save",
+                "file_attach_from_session",
                 "link_save",
                 "link_update",
                 "file_comments",

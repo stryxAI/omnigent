@@ -10310,20 +10310,30 @@ async def _execute_file_tool(
         factory_upload = any(key in args for key in ("factory_project_id", "factory_ticket_id"))
         if not factory_upload and agent_spec is not None and not agent_spec.tool_groups.files:
             return "Error: A Factory destination is required; session uploads are disabled"
+        factory_folder: str | None = None
         if factory_upload:
-            if not all(args.get(key) for key in ("factory_project_id", "factory_ticket_id")):
-                return "Error: factory_project_id and factory_ticket_id must be provided together"
+            if not args.get("factory_project_id"):
+                return "Error: factory_project_id is required for Factory uploads"
             if agent_spec is None or not any(
                 server.name == FACTORY_MCP_SERVICE and server.transport == "registry"
                 for server in agent_spec.mcp_servers
             ):
-                return "Error: Factory ticket images require this session's Factory tool selection"
+                return "Error: Factory uploads require this session's Factory tool selection"
             try:
                 project = _route_identifier(args["factory_project_id"], "Project")
-                ticket = _route_identifier(args["factory_ticket_id"], "Ticket")
+                ticket = (
+                    _route_identifier(args["factory_ticket_id"], "Ticket")
+                    if args.get("factory_ticket_id")
+                    else None
+                )
             except ValueError as exc:
                 return f"Error: {exc}"
-            files_path = f"/v1/projects/{project}/tickets/{ticket}/attachments/images/v1"
+            if ticket:
+                files_path = f"/v1/projects/{project}/tickets/{ticket}/attachments"
+            else:
+                files_path = f"/v1/projects/{project}/files"
+            if isinstance(args.get("folder"), str) and args["folder"].strip():
+                factory_folder = args["folder"].strip()
         path = args.get("path")
         if not isinstance(path, str) or not path:
             return "Error: sys_files_upload failed: empty path"
@@ -10348,12 +10358,13 @@ async def _execute_file_tool(
                 content = f.read(MAX_IMAGE_UPLOAD_BYTES + 1) if factory_upload else f.read()
             if factory_upload and len(content) > MAX_IMAGE_UPLOAD_BYTES:
                 return (
-                    f"Error: Image exceeds the {MAX_IMAGE_UPLOAD_BYTES // (1024 * 1024)} MB limit"
+                    f"Error: File exceeds the {MAX_IMAGE_UPLOAD_BYTES // (1024 * 1024)} MB limit"
                 )
+            form_data = {"folder": factory_folder} if factory_upload and factory_folder else None
             resp = await server_client.post(
                 files_path,
                 files={"file": (filename, content)},
-                data={"image_only": "true"} if factory_upload else None,
+                data=form_data,
                 headers={ORCHESTRATION_SOURCE_HEADER: conversation_id} if factory_upload else None,
                 timeout=60.0,
             )
@@ -10362,11 +10373,14 @@ async def _execute_file_tool(
                 if factory_upload:
                     label = re.sub(r"[\\\[\]\r\n]", " ", data["filename"])
                     label = re.sub(r"([`*_<>~|#&])", r"\\\1", label).strip() or "Attachment"
+                    is_img = str(data.get("content_type") or "").startswith("image/")
+                    md = f"![{label}]({data['url']})" if is_img else f"[{label}]({data['url']})"
                     return json.dumps(
                         {
                             "file_id": data["id"],
                             "url": data["url"],
-                            "markdown": f"![{label}]({data['url']})",
+                            "content_type": data.get("content_type"),
+                            "markdown": md,
                         }
                     )
                 return json.dumps({"file_id": data.get("id"), "filename": filename})

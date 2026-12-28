@@ -314,6 +314,65 @@ def save_file(
     )
 
 
+def attach_session_file(
+    factory: FactoryRuntime,
+    caller: FactoryCaller,
+    file_id: str,
+    *,
+    session_id: str | None = None,
+    filename: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    ticket_id: str | None = None,
+    folder: str | None = None,
+    replace_id: str | None = None,
+) -> dict[str, Any]:
+    """Copy a file uploaded to a conversation (e.g. a PDF or image) into Factory project files,
+    and optionally attach it to a ticket as an output.
+
+    The caller must have Editor access on the project and at least Read access on the
+    source conversation.
+    """
+    require_level(caller, LEVEL_EDIT)
+    file_store, artifact_store = _stores(factory)
+    source_session_id = (session_id or caller.source_session_id or "").strip()
+    if not source_session_id:
+        raise _invalid("A source session_id is required")
+
+    if source_session_id != caller.source_session_id:
+        if factory._sessions is not None:
+            source_conv = factory._sessions.get_conversation(source_session_id)
+            if source_conv is None:
+                raise OmnigentError("Source session not found", code=ErrorCode.NOT_FOUND)
+        if factory.authenticated:
+            if factory.permission_store is None:
+                raise OmnigentError("Cannot verify source session access", code=ErrorCode.FORBIDDEN)
+            level = factory.permission_store.get_permission_level(caller.user_id, source_session_id)
+            if level is None or level < LEVEL_READ:
+                raise OmnigentError("Source session not found", code=ErrorCode.NOT_FOUND)
+
+    stored = file_store.get(file_id, session_id=source_session_id)
+    if stored is None:
+        raise OmnigentError("Session file not found", code=ErrorCode.NOT_FOUND)
+
+    blob_key = stored.blob_key or stored.id
+    content = artifact_store.get(blob_key)
+    if content is None:
+        raise OmnigentError("Session file content not found", code=ErrorCode.NOT_FOUND)
+
+    target_name = (filename or stored.filename or "file").strip() or "file"
+    return save_file(
+        factory,
+        caller,
+        Upload(target_name, stored.content_type, content),
+        title=title,
+        description=description,
+        ticket_id=ticket_id,
+        folder=folder,
+        replace_id=replace_id,
+    )
+
+
 def content_file(factory: FactoryRuntime, caller: FactoryCaller, file_id: str) -> StoredFile:
     """The existing file an Editor may replace, without reading its bytes."""
     require_level(caller, LEVEL_EDIT)

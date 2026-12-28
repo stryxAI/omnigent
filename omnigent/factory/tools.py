@@ -253,6 +253,44 @@ class _ArtifactSave(_Arguments):
     )
 
 
+class _FileAttachFromSession(_Arguments):
+    file_id: str = Field(
+        min_length=1,
+        max_length=_ID_MAX_CHARS,
+        description="The file_id of an attachment uploaded to a conversation.",
+    )
+    session_id: str | None = Field(
+        default=None,
+        max_length=_ID_MAX_CHARS,
+        description=(
+            "Conversation ID that owns the file; omit to use the current conversation. "
+            "Requires read access on that conversation."
+        ),
+    )
+    ticket_id: str | None = Field(
+        default=None,
+        max_length=_ID_MAX_CHARS,
+        description="A ticket to attach the file to as an output.",
+    )
+    folder: str | None = Field(
+        default=None,
+        max_length=file_folders.FOLDER_PATH_MAX_CHARS,
+        description='A project folder to store the file in, such as "plaquettes"; omit for top level.',
+    )
+    filename: str | None = Field(
+        default=None,
+        max_length=files.FILENAME_MAX_CHARS,
+        description="Optional override filename; defaults to the original attachment filename.",
+    )
+    title: str | None = Field(default=None, max_length=files.TITLE_MAX_CHARS)
+    description: str | None = Field(default=None, max_length=files.DESCRIPTION_MAX_CHARS)
+    replace_id: str | None = Field(
+        default=None,
+        max_length=_ID_MAX_CHARS,
+        description="An existing project artifact to replace, keeping its id and URL.",
+    )
+
+
 class _ArtifactList(_Arguments):
     ticket_id: str | None = Field(
         default=None,
@@ -717,6 +755,25 @@ async def _artifact_save(call: _Call, arguments: BaseModel) -> dict[str, Any]:
     return {key: saved[key] for key in kept}
 
 
+async def _file_attach_from_session(call: _Call, arguments: BaseModel) -> dict[str, Any]:
+    assert isinstance(arguments, _FileAttachFromSession)
+    saved = await to_thread_joined(
+        files.attach_session_file,
+        call.factory,
+        call.caller,
+        arguments.file_id,
+        session_id=arguments.session_id,
+        filename=arguments.filename,
+        title=arguments.title,
+        description=arguments.description,
+        ticket_id=arguments.ticket_id,
+        folder=arguments.folder,
+        replace_id=arguments.replace_id,
+    )
+    kept = ("id", "filename", "content_type", "bytes", "ticket_id", "folder", "url")
+    return {key: saved[key] for key in kept}
+
+
 async def _artifact_list(call: _Call, arguments: BaseModel) -> _ToolText:
     assert isinstance(arguments, _ArtifactList)
     filters = arguments.model_dump(include={"kind", "since", "after", "limit"})
@@ -986,6 +1043,16 @@ TOOLS: tuple[_Tool, ...] = (
         f"{MAX_TEXT_UPLOAD_BYTES // (1024 * 1024)} MB; returns the file's id." + _SCOPE,
         _ArtifactSave,
         _artifact_save,
+    ),
+    _Tool(
+        "file_attach_from_session",
+        "Promote a binary or text file already uploaded to a conversation (such as a PDF, "
+        "image, or document) into the project's persistent files (Editor) and optionally "
+        "attach it to a ticket as an output via ticket_id (and/or store it in a folder). "
+        "Omit session_id for files in this conversation, or pass another conversation's "
+        "session_id you can read. Returns the new project file's id, url, and metadata." + _SCOPE,
+        _FileAttachFromSession,
+        _file_attach_from_session,
     ),
     _Tool(
         "artifact_list",
