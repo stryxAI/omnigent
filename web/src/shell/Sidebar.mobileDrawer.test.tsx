@@ -141,6 +141,46 @@ describe("mobile sidebar drawer", () => {
       expect(button).not.toHaveClass("sidebar-glass-chip");
     }
   });
+
+  it("scrolls primary nav items inside the mobile drawer list while keeping desktop pinned", () => {
+    const originalMatchMedia = window.matchMedia;
+    const mockViewport = (mobile: boolean) => {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches: mobile && query.includes("max-width"),
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      });
+    };
+    try {
+      mockViewport(true);
+      renderSidebar();
+      expect(screen.getByRole("navigation")).toContainElement(
+        screen.getByTestId("sidebar-primary-nav"),
+      );
+      cleanup();
+
+      mockViewport(false);
+      renderSidebar();
+      expect(screen.getByRole("navigation")).not.toContainElement(
+        screen.getByTestId("sidebar-primary-nav"),
+      );
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });
 
 /**

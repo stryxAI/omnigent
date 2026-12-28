@@ -1779,6 +1779,185 @@ function SidebarImpl({
   }, []);
   useEffect(() => cancelPeekClose, [cancelPeekClose]);
 
+  const primaryNav = (
+    <div
+      className={cn(
+        "flex flex-col gap-px",
+        mobileLayout ? "pb-3" : ["px-2 pt-2 pb-0 max-md:pt-0", SIDEBAR_ROW_MOBILE_INSET],
+      )}
+      data-testid="sidebar-primary-nav"
+    >
+      <PromotedNavCustomization items={promotedNavItems} hidden={hiddenNavItems}>
+        {/* Keep Scheduled in the primary nav group with the same row treatment as Inbox. */}
+        {automationsEnabled && isNavItemShown("automations") && (
+          <PromotedNavItemMenu id="automations" to="/tasks">
+            <Button
+              asChild
+              className={cn(
+                // Same shared nav-row construct as "New session" / "Inbox" so
+                // the active-pill, hover, insets, icon column, and text weight
+                // all match post-refactor.
+                SIDEBAR_ROW,
+                "w-full justify-start border-0 font-normal mobile-touch-target",
+                SIDEBAR_HOVER_HIGHLIGHT,
+                isTasksPage && SIDEBAR_ACTIVE_HIGHLIGHT,
+              )}
+              variant="ghost"
+              data-testid="scheduled-tasks-nav"
+            >
+              <Link to="/tasks" onClick={onNavClick} componentId="sidebar.tasks">
+                <ClockIcon
+                  className={cn(
+                    "ui-icon",
+                    isTasksPage
+                      ? "text-[var(--sidebar-active-foreground)]"
+                      : "text-muted-foreground",
+                  )}
+                />
+                Automations
+              </Link>
+            </Button>
+          </PromotedNavItemMenu>
+        )}
+        {workflowsPageEnabled && isNavItemShown("workflows") && (
+          <PromotedNavItemMenu id="workflows" to="/workflows">
+            <Button
+              asChild
+              className={cn(
+                SIDEBAR_ROW,
+                "w-full justify-start border-0 font-normal mobile-touch-target",
+                SIDEBAR_HOVER_HIGHLIGHT,
+                isWorkflowsPage && SIDEBAR_ACTIVE_HIGHLIGHT,
+              )}
+              variant="ghost"
+              data-testid="workflows-nav"
+            >
+              <Link to="/workflows" onClick={onNavClick} componentId="sidebar.workflows">
+                <WorkflowIcon
+                  className={cn(
+                    "ui-icon",
+                    isWorkflowsPage
+                      ? "text-[var(--sidebar-active-foreground)]"
+                      : "text-muted-foreground",
+                  )}
+                />
+                Workflows
+              </Link>
+            </Button>
+          </PromotedNavItemMenu>
+        )}
+        {isNavItemShown("inbox") && (
+          <PromotedNavItemMenu id="inbox" to="/inbox">
+            <Button
+              asChild
+              variant="ghost"
+              className={cn(
+                SIDEBAR_ROW,
+                "w-full justify-start border-0 font-normal mobile-touch-target",
+                SIDEBAR_HOVER_HIGHLIGHT,
+                isInboxPage && SIDEBAR_ACTIVE_HIGHLIGHT,
+              )}
+              data-testid="inbox-button"
+            >
+              <Link to="/inbox" onClick={onNavClick} componentId="sidebar.inbox">
+                <InboxIcon
+                  className={cn(
+                    "ui-icon",
+                    isInboxPage
+                      ? "text-[var(--sidebar-active-foreground)]"
+                      : "text-muted-foreground",
+                  )}
+                />
+                Inbox
+                {inboxBadge(isInboxPage)}
+              </Link>
+            </Button>
+          </PromotedNavItemMenu>
+        )}
+        <SpaceSidebarNav
+          active={isSpacePage}
+          onNavigate={onNavClick}
+          hidden={!isNavItemShown("spaces")}
+        />
+        {canvasEnabled && isNavItemShown("canvas") && (
+          <PrimaryNavLink
+            navItemId="canvas"
+            to={navDestinations.canvas.to}
+            label="Canvas"
+            icon={LayoutDashboardIcon}
+            active={isCanvasPage}
+            onClick={onNavClick}
+            componentId="sidebar.canvas"
+            testId="canvas-nav"
+          />
+        )}
+        <ExtensionPrimaryNavigation
+          activePageId={activeExtensionPageId}
+          onNavigate={onNavClick}
+          hidden={hiddenNavItems}
+        />
+        {usagePageEnabled && isNavItemShown("usage") && (
+          <PromotedNavItemMenu id="usage" to={navDestinations.usage.to}>
+            <Button
+              asChild
+              variant="ghost"
+              className={cn(
+                SIDEBAR_ROW,
+                "w-full justify-start border-0 font-normal mobile-touch-target",
+                SIDEBAR_HOVER_HIGHLIGHT,
+                isUsagePage && SIDEBAR_ACTIVE_HIGHLIGHT,
+              )}
+              data-testid="usage-nav"
+            >
+              <Link
+                to={navDestinations.usage.to}
+                onClick={onNavClick}
+                componentId="sidebar.usage"
+              >
+                <WalletIcon
+                  className={cn(
+                    "ui-icon",
+                    isUsagePage
+                      ? "text-[var(--sidebar-active-foreground)]"
+                      : "text-muted-foreground",
+                  )}
+                />
+                Usage
+              </Link>
+            </Button>
+          </PromotedNavItemMenu>
+        )}
+        {stryxGitEnabled && isNavItemShown("git-ci") && (
+          <PromotedNavItemMenu id="git-ci" to="/git-ci">
+            <Button
+              asChild
+              variant="ghost"
+              className={cn(
+                SIDEBAR_ROW,
+                "w-full justify-start border-0 font-normal mobile-touch-target",
+                SIDEBAR_HOVER_HIGHLIGHT,
+                isGitCiPage && SIDEBAR_ACTIVE_HIGHLIGHT,
+              )}
+              data-testid="git-ci-nav"
+            >
+              <Link to="/git-ci" onClick={onNavClick} componentId="sidebar.git_ci">
+                <GitBranchIcon
+                  className={cn(
+                    "ui-icon",
+                    isGitCiPage
+                      ? "text-[var(--sidebar-active-foreground)]"
+                      : "text-muted-foreground",
+                  )}
+                />
+                Git &amp; CI
+              </Link>
+            </Button>
+          </PromotedNavItemMenu>
+        )}
+      </PromotedNavCustomization>
+    </div>
+  );
+
   return (
     <>
       {/* Mobile: the drawer stops short of the right edge, leaving a strip of
@@ -2042,186 +2221,7 @@ function SidebarImpl({
               />
             </div>
 
-            <div
-              className={cn(
-                "flex flex-col gap-px px-2 pt-2 pb-0 max-md:pt-0",
-                SIDEBAR_ROW_MOBILE_INSET,
-              )}
-              data-testid="sidebar-primary-nav"
-            >
-              <PromotedNavCustomization items={promotedNavItems} hidden={hiddenNavItems}>
-                {/* Keep Scheduled in the primary nav group with the same row treatment as Inbox. */}
-                {automationsEnabled && isNavItemShown("automations") && (
-                  <PromotedNavItemMenu id="automations" to="/tasks">
-                    <Button
-                      asChild
-                      className={cn(
-                        // Same shared nav-row construct as "New session" / "Inbox" so
-                        // the active-pill, hover, insets, icon column, and text weight
-                        // all match post-refactor.
-                        SIDEBAR_ROW,
-                        "w-full justify-start border-0 font-normal mobile-touch-target",
-                        SIDEBAR_HOVER_HIGHLIGHT,
-                        isTasksPage && SIDEBAR_ACTIVE_HIGHLIGHT,
-                      )}
-                      variant="ghost"
-                      data-testid="scheduled-tasks-nav"
-                    >
-                      <Link to="/tasks" onClick={onNavClick} componentId="sidebar.tasks">
-                        <ClockIcon
-                          className={cn(
-                            "ui-icon",
-                            isTasksPage
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        Automations
-                      </Link>
-                    </Button>
-                  </PromotedNavItemMenu>
-                )}
-                {workflowsPageEnabled && isNavItemShown("workflows") && (
-                  <PromotedNavItemMenu id="workflows" to="/workflows">
-                    <Button
-                      asChild
-                      className={cn(
-                        SIDEBAR_ROW,
-                        "w-full justify-start border-0 font-normal mobile-touch-target",
-                        SIDEBAR_HOVER_HIGHLIGHT,
-                        isWorkflowsPage && SIDEBAR_ACTIVE_HIGHLIGHT,
-                      )}
-                      variant="ghost"
-                      data-testid="workflows-nav"
-                    >
-                      <Link to="/workflows" onClick={onNavClick} componentId="sidebar.workflows">
-                        <WorkflowIcon
-                          className={cn(
-                            "ui-icon",
-                            isWorkflowsPage
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        Workflows
-                      </Link>
-                    </Button>
-                  </PromotedNavItemMenu>
-                )}
-                {isNavItemShown("inbox") && (
-                  <PromotedNavItemMenu id="inbox" to="/inbox">
-                    <Button
-                      asChild
-                      variant="ghost"
-                      className={cn(
-                        SIDEBAR_ROW,
-                        "w-full justify-start border-0 font-normal mobile-touch-target",
-                        SIDEBAR_HOVER_HIGHLIGHT,
-                        isInboxPage && SIDEBAR_ACTIVE_HIGHLIGHT,
-                      )}
-                      data-testid="inbox-button"
-                    >
-                      <Link to="/inbox" onClick={onNavClick} componentId="sidebar.inbox">
-                        <InboxIcon
-                          className={cn(
-                            "ui-icon",
-                            isInboxPage
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        Inbox
-                        {inboxBadge(isInboxPage)}
-                      </Link>
-                    </Button>
-                  </PromotedNavItemMenu>
-                )}
-                <SpaceSidebarNav
-                  active={isSpacePage}
-                  onNavigate={onNavClick}
-                  hidden={!isNavItemShown("spaces")}
-                />
-                {canvasEnabled && isNavItemShown("canvas") && (
-                  <PrimaryNavLink
-                    navItemId="canvas"
-                    to={navDestinations.canvas.to}
-                    label="Canvas"
-                    icon={LayoutDashboardIcon}
-                    active={isCanvasPage}
-                    onClick={onNavClick}
-                    componentId="sidebar.canvas"
-                    testId="canvas-nav"
-                  />
-                )}
-                <ExtensionPrimaryNavigation
-                  activePageId={activeExtensionPageId}
-                  onNavigate={onNavClick}
-                  hidden={hiddenNavItems}
-                />
-                {usagePageEnabled && isNavItemShown("usage") && (
-                  <PromotedNavItemMenu id="usage" to={navDestinations.usage.to}>
-                    <Button
-                      asChild
-                      variant="ghost"
-                      className={cn(
-                        SIDEBAR_ROW,
-                        "w-full justify-start border-0 font-normal mobile-touch-target",
-                        SIDEBAR_HOVER_HIGHLIGHT,
-                        isUsagePage && SIDEBAR_ACTIVE_HIGHLIGHT,
-                      )}
-                      data-testid="usage-nav"
-                    >
-                      <Link
-                        to={navDestinations.usage.to}
-                        onClick={onNavClick}
-                        componentId="sidebar.usage"
-                      >
-                        <WalletIcon
-                          className={cn(
-                            "ui-icon",
-                            isUsagePage
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        Usage
-                      </Link>
-                    </Button>
-                  </PromotedNavItemMenu>
-                )}
-                {stryxGitEnabled && isNavItemShown("git-ci") && (
-                  <PromotedNavItemMenu id="git-ci" to="/git-ci">
-                    <Button
-                      asChild
-                      variant="ghost"
-                      className={cn(
-                        SIDEBAR_ROW,
-                        "w-full justify-start border-0 font-normal mobile-touch-target",
-                        SIDEBAR_HOVER_HIGHLIGHT,
-                        isGitCiPage && SIDEBAR_ACTIVE_HIGHLIGHT,
-                      )}
-                      data-testid="git-ci-nav"
-                    >
-                      <Link
-                        to="/git-ci"
-                        onClick={onNavClick}
-                        componentId="sidebar.git_ci"
-                      >
-                        <GitBranchIcon
-                          className={cn(
-                            "ui-icon",
-                            isGitCiPage
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        Git &amp; CI
-                      </Link>
-                    </Button>
-                  </PromotedNavItemMenu>
-                )}
-              </PromotedNavCustomization>
-            </div>
+            {!mobileLayout && primaryNav}
 
             <div className="relative flex min-h-0 flex-1 flex-col">
               <div
@@ -2239,7 +2239,8 @@ function SidebarImpl({
                   markScrolling();
                 }}
                 className={cn(
-                  "relative flex-1 overflow-y-auto px-2 pt-4 pb-3",
+                  "relative flex-1 overflow-y-auto px-2 pb-3",
+                  mobileLayout ? "pt-0" : "pt-4",
                   SIDEBAR_ROW_MOBILE_INSET,
                   // Reserve the gutter even when the list fits, so neither the thumb
                   // nor a section collapsing out of overflow reflows the rows.
@@ -2249,6 +2250,7 @@ function SidebarImpl({
                     : "[scrollbar-color:transparent_transparent] [&::-webkit-scrollbar-thumb]:bg-transparent",
                 )}
               >
+                {mobileLayout && primaryNav}
                 <GridSidebar onNavigate={onNavClick} onOpenSidebar={open ? undefined : onOpen} />
                 {sidebarData.identityReady ? (
                   <NarrowSessionActionsContext.Provider value={narrowSessionActions}>
