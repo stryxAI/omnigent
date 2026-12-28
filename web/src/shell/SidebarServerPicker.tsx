@@ -230,8 +230,18 @@ export const SidebarServerPicker = memo(function SidebarServerPicker() {
               "hover:bg-muted hover:text-foreground dark:hover:bg-muted/50",
               "data-[state=open]:bg-muted data-[state=open]:text-foreground",
             )}
-            aria-label={`${userName}. Server: ${currentDescription}. Open profile menu`}
-            title={currentDescription}
+            aria-label={
+              nativeServerPicker
+                ? `${userName}. Server: ${currentDescription}. Open profile menu`
+                : `${userName}. Open profile menu`
+            }
+            title={
+              nativeServerPicker
+                ? currentDescription
+                : viewerId && viewerId !== "local" && viewerId !== userName
+                  ? `${userName} (${viewerId})`
+                  : userName
+            }
             data-testid="sidebar-server-picker"
           >
             <Avatar className="size-7 after:hidden max-md:size-9">
@@ -240,7 +250,7 @@ export const SidebarServerPicker = memo(function SidebarServerPicker() {
                 {userInitials(userName.replace(/\s+/g, "."))}
               </AvatarFallback>
             </Avatar>
-            <span className="flex min-w-0 flex-1 flex-col items-start text-left">
+            <span className="flex min-w-0 flex-1 flex-col items-start justify-center text-left">
               <span className="flex w-full items-center gap-1.5">
                 <span className="truncate text-left font-medium text-ui text-foreground leading-tight md:leading-4">
                   {userName}
@@ -251,12 +261,14 @@ export const SidebarServerPicker = memo(function SidebarServerPicker() {
                   </span>
                 )}
               </span>
-              <span
-                className="w-full truncate text-left text-sm text-muted-foreground leading-tight md:leading-4"
-                data-testid="sidebar-server-picker-host"
-              >
-                {currentHost}
-              </span>
+              {nativeServerPicker && (
+                <span
+                  className="w-full truncate text-left text-sm text-muted-foreground leading-tight md:leading-4"
+                  data-testid="sidebar-server-picker-host"
+                >
+                  {currentHost}
+                </span>
+              )}
             </span>
           </Button>
         </DropdownMenuTrigger>
