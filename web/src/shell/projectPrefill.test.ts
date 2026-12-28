@@ -325,6 +325,18 @@ describe("projectPrefill sandbox project", () => {
     expect(step?.writes.sandboxRepos).toEqual([{ url, branch: "" }]);
   });
 
+  it("clears sandboxRepos when the sandbox project configures no repository", () => {
+    const step = projectPrefillStep(
+      initialPrefillState("Alpha"),
+      inputs({
+        managedSandboxesEnabled: true,
+        config: { hostId: SANDBOX_HOST_CHOICE, sandboxProvider: "kubernetes" },
+      }),
+    );
+    expect(step?.writes.selectSandbox).toBe(true);
+    expect(step?.writes.sandboxRepos).toEqual([]);
+  });
+
   it("does not reseed the repository once the sandbox is already selected", () => {
     const step = projectPrefillStep(
       initialPrefillState("Alpha"),

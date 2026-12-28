@@ -3319,11 +3319,14 @@ function NewChatLandingContent({
   // `workspace` string (`<url>[#<branch>]`); both blank = empty
   // server-created workspace.
   // Seed from the in-session draft, else the last repos the user launched with
-  // (remembered across visits) so returning users don't re-pick them. The repo
-  // combobox derives its selection from each URL, so a remembered repo the
-  // account can no longer access just shows unselected.
+  // (remembered across visits) so returning users don't re-pick them — EXCEPT
+  // on a project-driven visit, which must never inherit another project's
+  // global last-used repository (the project-prefill effect seeds the project's
+  // own repository if configured, or leaves it empty).
   const [sandboxRepoSelections, setSandboxRepoSelections] = useState<LastSandboxRepo[]>(
-    () => restoredDraft?.sandboxRepoSelections ?? readLastSandboxRepos(),
+    () =>
+      restoredDraft?.sandboxRepoSelections ??
+      (projectParam !== "" ? [] : readLastSandboxRepos()),
   );
   // Whether the launch provider clones several repos (server-declared per
   // provider via /v1/info). A single-repo provider caps the picker at one, so

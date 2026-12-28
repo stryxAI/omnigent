@@ -228,11 +228,10 @@ function locationStep(
     if (inputs.managedSandboxesEnabled && !inputs.sandboxSelected && selectedHostId === null) {
       writes.selectSandbox = true;
       if (config.sandboxProvider !== undefined) writes.sandboxProvider = config.sandboxProvider;
-      if (config.repository !== undefined) {
-        writes.sandboxRepos = [
-          { url: config.repository.url, branch: config.repository.branch ?? "" },
-        ];
-      }
+      writes.sandboxRepos =
+        config.repository !== undefined
+          ? [{ url: config.repository.url, branch: config.repository.branch ?? "" }]
+          : [];
     }
     return settled(state);
   }
