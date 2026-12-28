@@ -60,9 +60,20 @@ def _git_base_url() -> str:
 
 class CreateRepoBody(BaseModel):
     name: str
-    project_id: str | None = None
+    visibility: str = "internal"
     default_branch: str = "main"
     protected_branches: str = "main"
+
+
+class UpdateRepoBody(BaseModel):
+    visibility: str | None = None
+    default_branch: str | None = None
+    protected_branches: str | None = None
+
+
+class RepoMemberBody(BaseModel):
+    user_id: str
+    role: str = "write"
 
 
 class TriggerRunBody(BaseModel):
@@ -212,6 +223,48 @@ def create_stryx_git_router(
             "/v1/repos",
             user_id=user_id,
             json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.patch("/repos/{repo}")
+    async def update_repo(request: Request, repo: str, body: UpdateRepoBody) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "PATCH",
+            f"/v1/repos/{quote(repo, safe='')}",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.get("/repos/{repo}/access")
+    async def get_repo_access(request: Request, repo: str) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/access",
+            user_id=user_id,
+        )
+
+    @router.post("/repos/{repo}/members", status_code=201)
+    async def upsert_repo_member(
+        request: Request,
+        repo: str,
+        body: RepoMemberBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/members",
+            user_id=user_id,
+            json_body=body.model_dump(),
+        )
+
+    @router.delete("/repos/{repo}/members/{member_id:path}")
+    async def remove_repo_member(request: Request, repo: str, member_id: str) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "DELETE",
+            f"/v1/repos/{quote(repo, safe='')}/members/{quote(member_id, safe='')}",
+            user_id=user_id,
         )
 
     @router.get("/runs")

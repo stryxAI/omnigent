@@ -25,6 +25,7 @@ import {
   ShieldCheckIcon,
   TerminalIcon,
   Trash2Icon,
+  UsersIcon,
   XCircleIcon,
 } from "lucide-react";
 import { PageScroll } from "@/components/PageScroll";
@@ -38,13 +39,17 @@ import {
   deleteStryxBranch,
   enqueueStryxMerge,
   fetchStryxQueue,
+  fetchStryxRepoAccess,
   fetchStryxRepoBranches,
   fetchStryxRepos,
   fetchStryxRunLogs,
   fetchStryxRuns,
   fetchStryxTokens,
+  removeStryxRepoMember,
   revokeStryxToken,
   triggerStryxRun,
+  updateStryxRepo,
+  upsertStryxRepoMember,
   useStryxGitAccess,
   type StryxBranch,
   type StryxCiRun,
@@ -295,7 +300,12 @@ export function GitCiPage() {
   // Create Repo modal state
   const [showCreateRepo, setShowCreateRepo] = useState(false);
   const [newRepoName, setNewRepoName] = useState("");
-  const [newRepoProjectId, setNewRepoProjectId] = useState("");
+  const [newRepoVisibility, setNewRepoVisibility] = useState<"internal" | "private">("internal");
+
+  // Repo access drawer state
+  const [showRepoAccess, setShowRepoAccess] = useState(false);
+  const [memberUserId, setMemberUserId] = useState("");
+  const [memberRole, setMemberRole] = useState<"read" | "write" | "admin">("write");
 
   // Trigger CI inline panel (in Branches tab)
   const [triggerTarget, setTriggerTarget] = useState<{
@@ -399,6 +409,12 @@ export function GitCiPage() {
     queryFn: fetchStryxTokens,
   });
 
+  const repoAccessQuery = useQuery({
+    queryKey: ["stryx-git-repo-access", selectedRepoObj?.name ?? "__none__"],
+    enabled: hasAccess && showRepoAccess && selectedRepoObj != null,
+    queryFn: () => fetchStryxRepoAccess(selectedRepoObj!.name),
+  });
+
   const allQueueItems = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
   const filteredQueueItems = useMemo(
     () =>
@@ -481,8 +497,50 @@ export function GitCiPage() {
     onSuccess: (created) => {
       setShowCreateRepo(false);
       setNewRepoName("");
-      setNewRepoProjectId("");
+      setNewRepoVisibility("internal");
       setSelectedRepoName(created.name);
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+    },
+  });
+
+  const updateRepoMut = useMutation({
+    mutationFn: ({
+      repo,
+      visibility,
+      protected_branches,
+    }: {
+      repo: string;
+      visibility?: "internal" | "private";
+      protected_branches?: string;
+    }) => updateStryxRepo(repo, { visibility, protected_branches }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repo-access"] });
+    },
+  });
+
+  const upsertMemberMut = useMutation({
+    mutationFn: ({
+      repo,
+      user_id,
+      role,
+    }: {
+      repo: string;
+      user_id: string;
+      role: "read" | "write" | "admin";
+    }) => upsertStryxRepoMember(repo, { user_id, role }),
+    onSuccess: () => {
+      setMemberUserId("");
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repo-access"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+    },
+  });
+
+  const removeMemberMut = useMutation({
+    mutationFn: ({ repo, userId }: { repo: string; userId: string }) =>
+      removeStryxRepoMember(repo, userId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repo-access"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
     },
   });
@@ -599,6 +657,7 @@ export function GitCiPage() {
     setConfirmDeleteBranch(null);
     setTriggerTarget(null);
     setQueueTarget(null);
+    setShowRepoAccess(false);
     if (name === null && activeTab === "branches") {
       setActiveTab("queue");
     }
@@ -768,7 +827,7 @@ export function GitCiPage() {
               if (!newRepoName.trim()) return;
               createRepoMut.mutate({
                 name: newRepoName.trim(),
-                project_id: newRepoProjectId.trim() || null,
+                visibility: newRepoVisibility,
               });
             }}
             className="rounded-xl border border-border bg-card p-4 space-y-3"
@@ -783,13 +842,16 @@ export function GitCiPage() {
                 className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
                 required
               />
-              <input
-                type="text"
-                value={newRepoProjectId}
-                onChange={(e) => setNewRepoProjectId(e.target.value)}
-                placeholder="Project ID Omnigent (optionnel)"
-                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm font-mono"
-              />
+              <select
+                value={newRepoVisibility}
+                onChange={(e) =>
+                  setNewRepoVisibility(e.target.value === "private" ? "private" : "internal")
+                }
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
+              >
+                <option value="internal">Interne (tous les @stryx.ai)</option>
+                <option value="private">Privé (membres explicites uniquement)</option>
+              </select>
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
@@ -999,6 +1061,12 @@ export function GitCiPage() {
                         <div className="flex items-center gap-2 min-w-0">
                           <RepoStatusDot status={repo.latest_run?.status} />
                           <span className="truncate font-mono text-[12px]">{repo.name}</span>
+                          {repo.visibility === "private" && (
+                            <LockIcon
+                              className="h-3 w-3 text-amber-400 shrink-0"
+                              aria-label="Dépôt privé"
+                            />
+                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           {awaitCnt > 0 && (
@@ -1037,51 +1105,282 @@ export function GitCiPage() {
             <div className="min-w-0 flex-1 space-y-4 w-full">
               {/* Compact 1-line Selected Repo Context Bar */}
               {selectedRepoObj && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5">
-                  <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-                    <span className="font-mono font-semibold text-sm">{selectedRepoObj.name}</span>
-                    <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                      <LockIcon className="h-2.5 w-2.5" />
-                      {selectedRepoObj.protected_branches}
-                    </span>
-                    {selectedRepoObj.project_id && (
-                      <span
-                        className="rounded-md border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[11px] text-violet-300 font-mono"
-                        title={`Lié au projet Omnigent ${selectedRepoObj.project_id}`}
-                      >
-                        ACL projet
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                      <span className="font-mono font-semibold text-sm">
+                        {selectedRepoObj.name}
                       </span>
-                    )}
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <code className="truncate max-w-[340px] text-[11px] text-muted-foreground bg-muted/40 px-2 py-0.5 rounded">
-                        {selectedRepoObj.clone_url}
-                      </code>
-                      <CopyButton text={selectedRepoObj.clone_url} />
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium",
+                          selectedRepoObj.visibility === "private"
+                            ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                            : "border-sky-500/30 bg-sky-500/10 text-sky-300",
+                        )}
+                        title={
+                          selectedRepoObj.visibility === "private"
+                            ? "Privé : seuls les admins et membres explicites y ont accès"
+                            : "Interne : tous les membres @stryx.ai y ont accès (guests bloqués sauf exception)"
+                        }
+                      >
+                        {selectedRepoObj.visibility === "private" ? (
+                          <LockIcon className="h-2.5 w-2.5" />
+                        ) : (
+                          <UsersIcon className="h-2.5 w-2.5" />
+                        )}
+                        {selectedRepoObj.visibility === "private" ? "Privé" : "Interne"}
+                        {(selectedRepoObj.member_count ?? 0) > 0 && (
+                          <span className="opacity-80">+{selectedRepoObj.member_count}</span>
+                        )}
+                      </span>
+                      <span
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                        title="Branches protégées (merge uniquement via Merge Queue)"
+                      >
+                        <ShieldCheckIcon className="h-2.5 w-2.5" />
+                        {selectedRepoObj.protected_branches}
+                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <code className="truncate max-w-[340px] text-[11px] text-muted-foreground bg-muted/40 px-2 py-0.5 rounded">
+                          {selectedRepoObj.clone_url}
+                        </code>
+                        <CopyButton text={selectedRepoObj.clone_url} />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {selectedRepoObj.latest_run && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openRunInDag(selectedRepoObj.name, selectedRepoObj.latest_run!.id)
+                          }
+                          title={`Ouvrir le dernier run CI (#${selectedRepoObj.latest_run.id})`}
+                        >
+                          <StatusBadge status={selectedRepoObj.latest_run.status} compact />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowRepoAccess((v) => !v)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                          showRepoAccess
+                            ? "border-primary bg-primary/15 text-primary"
+                            : "border-border bg-background hover:bg-muted",
+                        )}
+                      >
+                        <UsersIcon className="h-3 w-3" />
+                        Accès
+                      </button>
+                      {activeTab !== "branches" && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("branches")}
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted"
+                        >
+                          <GitBranchIcon className="h-3 w-3" />
+                          Branches ({selectedRepoObj.branch_count ?? 0})
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {selectedRepoObj.latest_run && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openRunInDag(selectedRepoObj.name, selectedRepoObj.latest_run!.id)
-                        }
-                        title={`Ouvrir le dernier run CI (#${selectedRepoObj.latest_run.id})`}
-                      >
-                        <StatusBadge status={selectedRepoObj.latest_run.status} compact />
-                      </button>
-                    )}
-                    {activeTab !== "branches" && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("branches")}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted"
-                      >
-                        <GitBranchIcon className="h-3 w-3" />
-                        Branches ({selectedRepoObj.branch_count ?? 0})
-                      </button>
-                    )}
-                  </div>
+
+                  {/* Inline Repo Access Drawer */}
+                  {showRepoAccess && (
+                    <div className="rounded-xl border border-border bg-card p-4 space-y-4 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-sm">
+                            Accès au dépôt <code>{selectedRepoObj.name}</code>
+                          </div>
+                          <p className="text-muted-foreground mt-0.5">
+                            Annuaire partagé avec Stryx OS (Slack / Omnigent) — droits gérés
+                            indépendamment des projets.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowRepoAccess(false)}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          Fermer
+                        </button>
+                      </div>
+
+                      {repoAccessQuery.isLoading ? (
+                        <div className="flex items-center gap-2 text-muted-foreground py-2">
+                          <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                          Chargement des accès...
+                        </div>
+                      ) : repoAccessQuery.data ? (
+                        <div className="space-y-4">
+                          {/* Visibility toggle */}
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
+                            <div className="space-y-0.5">
+                              <div className="font-medium">Visibilité par défaut</div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {repoAccessQuery.data.visibility === "private"
+                                  ? "Privé : seuls les admins et les membres ci-dessous peuvent accéder au code."
+                                  : "Interne : tous les membres @stryx.ai ont accès R/W sur les branches de travail ; les guests externes sont bloqués sauf ajout ci-dessous."}
+                              </div>
+                            </div>
+                            {repoAccessQuery.data.can_manage && (
+                              <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
+                                <button
+                                  type="button"
+                                  disabled={updateRepoMut.isPending}
+                                  onClick={() =>
+                                    updateRepoMut.mutate({
+                                      repo: selectedRepoObj.name,
+                                      visibility: "internal",
+                                    })
+                                  }
+                                  className={cn(
+                                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                                    repoAccessQuery.data.visibility === "internal"
+                                      ? "bg-sky-500/20 text-sky-300"
+                                      : "text-muted-foreground hover:text-foreground",
+                                  )}
+                                >
+                                  Interne (@stryx.ai)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={updateRepoMut.isPending}
+                                  onClick={() =>
+                                    updateRepoMut.mutate({
+                                      repo: selectedRepoObj.name,
+                                      visibility: "private",
+                                    })
+                                  }
+                                  className={cn(
+                                    "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                                    repoAccessQuery.data.visibility === "private"
+                                      ? "bg-amber-500/20 text-amber-300"
+                                      : "text-muted-foreground hover:text-foreground",
+                                  )}
+                                >
+                                  Privé
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Explicit Members / Guests */}
+                          <div className="space-y-2.5">
+                            <div className="font-medium">
+                              Accès nominatifs ({repoAccessQuery.data.members.length})
+                            </div>
+
+                            {repoAccessQuery.data.can_manage && (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (!memberUserId.trim()) return;
+                                  upsertMemberMut.mutate({
+                                    repo: selectedRepoObj.name,
+                                    user_id: memberUserId.trim(),
+                                    role: memberRole,
+                                  });
+                                }}
+                                className="flex flex-wrap items-center gap-2"
+                              >
+                                <select
+                                  value={memberUserId}
+                                  onChange={(e) => setMemberUserId(e.target.value)}
+                                  className="min-w-[220px] flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
+                                  required
+                                >
+                                  <option value="">Sélectionner un utilisateur Stryx OS...</option>
+                                  {repoAccessQuery.data.directory_users.map((u) => (
+                                    <option key={u.user_id} value={u.user_id}>
+                                      {u.user_id}
+                                      {u.is_guest ? " (Guest)" : u.is_admin ? " (Admin)" : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={memberRole}
+                                  onChange={(e) =>
+                                    setMemberRole(
+                                      e.target.value === "read" || e.target.value === "admin"
+                                        ? e.target.value
+                                        : "write",
+                                    )
+                                  }
+                                  className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="read">Lecture seule</option>
+                                  <option value="write">Écriture (branches)</option>
+                                  <option value="admin">Admin dépôt</option>
+                                </select>
+                                <button
+                                  type="submit"
+                                  disabled={upsertMemberMut.isPending || !memberUserId}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                                >
+                                  <PlusIcon className="h-3.5 w-3.5" />
+                                  Ajouter
+                                </button>
+                              </form>
+                            )}
+
+                            {repoAccessQuery.data.members.length === 0 ? (
+                              <div className="text-[11px] text-muted-foreground italic">
+                                Aucune exception nominative configurée sur ce dépôt.
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-border/60 rounded-lg border border-border/70">
+                                {repoAccessQuery.data.members.map((m) => (
+                                  <div
+                                    key={m.user_id}
+                                    className="flex items-center justify-between gap-2 px-3 py-2"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono">{m.user_id}</span>
+                                      <span
+                                        className={cn(
+                                          "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                                          m.role === "admin"
+                                            ? "bg-amber-500/15 text-amber-300"
+                                            : m.role === "write"
+                                              ? "bg-emerald-500/15 text-emerald-300"
+                                              : "bg-muted text-muted-foreground",
+                                        )}
+                                      >
+                                        {m.role === "admin"
+                                          ? "Admin dépôt"
+                                          : m.role === "write"
+                                            ? "Écriture"
+                                            : "Lecture"}
+                                      </span>
+                                    </div>
+                                    {repoAccessQuery.data.can_manage && (
+                                      <button
+                                        type="button"
+                                        disabled={removeMemberMut.isPending}
+                                        onClick={() =>
+                                          removeMemberMut.mutate({
+                                            repo: selectedRepoObj.name,
+                                            userId: m.user_id,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-400 hover:bg-rose-500/10"
+                                      >
+                                        <Trash2Icon className="h-3 w-3" />
+                                        Retirer
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               )}
 

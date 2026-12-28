@@ -149,15 +149,41 @@ export interface StryxCiRun {
   dag?: StryxDagNode[];
 }
 
+export interface StryxRepoMember {
+  repo: string;
+  user_id: string;
+  role: "read" | "write" | "admin";
+  added_by: string | null;
+  created_at: number;
+}
+
+export interface StryxDirectoryUser {
+  user_id: string;
+  is_admin: boolean;
+  is_guest: boolean;
+}
+
+export interface StryxRepoAccess {
+  repo: string;
+  visibility: "internal" | "private";
+  default_branch: string;
+  protected_branches: string;
+  can_manage: boolean;
+  members: StryxRepoMember[];
+  directory_users: StryxDirectoryUser[];
+}
+
 export interface StryxRepo {
   name: string;
   clone_url: string;
-  project_id: string | null;
+  visibility: "internal" | "private";
   default_branch: string;
   protected_branches: string;
   created_by: string | null;
   created_at: number;
   branch_count?: number;
+  member_count?: number;
+  can_manage?: boolean;
   awaiting_approval_count?: number;
   running_queue_count?: number;
   branches?: StryxBranch[];
@@ -249,7 +275,7 @@ export async function deleteStryxBranch(repo: string, branch: string): Promise<v
 
 export async function createStryxRepo(payload: {
   name: string;
-  project_id?: string | null;
+  visibility?: "internal" | "private";
   default_branch?: string;
   protected_branches?: string;
 }): Promise<StryxRepo> {
@@ -260,6 +286,50 @@ export async function createStryxRepo(payload: {
   });
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as StryxRepo;
+}
+
+export async function updateStryxRepo(
+  repo: string,
+  payload: {
+    visibility?: "internal" | "private";
+    default_branch?: string;
+    protected_branches?: string;
+  },
+): Promise<StryxRepo> {
+  const res = await authenticatedFetch(`/v1/stryx-git/repos/${encodeURIComponent(repo)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxRepo;
+}
+
+export async function fetchStryxRepoAccess(repo: string): Promise<StryxRepoAccess> {
+  const res = await authenticatedFetch(`/v1/stryx-git/repos/${encodeURIComponent(repo)}/access`);
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxRepoAccess;
+}
+
+export async function upsertStryxRepoMember(
+  repo: string,
+  payload: { user_id: string; role: "read" | "write" | "admin" },
+): Promise<StryxRepoMember> {
+  const res = await authenticatedFetch(`/v1/stryx-git/repos/${encodeURIComponent(repo)}/members`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxRepoMember;
+}
+
+export async function removeStryxRepoMember(repo: string, userId: string): Promise<void> {
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+  if (!res.ok) throw new Error(await readError(res));
 }
 
 export async function fetchStryxRuns(params?: {
