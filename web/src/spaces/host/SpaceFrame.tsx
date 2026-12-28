@@ -672,6 +672,7 @@ export function SpaceFrame({
     };
   }, []);
   const claimGesture = useCallback(() => gateRef.current?.claim() ?? false, []);
+  const claimLink = useCallback(() => gateRef.current?.claimLink() ?? false, []);
 
   const navigate = useNavigate();
   const rebasePath = useRebasePath();
@@ -687,7 +688,10 @@ export function SpaceFrame({
         throw new BridgeError("UNAVAILABLE", "Automations aren't available here.");
       }
       // Without a click inside the space, the frame cannot open or replace pages.
-      if (!claimGesture()) {
+      // External links (`openUrl`) only require focus inside the space + a short rate-limit
+      // so clicking a link after interacting with filters/controls inside the space still works.
+      const allowed = request.kind === "openUrl" ? claimLink() : claimGesture();
+      if (!allowed) {
         return false;
       }
       const current = { id: latestRef.current.app.id, name: latestRef.current.app.name };
@@ -746,7 +750,7 @@ export function SpaceFrame({
       }
       return true;
     },
-    [claimGesture],
+    [claimGesture, claimLink],
   );
 
   const requestAction = useCallback(

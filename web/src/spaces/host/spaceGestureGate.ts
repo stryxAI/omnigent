@@ -2,6 +2,7 @@
 // explains each condition.
 
 const MIN_CALL_INTERVAL_MS = 1000;
+const MIN_LINK_INTERVAL_MS = 300;
 // About how long browsers keep transient activation after a click.
 const ACTIVATION_WINDOW_MS = 5000;
 const HOST_GESTURES = ["pointerdown", "mousedown", "touchstart", "keydown"] as const;
@@ -9,6 +10,8 @@ const HOST_GESTURES = ["pointerdown", "mousedown", "touchstart", "keydown"] as c
 export interface SpaceGestureGate {
   /** Whether a call that acts for the viewer may run now; a true answer uses up the gesture. */
   claim: () => boolean;
+  /** Whether a user-clicked external URL inside a focused space may open (rate-limited, works across repeated clicks). */
+  claimLink: () => boolean;
   /** Whether focus is inside the space's frame, where a selection the frame reports can come from. */
   frameFocused: () => boolean;
   dispose: () => void;
@@ -39,6 +42,7 @@ export function createSpaceGestureGate({
   let focusedAtTime = Number.NEGATIVE_INFINITY;
   let lastHostGesture = 0;
   let lastCallAt = Number.NEGATIVE_INFINITY;
+  let lastLinkAt = Number.NEGATIVE_INFINITY;
 
   const frameFocused = () => {
     const active = ownerDocument.activeElement;
@@ -93,6 +97,14 @@ export function createSpaceGestureGate({
       }
       if (allowed) {
         lastCallAt = now();
+      }
+      return allowed;
+    },
+    claimLink: () => {
+      const focused = frameFocused();
+      const allowed = focused && now() - lastLinkAt >= MIN_LINK_INTERVAL_MS;
+      if (allowed) {
+        lastLinkAt = now();
       }
       return allowed;
     },
