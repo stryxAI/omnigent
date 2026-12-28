@@ -9147,6 +9147,17 @@ function NewChatLandingContent({
                         {createError && (
                           <p role="alert" className="text-xs text-destructive">
                             {createError}
+                            {createError.includes("GitHub") && (
+                              <>
+                                {" "}
+                                <a
+                                  href={`/v1/connections/github/connect?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+                                  className="font-medium underline underline-offset-2 hover:no-underline"
+                                >
+                                  Connecter GitHub
+                                </a>
+                              </>
+                            )}
                           </p>
                         )}
                         {spaceCreateDraftShown && (
@@ -9526,6 +9537,17 @@ function NewChatLandingContent({
           {createError && (
             <p className="text-sm text-destructive" data-testid="new-chat-landing-error">
               {createError}
+              {createError.includes("GitHub") && (
+                <>
+                  {" "}
+                  <a
+                    href={`/v1/connections/github/connect?return_to=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+                    className="font-medium underline underline-offset-2 hover:no-underline"
+                  >
+                    Connecter GitHub
+                  </a>
+                </>
+              )}
             </p>
           )}
 
