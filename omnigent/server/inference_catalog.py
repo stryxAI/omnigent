@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 import shlex
 from typing import Any
 from urllib.parse import urlsplit
@@ -166,6 +167,66 @@ def ambient_gateway_providers(
         for name, entry in providers.items()
         if isinstance(discovery.get(name), dict) and entry.kind in {"gateway", "key", "local"}
     }
+
+
+_STATIC_VENDOR_PREFIXES = ("anthropic/", "openai/", "mistralai/", "google/")
+_CLAUDE_STATIC_RE = re.compile(
+    r"^claude-(fable|mythos|opus|sonnet|haiku)-(\d+(?:[.-]\d+)*)(.*)$",
+    re.IGNORECASE,
+)
+_GPT_STATIC_RE = re.compile(
+    r"^gpt-(\d+(?:\.\d+)*)(?:-(.+))?$",
+    re.IGNORECASE,
+)
+_MISTRAL_STATIC_RE = re.compile(
+    r"^mistral-(.+)$",
+    re.IGNORECASE,
+)
+_CODEX_STATIC_EFFORTS = (
+    {"reasoningEffort": "low"},
+    {"reasoningEffort": "medium"},
+    {"reasoningEffort": "high"},
+    {"reasoningEffort": "xhigh"},
+)
+
+
+def _static_model_display_name(model_id: str) -> str:
+    """Format known vendor-qualified static catalog IDs into concise versioned labels."""
+    bare = model_id
+    for prefix in _STATIC_VENDOR_PREFIXES:
+        if bare.startswith(prefix):
+            bare = bare[len(prefix) :]
+            break
+    else:
+        return model_id
+
+    claude = _CLAUDE_STATIC_RE.match(bare)
+    if claude:
+        family = claude.group(1).capitalize()
+        version = claude.group(2).replace("-", ".")
+        suffix = claude.group(3)
+        return f"Claude {family} {version}{suffix}"
+
+    gpt = _GPT_STATIC_RE.match(bare)
+    if gpt:
+        version = gpt.group(1)
+        rest = gpt.group(2)
+        if not rest:
+            return f"GPT-{version}"
+        words = " ".join(part.capitalize() for part in rest.split("-") if part)
+        return f"GPT-{version} {words}"
+
+    mistral = _MISTRAL_STATIC_RE.match(bare)
+    if mistral:
+        rest = re.sub(r"(\d)-(\d)\b", r"\1.\2", mistral.group(1))
+        words = " ".join(
+            part if part[0].isdigit() else part.capitalize()
+            for part in rest.split("-")
+            if part
+        )
+        return f"Mistral {words}"
+
+    return bare
 
 
 class SandboxInferenceService:
@@ -417,6 +478,7 @@ class SandboxInferenceService:
         result: dict[str, Any],
         binding: HarnessInferenceBinding,
         provider: ProviderEntry,
+        harness: str,
     ) -> dict[str, Any]:
         """Serve the operator's curated list when no server discovery is configured.
 
@@ -438,19 +500,25 @@ class SandboxInferenceService:
         if default not in ids:
             raise _invalid("The configured default model is not in the harness model list.")
         source = {"kind": provider.kind, "label": result["provider_label"], "name": provider.name}
+        canonical_harness = canonicalize_harness(normalize_inference_harness(harness))
+        is_codex = canonical_harness in {"codex", "codex-native"}
+        rows = []
+        for model in ids:
+            row: dict[str, Any] = {
+                "id": model,
+                "model": model,
+                "displayName": _static_model_display_name(model),
+                "isDefault": model == default,
+                "source": source,
+            }
+            if is_codex:
+                row["defaultReasoningEffort"] = "high"
+                row["supportedReasoningEfforts"] = list(_CODEX_STATIC_EFFORTS)
+            rows.append(row)
         result.update(
             status="ready",
             default_model=default,
-            models=[
-                {
-                    "id": model,
-                    "model": model,
-                    "displayName": model,
-                    "isDefault": model == default,
-                    "source": source,
-                }
-                for model in ids
-            ],
+            models=rows,
         )
         return result
 
@@ -481,7 +549,7 @@ class SandboxInferenceService:
             if not workspace and not isinstance(
                 snapshot.get("model_discovery", {}).get(provider.name), dict
             ):
-                return self._static_catalog(result, binding, provider)
+                return self._static_catalog(result, binding, provider, harness)
             if workspace:
                 connection = await self._connection(snapshot["owner_id"])
                 if connection is None:
