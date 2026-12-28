@@ -78,6 +78,14 @@ class MergeBranchBody(BaseModel):
 
 class ApproveBranchBody(BaseModel):
     branch: str
+    sha: str | None = None
+
+
+class QueueMergeBody(BaseModel):
+    branch: str
+    delete_branch: bool = False
+    source_project: str | None = None
+    ticket_ref: str | None = None
 
 
 class CreateTokenBody(BaseModel):
@@ -220,8 +228,39 @@ def create_stryx_git_router(
             "POST",
             f"/v1/repos/{quote(repo, safe='')}/approve",
             user_id=user_id,
-            json_body=body.model_dump(),
+            json_body=body.model_dump(exclude_none=True),
         )
+
+    @router.get("/queue")
+    async def list_queue(
+        request: Request,
+        repo: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"limit": limit}
+        if repo:
+            params["repo"] = repo
+        return await _proxy("GET", "/v1/queue", user_id=user_id, params=params)
+
+    @router.post("/repos/{repo}/queue", status_code=201)
+    async def enqueue_merge(
+        request: Request,
+        repo: str,
+        body: QueueMergeBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/queue",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.delete("/queue/{item_id}")
+    async def cancel_queue_item(request: Request, item_id: int) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy("DELETE", f"/v1/queue/{item_id}", user_id=user_id)
 
     @router.post("/repos/{repo}/merge")
     async def merge_branch(request: Request, repo: str, body: MergeBranchBody) -> dict[str, Any]:

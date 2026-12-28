@@ -24,6 +24,41 @@ export interface StryxCiJobSpec {
   needs?: string[];
 }
 
+export interface StryxApproval {
+  repo: string;
+  branch: string;
+  sha: string;
+  approver: string;
+  created_at: number;
+}
+
+export interface StryxBranchQueueRef {
+  id: number;
+  status: string;
+  run_id?: number | null;
+}
+
+export interface StryxMergeQueueItem {
+  id: number;
+  repo: string;
+  branch: string;
+  source_sha: string;
+  target_branch: string;
+  requested_by: string;
+  status: string; // queued | rebasing | testing | merged | failed | cancelled
+  run_id: number | null;
+  merged_sha: string | null;
+  delete_branch: boolean;
+  source_project: string | null;
+  ticket_ref: string | null;
+  detail: string | null;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  position?: number | null;
+  approvals?: StryxApproval[];
+}
+
 export interface StryxBranch {
   name: string;
   sha: string;
@@ -33,6 +68,8 @@ export interface StryxBranch {
   has_ci: boolean;
   ci_jobs: StryxCiJobSpec[];
   dag?: StryxDagNode[];
+  approvals?: StryxApproval[];
+  active_queue_item?: StryxBranchQueueRef | null;
 }
 
 export interface StryxCiJobRun {
@@ -212,4 +249,62 @@ export async function revokeStryxToken(patId: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error(await readError(res));
+}
+
+export async function approveStryxBranch(
+  repo: string,
+  payload: { branch: string; sha?: string },
+): Promise<{ repo: string; branch: string; sha: string; approvals: StryxApproval[] }> {
+  const res = await authenticatedFetch(`/v1/stryx-git/repos/${encodeURIComponent(repo)}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as {
+    repo: string;
+    branch: string;
+    sha: string;
+    approvals: StryxApproval[];
+  };
+}
+
+export async function fetchStryxQueue(params?: {
+  repo?: string;
+  limit?: number;
+}): Promise<StryxMergeQueueItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.repo) qs.set("repo", params.repo);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await authenticatedFetch(`/v1/stryx-git/queue${suffix}`);
+  if (!res.ok) throw new Error(await readError(res));
+  const data = (await res.json()) as { items?: StryxMergeQueueItem[] };
+  return data.items ?? [];
+}
+
+export async function enqueueStryxMerge(
+  repo: string,
+  payload: {
+    branch: string;
+    delete_branch?: boolean;
+    source_project?: string;
+    ticket_ref?: string;
+  },
+): Promise<StryxMergeQueueItem> {
+  const res = await authenticatedFetch(`/v1/stryx-git/repos/${encodeURIComponent(repo)}/queue`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxMergeQueueItem;
+}
+
+export async function cancelStryxQueueItem(itemId: number): Promise<StryxMergeQueueItem> {
+  const res = await authenticatedFetch(`/v1/stryx-git/queue/${itemId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxMergeQueueItem;
 }
