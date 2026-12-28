@@ -39,6 +39,7 @@ export const SECTION_CATALOGS: Readonly<Record<SettingsSectionId, readonly Setti
   account: ACCOUNT_SETTINGS,
   admin: ADMIN_SETTINGS,
   members: MEMBERS_SETTINGS,
+  "service-accounts": [],
   policies: POLICIES_SETTINGS,
   sharing: SHARING_SETTINGS,
   archived: ARCHIVED_SETTINGS,

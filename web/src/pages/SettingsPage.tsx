@@ -467,6 +467,9 @@ import { WidenWindowForRightSidebarControl } from "./settings/WidenWindowForRigh
 const MembersPage = lazy(() =>
   import("@/pages/MembersPage").then((m) => ({ default: m.MembersPage })),
 );
+const ServiceAccountsPage = lazy(() =>
+  import("@/pages/ServiceAccountsPage").then((m) => ({ default: m.ServiceAccountsPage })),
+);
 const PoliciesPage = lazy(() =>
   import("@/pages/PoliciesPage").then((m) => ({ default: m.PoliciesPage })),
 );
@@ -505,6 +508,7 @@ export function SettingsPage() {
   if (
     section === "admin" ||
     section === "members" ||
+    section === "service-accounts" ||
     section === "policies" ||
     section === "sharing"
   ) {
@@ -514,6 +518,8 @@ export function SettingsPage() {
           <AdminGeneralPage />
         ) : section === "members" ? (
           <MembersPage />
+        ) : section === "service-accounts" ? (
+          <ServiceAccountsPage />
         ) : section === "policies" ? (
           <PoliciesPage />
         ) : (

@@ -438,74 +438,78 @@ def create_client_credentials_handler(
     cookie_secret = cookie_config.cookie_secret
     provider_name = auth_provider._source
 
-    config = MachineClientConfig.from_env()
-    if config is None:
-        _logger.debug(
-            "client-credentials: no machine client configured (%s unset); the grant stays off",
-            _CLIENT_ID_ENV,
-        )
-        return None
-    # Vetting the principal needs a live store, so an unsuitable or
-    # unverifiable sub leaves the grant unbuilt rather than refusing to
-    # start — unlike a bad config, which raises above.
-    verdict = _vet_machine_sub(permission_store, config.sub)
-    if verdict is _SubVerdict.ADMIN:
-        _logger.error(
-            "client-credentials: %s=%r is an admin principal; refusing to enable "
-            "the machine grant. The path allowlist does NOT cover the "
-            "is_admin→OWNER override in /v1/sessions, so an admin machine client "
-            "would own every session. Point %s at a distinct, non-admin identity.",
-            _SUB_ENV,
-            config.sub,
-            _SUB_ENV,
-        )
-        return None
-    if verdict is _SubVerdict.UNVERIFIABLE:
-        _logger.error(
-            "client-credentials: the permission store could not say whether %s=%r "
-            "is an admin (traceback above); refusing to enable the machine grant "
-            "rather than allow an unvetted principal. This is a store fault, not "
-            "necessarily a bad %s — retry once the store answers.",
-            _SUB_ENV,
-            config.sub,
-            _SUB_ENV,
-        )
-        return None
-    if permission_store is None:
-        _logger.warning(
-            "client-credentials: no permission store wired — the admin-sub guard "
-            "could not run for %s=%r (the store-backed OWNER override is inert "
-            "without a store)",
-            _SUB_ENV,
-            config.sub,
-        )
-    _warn_if_sub_is_a_real_account(permission_store, config.sub)
-    _logger.info(
-        "client-credentials: grant_type=client_credentials enabled on /oauth/token "
-        "for client_id=%s (sub=%s); cookie_secret keys both %s verification and "
-        "token signing, so rotating it invalidates the stored hash and every "
-        "issued token",
-        config.client_id,
-        config.sub,
-        _CLIENT_SECRET_HASH_ENV,
-    )
+    env_config = MachineClientConfig.from_env()
+    if env_config is not None:
+        # Vetting the principal needs a live store, so an unsuitable or
+        # unverifiable sub disables the env client rather than refusing to start.
+        verdict = _vet_machine_sub(permission_store, env_config.sub)
+        if verdict is _SubVerdict.ADMIN:
+            _logger.error(
+                "client-credentials: %s=%r is an admin principal; refusing to enable "
+                "the env machine grant. Point %s at a distinct, non-admin identity.",
+                _SUB_ENV,
+                env_config.sub,
+                _SUB_ENV,
+            )
+            env_config = None
+        elif verdict is _SubVerdict.UNVERIFIABLE:
+            _logger.error(
+                "client-credentials: the permission store could not say whether %s=%r "
+                "is an admin; refusing to enable the env machine grant.",
+                _SUB_ENV,
+                env_config.sub,
+            )
+            env_config = None
+        else:
+            if permission_store is None:
+                _logger.warning(
+                    "client-credentials: no permission store wired — the admin-sub guard "
+                    "could not run for %s=%r",
+                    _SUB_ENV,
+                    env_config.sub,
+                )
+            _warn_if_sub_is_a_real_account(permission_store, env_config.sub)
+            _logger.info(
+                "client-credentials: env client_id=%s (sub=%s) enabled on /oauth/token",
+                env_config.client_id,
+                env_config.sub,
+            )
 
     _rate_limiter = SlidingWindowRateLimiter(
         _TOKEN_RATE_MAX, _TOKEN_RATE_WINDOW_SECONDS, RATE_LIMITER_MAX_KEYS
     )
 
     def handle_client_credentials(request: Request, form: FormData) -> Response:
-        """Exchange machine client credentials for a delegated token.
+        """Exchange machine / service-account credentials for a delegated token.
 
-        The principal is re-vetted once the client has authenticated, so
-        promoting the machine ``sub`` to admin stops new tokens without a
-        restart (issued ones are bounded by the TTL).
+        Supports both the optional env-configured client and any admin-created
+        service accounts persisted in ``service_accounts.json``. Each matched
+        principal is re-vetted as non-admin on every mint.
         """
-        # Ahead of the credential comparison: a limiter that only counted
-        # failed authentications would still answer the guess that happened to
-        # be right, so the guess RATE is what has to be bounded. ``slow_down``
-        # + 429 is the shape the device grant's throttle already answers with
-        # (RFC 8628 §3.5).
+        from omnigent.server.service_accounts import (
+            list_service_accounts,
+            touch_service_account_used,
+        )
+
+        stored_accounts = list_service_accounts()
+        candidates: list[tuple[MachineClientConfig, bool]] = []
+        if env_config is not None:
+            candidates.append((env_config, False))
+        for rec in stored_accounts:
+            candidates.append(
+                (
+                    MachineClientConfig(
+                        client_id=rec.client_id,
+                        secret_hash=rec.secret_hash,
+                        sub=rec.sub,
+                        token_ttl_seconds=rec.token_ttl_seconds,
+                    ),
+                    True,
+                )
+            )
+        if not candidates:
+            return oauth_error("unsupported_grant_type")
+
         client_ip = request.client.host if request.client else "unknown"
         if not _rate_limiter.allow(client_ip, time.time()):
             return oauth_error("slow_down", status_code=429)
@@ -514,55 +518,53 @@ def create_client_credentials_handler(
         if presented is None:
             return _invalid_client(request)
         client_id, secret = presented
-        if not _client_matches(client_id, secret, config, cookie_secret):
+
+        matched: MachineClientConfig | None = None
+        matched_is_stored = False
+        for cfg, is_stored in candidates:
+            if _client_matches(client_id, secret, cfg, cookie_secret):
+                matched = cfg
+                matched_is_stored = is_stored
+        if matched is None:
             return _invalid_client(request)
 
-        verdict = _vet_machine_sub(permission_store, config.sub)
+        verdict = _vet_machine_sub(permission_store, matched.sub)
         if verdict is _SubVerdict.ADMIN:
             _logger.error(
-                "oauth/token: refusing to mint for %s=%r — the principal is now an "
-                "admin, and an admin machine token would own every session",
-                _SUB_ENV,
-                config.sub,
+                "oauth/token: refusing to mint for sub=%r — the principal is an admin",
+                matched.sub,
             )
             return oauth_error("unauthorized_client")
         if verdict is _SubVerdict.UNVERIFIABLE:
             _logger.error(
-                "oauth/token: refusing to mint for %s=%r — the permission store "
-                "could not say whether the principal is an admin (traceback "
-                "above), so the grant fails closed until it answers",
-                _SUB_ENV,
-                config.sub,
+                "oauth/token: refusing to mint for sub=%r — permission store unverifiable",
+                matched.sub,
             )
             return oauth_error("unauthorized_client")
 
         access_token = mint_delegated_token(
-            config.sub,
+            matched.sub,
             cookie_secret,
-            config.token_ttl_seconds,
+            matched.token_ttl_seconds,
             provider_name,
-            # No stored grant to revoke, so no claim — this is what tells the
-            # auth layer to skip the denylist lookup for a machine token.
             grant_id=None,
-            client_id=config.client_id,
+            client_id=matched.client_id,
             jti=secrets.token_urlsafe(16),
             scope=DELEGATED_SCOPE,
         )
+        if matched_is_stored:
+            touch_service_account_used(matched.client_id)
         _logger.info(
             "oauth/token: issued client-credentials token for client_id=%s (sub=%s)",
-            config.client_id,
-            config.sub,
+            matched.client_id,
+            matched.sub,
         )
         return JSONResponse(
             status_code=200,
             content={
                 "access_token": access_token,
                 "token_type": "Bearer",
-                "expires_in": config.token_ttl_seconds,
-                # RFC 6749 §5.1: REQUIRED when the granted scope differs from
-                # any the client asked for. A client-sent ``scope`` is ignored
-                # — this grant always issues DELEGATED_SCOPE — so it always
-                # differs and is always sent.
+                "expires_in": matched.token_ttl_seconds,
                 "scope": DELEGATED_SCOPE,
             },
             headers=NO_STORE_HEADERS,

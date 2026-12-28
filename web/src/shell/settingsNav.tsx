@@ -16,6 +16,7 @@ import {
   BrainIcon,
   DownloadIcon,
   GitBranchIcon,
+  KeyRoundIcon,
   KeyboardIcon,
   PaletteIcon,
   PanelRightOpenIcon,
@@ -56,6 +57,7 @@ export type SettingsSectionId =
   | "account"
   | "admin"
   | "members"
+  | "service-accounts"
   | "policies"
   | "sharing"
   | "archived"
@@ -77,6 +79,7 @@ const SECTION_IDS: readonly SettingsSectionId[] = [
   "account",
   "admin",
   "members",
+  "service-accounts",
   "policies",
   "sharing",
   "archived",
@@ -191,6 +194,8 @@ export function settingsNavGroups(
     // so drop both from the nav there. Policies stays: global policies apply
     // to a solo user's own sessions too.
     if (!isSingleUser) adminItems.push({ id: "members", label: "Members", icon: UsersIcon });
+    if (!isSingleUser)
+      adminItems.push({ id: "service-accounts", label: "Service accounts", icon: KeyRoundIcon });
     adminItems.push({ id: "policies", label: "Policies", icon: ShieldCheckIcon });
     if (!isSingleUser) adminItems.push({ id: "sharing", label: "Sharing", icon: Share2Icon });
   }
@@ -231,7 +236,7 @@ export function useSettingsRoute(): {
   const singleUser = isSingleUserMode(info);
   const isValidSection =
     (SECTION_IDS as readonly string[]).includes(next) &&
-    !(singleUser && (next === "members" || next === "sharing")) &&
+    !(singleUser && (next === "members" || next === "service-accounts" || next === "sharing")) &&
     !(next === "admin" && !adminGeneralSettingsAvailable(info)) &&
     !(next === "custom-agents" && !customAgentsSettingsEnabled(info)) &&
     !(next === "managed-memory" && (info === "loading" || info.memory !== true));

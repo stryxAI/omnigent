@@ -7642,6 +7642,21 @@ def create_app(
             )
             _logger.info("login-grant: /oauth/token + /oauth/revoke enabled")
 
+        if isinstance(auth_provider, UnifiedAuthProvider) and auth_provider._source in (
+            "oidc",
+            "accounts",
+        ):
+            from omnigent.server.routes.service_accounts import create_service_accounts_router
+
+            app.include_router(
+                create_service_accounts_router(
+                    auth_provider=auth_provider,
+                    permission_store=permission_store,
+                ),
+                prefix="/v1",
+                tags=["service-accounts"],
+            )
+
     # Mount the built web SPA at "/" if a build is present. The SPA is
     # built into ``omnigent/server/static/web-ui/`` by ``web/``'s Vite
     # build (see ``web/vite.config.ts`` ``build.outDir``). The mount stays
