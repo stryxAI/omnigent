@@ -52,6 +52,8 @@ import {
   ArchiveRestoreIcon,
   AlertTriangleIcon,
   BotIcon,
+  CheckIcon,
+  CopyIcon,
   DownloadIcon,
   FileDiffIcon,
   FilesIcon,
@@ -69,6 +71,8 @@ import {
   PanelRightIcon,
   PinIcon,
   PlusIcon,
+  RefreshCwIcon,
+  SmartphoneIcon,
   SquareCheckIcon,
   SquareIcon,
   TerminalIcon,
@@ -79,6 +83,8 @@ import {
   ClockIcon,
   SearchIcon,
 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import { copyText } from "@/lib/clipboard";
 import { useTheme } from "next-themes";
 import { PageScroll } from "@/components/PageScroll";
 import { SettingsGroup } from "@/components/SettingsGroup";
@@ -208,6 +214,7 @@ import {
   type DatabricksConnectionStatus,
 } from "@/lib/databricksIntegration";
 import {
+  authenticatedFetch,
   getCurrentIsAdmin,
   getCurrentUserId,
   resolveIdentity,
@@ -3396,6 +3403,46 @@ function AccountSection() {
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwDone, setPwDone] = useState(false);
 
+  // One-time QR code mobile login dialog state (OIDC mode).
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrData, setQrData] = useState<{ url: string; expiresAt: number } | null>(null);
+  const [qrNow, setQrNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [qrCopied, setQrCopied] = useState(false);
+
+  const mintMobileQr = useCallback(async () => {
+    setQrLoading(true);
+    setQrError(null);
+    setQrCopied(false);
+    try {
+      const res = await authenticatedFetch("/auth/mobile-login", { method: "POST" });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(errBody?.error || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as { url: string; expires_at: number };
+      setQrData({ url: data.url, expiresAt: data.expires_at });
+      setQrNow(Math.floor(Date.now() / 1000));
+    } catch (err) {
+      setQrData(null);
+      setQrError(err instanceof Error ? err.message : "Failed to generate QR code.");
+    } finally {
+      setQrLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!qrOpen || !qrData) return;
+    const timer = window.setInterval(() => {
+      setQrNow(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [qrOpen, qrData]);
+
+  const qrRemainingSec = qrData ? Math.max(0, qrData.expiresAt - qrNow) : 0;
+  const qrExpired = qrData !== null && qrRemainingSec === 0;
+
   useEffect(() => {
     if (capabilitiesLoading) return;
     let active = true;
@@ -3486,6 +3533,19 @@ function AccountSection() {
               </Button>
             </SettingsItem>
           )}
+          {!accountsEnabled && (
+            <Button
+              variant="ghost"
+              className="w-full justify-start gap-2"
+              onClick={() => {
+                setQrOpen(true);
+                void mintMobileQr();
+              }}
+              componentId="settings.account.mobile_qr_login"
+            >
+              <SmartphoneIcon className="size-4" /> Connect mobile device (QR code)
+            </Button>
+          )}
           <SettingsItem entry={ACCOUNT_SIGN_OUT_ENTRY}>
             <Button
               {...settingsControlProps(ACCOUNT_SIGN_OUT_ENTRY, "signOut")}
@@ -3499,6 +3559,93 @@ function AccountSection() {
           </SettingsItem>
         </div>
       </div>
+
+      <Dialog
+        open={qrOpen}
+        onOpenChange={(open) => {
+          setQrOpen(open);
+          if (!open) {
+            setQrData(null);
+            setQrError(null);
+            setQrCopied(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Connect a mobile device</DialogTitle>
+            <DialogDescription>
+              Scan this one-time QR code with your phone&apos;s camera to sign in directly in your
+              mobile browser (valid for 2 minutes).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col items-center gap-4 py-2">
+            {qrLoading ? (
+              <div className="flex size-56 items-center justify-center rounded-xl border border-border bg-muted/30">
+                <Loader2Icon className="size-6 animate-spin text-muted-foreground" />
+              </div>
+            ) : qrError ? (
+              <div className="w-full rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                {qrError}
+              </div>
+            ) : qrData ? (
+              <>
+                <div
+                  className={cn(
+                    "relative rounded-xl bg-white p-4 shadow-sm ring-1 ring-border/40",
+                    qrExpired && "opacity-30",
+                  )}
+                >
+                  <QRCodeSVG value={qrData.url} size={208} level="M" />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {qrExpired
+                    ? "QR code expired — generate a new one."
+                    : `Single-use · expires in ${Math.floor(qrRemainingSec / 60)}:${String(qrRemainingSec % 60).padStart(2, "0")}`}
+                </p>
+              </>
+            ) : null}
+
+            <div className="flex w-full items-center justify-center gap-2">
+              {qrData && !qrExpired && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    void copyText(qrData.url).then(() => {
+                      setQrCopied(true);
+                      window.setTimeout(() => setQrCopied(false), 2000);
+                    });
+                  }}
+                >
+                  {qrCopied ? (
+                    <>
+                      <CheckIcon className="size-3.5" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <CopyIcon className="size-3.5" /> Copy link
+                    </>
+                  )}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant={qrExpired || qrError ? "default" : "outline"}
+                size="sm"
+                className="gap-1.5"
+                disabled={qrLoading}
+                onClick={() => void mintMobileQr()}
+              >
+                <RefreshCwIcon className="size-3.5" /> New QR code
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={pwOpen}

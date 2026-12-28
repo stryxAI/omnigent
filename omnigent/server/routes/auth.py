@@ -25,6 +25,7 @@ These routes are only mounted when ``OMNIGENT_AUTH_PROVIDER=oidc``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import html
 import json
@@ -171,6 +172,23 @@ class _CliTicket:
 
 
 @dataclass
+class _MobileLoginToken:
+    """A single-use, short-lived token to sign a mobile browser in via QR code.
+
+    Created by ``POST /auth/mobile-login`` (authenticated) and redeemed once
+    by ``GET /auth/mobile-login/redeem?t=<token>`` to mint a regular OIDC
+    session cookie without bouncing through the IdP's mobile app links.
+    """
+
+    user_id: str
+    created_at: float = field(default_factory=time.time)
+
+
+_MOBILE_LOGIN_TTL_SECONDS = 120
+_MOBILE_LOGIN_MAX_ENTRIES = 256
+
+
+@dataclass
 class _NativeCode:
     """A one-time code issued to a native app's redirect.
 
@@ -261,6 +279,8 @@ def create_auth_router(
     _cli_tickets: dict[str, _CliTicket] = {}
     # One-time codes for native sign-ins. Single-use, 60 s.
     _native_codes: dict[str, _NativeCode] = {}
+    # Single-use QR tokens for mobile browser sign-in. Single-use, 120 s.
+    _mobile_tokens: dict[str, _MobileLoginToken] = {}
 
     def _verified_state(request: Request, state: str | None) -> dict[str, object] | None:
         """Return the signed auth state when its cookie is valid and matches ``state``."""
@@ -763,6 +783,96 @@ def create_auth_router(
                     "expires_at": now + _OIDC_INVITE_TTL_SECONDS,
                 },
             )
+
+    @router.post("/mobile-login")
+    async def mobile_login_mint(request: Request) -> Response:
+        """Mint a single-use, 2-minute QR login URL for the signed-in user."""
+        from fastapi.responses import JSONResponse
+
+        caller = auth_provider.get_user_id(request)
+        if caller is None:
+            return JSONResponse(status_code=401, content={"error": "not authenticated"})
+
+        now = time.time()
+        expired = [
+            k for k, v in _mobile_tokens.items() if now - v.created_at > _MOBILE_LOGIN_TTL_SECONDS
+        ]
+        for k in expired:
+            _mobile_tokens.pop(k, None)
+        while len(_mobile_tokens) >= _MOBILE_LOGIN_MAX_ENTRIES:
+            oldest = min(_mobile_tokens, key=lambda k: _mobile_tokens[k].created_at)
+            _mobile_tokens.pop(oldest, None)
+
+        token = secrets.token_urlsafe(32)
+        _mobile_tokens[token] = _MobileLoginToken(user_id=caller, created_at=now)
+        redeem_url = f"{config.base_url}/auth/mobile-login/redeem?t={token}"
+        return JSONResponse(
+            status_code=200,
+            headers={"Cache-Control": "no-store"},
+            content={
+                "url": redeem_url,
+                "expires_at": int(now + _MOBILE_LOGIN_TTL_SECONDS),
+                "ttl_seconds": _MOBILE_LOGIN_TTL_SECONDS,
+            },
+        )
+
+    @router.get("/mobile-login/redeem")
+    async def mobile_login_redeem(request: Request, t: str | None = None) -> Response:
+        """Redeem a single-use mobile QR token and set the OIDC session cookie."""
+        base_path = getattr(request.app.state, "base_path", "")
+        now = time.time()
+        expired = [
+            k for k, v in _mobile_tokens.items() if now - v.created_at > _MOBILE_LOGIN_TTL_SECONDS
+        ]
+        for k in expired:
+            _mobile_tokens.pop(k, None)
+
+        entry = _mobile_tokens.pop(t, None) if t else None
+        if entry is None or now - entry.created_at > _MOBILE_LOGIN_TTL_SECONDS:
+            return HTMLResponse(
+                content=(
+                    "<!doctype html><html><head><meta charset='utf-8'>"
+                    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<title>QR code expired</title>"
+                    "<style>body{font-family:system-ui,sans-serif;background:#0b0b0f;color:#f4f4f5;"
+                    "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}"
+                    ".card{max-width:380px;background:#18181b;border:1px solid #27272a;border-radius:12px;padding:24px;text-align:center}"
+                    "a{display:inline-block;margin-top:16px;padding:10px 16px;border-radius:8px;background:#dc2626;color:#fff;text-decoration:none;font-weight:500}"
+                    "</style></head><body><div class='card'>"
+                    "<h2>Lien expiré ou déjà utilisé</h2>"
+                    "<p>Générez un nouveau QR code depuis <strong>Settings → Account</strong> sur votre ordinateur.</p>"
+                    f"<a href='{base_path or '/'}'>Retour à l'accueil</a>"
+                    "</div></body></html>"
+                ),
+                status_code=410,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        session_jwt = mint_session_cookie(
+            user_id=entry.user_id,
+            cookie_secret=config.cookie_secret,
+            ttl_hours=config.session_ttl_hours,
+            provider=config.provider_type,
+        )
+        if permission_store is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(permission_store.record_login, entry.user_id)
+
+        response = RedirectResponse(
+            url=f"{base_path}/",
+            status_code=302,
+            headers={"Cache-Control": "no-store"},
+        )
+        response.set_cookie(
+            key=_session_cookie,
+            value=session_jwt,
+            max_age=config.session_ttl_hours * 3600,
+            httponly=True,
+            secure=_secure,
+            samesite="lax",
+            path="/",
+        )
+        return response
 
     @router.get("/logout")
     async def logout(request: Request) -> Response:
