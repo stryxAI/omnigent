@@ -665,10 +665,17 @@ class UnifiedAuthProvider(AuthProvider):
         """
         from omnigent.db.account_authority import bind_account_authority, clear_account_authority
         from omnigent.db.db_models import current_workspace_id
-        from omnigent.server.permissions import set_request_bound_runner_id
+        from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
+        from omnigent.server.permissions import (
+            get_request_bound_runner_id,
+            set_request_bound_runner_id,
+        )
 
         clear_account_authority()
         set_request_bound_runner_id(None)
+        raw_tunnel_token = (request.headers.get(RUNNER_TUNNEL_TOKEN_HEADER) or "").strip()
+        if raw_tunnel_token:
+            set_request_bound_runner_id(token_bound_runner_id(raw_tunnel_token))
         identity = request.scope.get(_CONNECTION_IDENTITY_KEY)
         if (
             isinstance(identity, _ConnectionIdentity)
@@ -677,9 +684,10 @@ class UnifiedAuthProvider(AuthProvider):
         ):
             if identity.user_id is not None and identity.generation is not None:
                 bind_account_authority(identity.user_id, identity.generation)
-            scoped_runner_id = request.scope.get(TOKEN_RUNNER_ID_SCOPE_KEY)
-            if isinstance(scoped_runner_id, str) and scoped_runner_id:
-                set_request_bound_runner_id(scoped_runner_id)
+            if get_request_bound_runner_id() is None:
+                scoped_runner_id = request.scope.get(TOKEN_RUNNER_ID_SCOPE_KEY)
+                if isinstance(scoped_runner_id, str) and scoped_runner_id:
+                    set_request_bound_runner_id(scoped_runner_id)
             return identity.user_id
         if self._source in ("oidc", "accounts"):
             return self._check_cookie(request)

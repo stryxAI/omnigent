@@ -135,9 +135,9 @@ def require_user(
     :returns: User ID string, or ``None`` if no auth provider.
     :raises OmnigentError: 401 if the provider returns ``None``.
     """
+    user_id = get_user_id(request, auth_provider)
     if auth_provider is None:
         return None
-    user_id = auth_provider.get_user_id(request)
     if user_id is None:
         raise OmnigentError(
             "Authentication required",
