@@ -1,31 +1,61 @@
-import { GlobeIcon, LockIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import { EyeIcon, LockIcon, PencilIcon, UserPlusIcon, UsersIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export type ShareScope = "public" | "shared" | "private";
+export type ShareScope = "public_edit" | "public_read" | "public" | "shared" | "private";
+
+export function isPublicShareScope(scope: ShareScope | null | undefined): boolean {
+  return scope === "public_edit" || scope === "public_read" || scope === "public";
+}
+
+export function isValidShareScope(value: unknown): value is ShareScope {
+  return (
+    value === "public_edit" ||
+    value === "public_read" ||
+    value === "public" ||
+    value === "shared" ||
+    value === "private"
+  );
+}
+
+const PUBLIC_EDIT_META = {
+  label: "All",
+  buttonLabel: "All · Edit",
+  title: "Everyone in workspace can edit",
+  buttonTitle: "Everyone in workspace can edit — click to manage sharing",
+  className: "bg-success/12 text-success",
+  buttonClassName:
+    "border border-success/35 bg-success/15 text-success hover:bg-success/25 shadow-none",
+  Icon: PencilIcon,
+};
 
 const SCOPE_META: Record<
   ShareScope,
   {
     label: string;
+    buttonLabel: string;
     title: string;
     buttonTitle: string;
     className: string;
     buttonClassName: string;
-    Icon: typeof GlobeIcon;
+    Icon: typeof EyeIcon;
   }
 > = {
-  public: {
+  public_edit: PUBLIC_EDIT_META,
+  public: PUBLIC_EDIT_META,
+  public_read: {
     label: "All",
-    title: "Shared with everyone in workspace",
-    buttonTitle: "Shared with everyone in workspace — click to manage sharing",
-    className: "bg-success/12 text-success",
+    buttonLabel: "All · View",
+    title: "Everyone in workspace can view",
+    buttonTitle: "Everyone in workspace can view — click to manage sharing",
+    className: "bg-sky-500/15 text-sky-400",
     buttonClassName:
-      "border border-success/35 bg-success/15 text-success hover:bg-success/25 shadow-none",
-    Icon: GlobeIcon,
+      "border border-sky-500/35 bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 shadow-none",
+    Icon: EyeIcon,
   },
   shared: {
     label: "Shared",
+    buttonLabel: "Shared",
     title: "Shared with specific people",
     buttonTitle: "Shared with specific people — click to manage sharing",
     className: "bg-warning/15 text-warning",
@@ -35,6 +65,7 @@ const SCOPE_META: Record<
   },
   private: {
     label: "Private",
+    buttonLabel: "Private",
     title: "Private (only you)",
     buttonTitle: "Private (only you) — click to share",
     className: "bg-muted text-muted-foreground",
@@ -45,7 +76,7 @@ const SCOPE_META: Record<
 };
 
 export function shareScopeLabel(scope: ShareScope | null | undefined): string {
-  return scope ? SCOPE_META[scope].label : "Share";
+  return scope ? SCOPE_META[scope].buttonLabel : "Share";
 }
 
 export function ShareScopeBadge({
@@ -96,7 +127,7 @@ export function ShareScopeButton({
 }) {
   const meta = scope ? SCOPE_META[scope] : null;
   const Icon = meta ? meta.Icon : UserPlusIcon;
-  const label = meta ? meta.label : "Share";
+  const label = meta ? meta.buttonLabel : "Share";
   const resolvedTitle = title ?? (meta ? meta.buttonTitle : ariaLabel);
 
   return (

@@ -37,8 +37,8 @@ export interface Space {
   created_at?: number;
   /** How it is shared: as a space, or as a template. Older servers omit it. */
   share_mode?: SpaceShareMode;
-  /** Effective sharing scope: workspace-wide ("public"), named ("shared"), or "private". */
-  share_scope?: "public" | "shared" | "private" | null;
+  /** Effective sharing scope: workspace-wide ("public_edit" / "public_read"), named ("shared"), or "private". */
+  share_scope?: "public_edit" | "public_read" | "public" | "shared" | "private" | null;
   /** The ID its template link carries (`/space/template/<id>`). Older servers omit it. */
   template_id?: string;
   /**
@@ -324,7 +324,9 @@ function parseSpace(value: unknown): Space {
     ...(value.share_mode === "space" || value.share_mode === "template"
       ? { share_mode: value.share_mode }
       : {}),
-    ...(value.share_scope === "public" ||
+    ...(value.share_scope === "public_edit" ||
+    value.share_scope === "public_read" ||
+    value.share_scope === "public" ||
     value.share_scope === "shared" ||
     value.share_scope === "private"
       ? { share_scope: value.share_scope }
@@ -987,7 +989,7 @@ export async function callSpaceRpc(
 export interface PinnedSpace {
   id: string;
   name: string;
-  share_scope?: "public" | "shared" | "private" | null;
+  share_scope?: "public_edit" | "public_read" | "public" | "shared" | "private" | null;
 }
 
 export interface SpaceShelf {
@@ -1008,6 +1010,8 @@ function parseShelf(value: unknown): SpaceShelf {
               id: pin.id,
               name: pin.name,
               share_scope:
+                pin.share_scope === "public_edit" ||
+                pin.share_scope === "public_read" ||
                 pin.share_scope === "public" ||
                 pin.share_scope === "shared" ||
                 pin.share_scope === "private"

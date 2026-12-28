@@ -1,5 +1,5 @@
-import { GlobeIcon, LockIcon, UsersIcon } from "lucide-react";
-import type { ShareScope } from "@/components/ShareScopeBadge";
+import { EyeIcon, LockIcon, PencilIcon, UsersIcon } from "lucide-react";
+import { isPublicShareScope, type ShareScope } from "@/components/ShareScopeBadge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -13,13 +13,17 @@ interface SegmentOption {
 }
 
 const ACTIVE_TONE: Record<ShareScope, string> = {
+  public_edit: "border-success/35 bg-success/15 text-success",
   public: "border-success/35 bg-success/15 text-success",
+  public_read: "border-sky-500/35 bg-sky-500/15 text-sky-400",
   shared: "border-warning/40 bg-warning/15 text-warning",
   private: "border-border bg-muted text-foreground",
 };
 
-const SCOPE_ICON: Record<ShareScope, typeof GlobeIcon> = {
-  public: GlobeIcon,
+const SCOPE_ICON: Record<ShareScope, typeof PencilIcon> = {
+  public_edit: PencilIcon,
+  public: PencilIcon,
+  public_read: EyeIcon,
   shared: UsersIcon,
   private: LockIcon,
 };
@@ -46,6 +50,7 @@ export function SessionVisibilityToggle({
   disabled?: boolean;
   className?: string;
 }) {
+  const inheritedIsPublic = isPublicShareScope(inheritedScope);
   const options: SegmentOption[] = !allowPublic
     ? [
         {
@@ -65,7 +70,7 @@ export function SessionVisibilityToggle({
       ? [
           {
             id: "public",
-            scope: "public",
+            scope: "public_edit",
             label: "All",
             tooltip: "Override: visible & editable by everyone in workspace",
           },
@@ -84,13 +89,15 @@ export function SessionVisibilityToggle({
         ]
       : [
           {
-            id: hasProject && inheritedScope === "public" ? "inherit" : "public",
-            scope: "public",
+            id: hasProject && inheritedIsPublic ? "inherit" : "public",
+            scope: hasProject && inheritedIsPublic ? inheritedScope : "public_edit",
             label: "All",
             tooltip:
-              hasProject && inheritedScope === "public"
-                ? "Project default: visible & editable by everyone in workspace"
-                : "Override: visible & editable by everyone in workspace",
+              hasProject && inheritedScope === "public_read"
+                ? "Project default: visible (read-only) to everyone in workspace"
+                : hasProject && inheritedIsPublic
+                  ? "Project default: visible & editable by everyone in workspace"
+                  : "Override: visible & editable by everyone in workspace",
           },
           {
             id: !hasProject || inheritedScope === "private" ? "inherit" : "private",

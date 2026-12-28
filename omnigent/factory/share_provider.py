@@ -534,7 +534,7 @@ class SqlProjectShareProvider:
             )
 
     def share_scopes_many(self, project_ids: Sequence[str]) -> dict[str, str]:
-        """Return ``'public' | 'shared' | 'private'`` for each project in *project_ids*."""
+        """Return ``'public_edit' | 'public_read' | 'shared' | 'private'`` for each project."""
         unique = list(dict.fromkeys(parsed for value in project_ids if (parsed := parse_id(value))))
         if not unique:
             return {}
@@ -543,16 +543,20 @@ class SqlProjectShareProvider:
             for start in range(0, len(unique), MAX_LEVELS_BATCH):
                 chunk = unique[start : start + MAX_LEVELS_BATCH]
                 rows = session.execute(
-                    select(SqlProjectShare.project_id, SqlProjectShare.user_id).where(
+                    select(
+                        SqlProjectShare.project_id,
+                        SqlProjectShare.user_id,
+                        SqlProjectShare.level,
+                    ).where(
                         SqlProjectShare.workspace_id == current_workspace_id(),
                         SqlProjectShare.project_id.in_(chunk),
                         SqlProjectShare.level.in_(GRANTABLE_LEVELS),
                     )
                 ).all()
-                for pid, uid in rows:
+                for pid, uid, level in rows:
                     if uid == RESERVED_USER_PUBLIC:
-                        scopes[pid] = "public"
-                    elif scopes.get(pid) != "public":
+                        scopes[pid] = "public_edit" if level >= LEVEL_EDIT else "public_read"
+                    elif scopes.get(pid) not in ("public_edit", "public_read"):
                         scopes[pid] = "shared"
         return scopes
 

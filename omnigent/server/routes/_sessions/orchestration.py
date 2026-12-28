@@ -1550,14 +1550,15 @@ def _build_session_list_item(
         if owner is not None and owner == user_id
         else None
     )
-    share_scope: Literal["public", "shared", "private"] | None = None
+    share_scope: Literal["public_edit", "public_read", "public", "shared", "private"] | None = None
     if permissions_enabled:
         from omnigent.stores.conversation_store import (
             PROJECT_VISIBILITY_LABEL_KEY,
             PROJECT_VISIBILITY_PRIVATE,
         )
 
-        has_public_grant = any(g.user_id == RESERVED_USER_PUBLIC for g in grants)
+        public_grant = next((g for g in grants if g.user_id == RESERVED_USER_PUBLIC), None)
+        direct_public_level = public_grant.level if public_grant is not None else 0
         has_named_grant = any(g.user_id not in (owner, RESERVED_USER_PUBLIC) for g in grants)
         inherits_project = (
             bool(conv.project_id)
@@ -1565,8 +1566,16 @@ def _build_session_list_item(
             != PROJECT_VISIBILITY_PRIVATE
         )
         inherited_scope = project_share_scope if inherits_project else None
-        if has_public_grant or inherited_scope == "public":
-            share_scope = "public"
+        inherited_public_level = (
+            2
+            if inherited_scope in ("public_edit", "public")
+            else (1 if inherited_scope == "public_read" else 0)
+        )
+        effective_public_level = max(direct_public_level, inherited_public_level)
+        if effective_public_level >= 2:
+            share_scope = "public_edit"
+        elif effective_public_level == 1:
+            share_scope = "public_read"
         elif has_named_grant or inherited_scope == "shared":
             share_scope = "shared"
         else:
