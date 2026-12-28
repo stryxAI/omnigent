@@ -129,7 +129,9 @@ DEFAULT_FILESYSTEM_ATTACHMENT_EXTENSIONS: frozenset[str] = (
 )
 
 # Harnesses supporting uploads and history restoration for these file formats.
-FILESYSTEM_ATTACHMENT_HARNESSES: frozenset[str] = frozenset({"claude-native", "codex-native"})
+FILESYSTEM_ATTACHMENT_HARNESSES: frozenset[str] = frozenset(
+    {"claude-native", "codex-native", "antigravity-native"}
+)
 
 # These adapters already render uploaded attachments as local file paths.
 FILESYSTEM_ATTACHMENT_UPLOAD_HARNESSES: frozenset[str] = FILESYSTEM_ATTACHMENT_HARNESSES | {
@@ -137,7 +139,6 @@ FILESYSTEM_ATTACHMENT_UPLOAD_HARNESSES: frozenset[str] = FILESYSTEM_ATTACHMENT_H
     "cursor-native",
     "kiro-native",
     "goose-native",
-    "antigravity-native",
     "qwen-native",
     "kimi-native",
     "hermes-native",
