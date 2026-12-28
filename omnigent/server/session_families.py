@@ -10,7 +10,8 @@ from fastapi import Request
 
 from omnigent.entities import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ, check_session_access
+from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ
+from omnigent.server.permissions import check_session_access
 from omnigent.server.feature_flags import Feature
 from omnigent.server.schemas import SessionFamily
 from omnigent.server.session_orchestration import is_session_closed
