@@ -177,13 +177,15 @@ def resolve_host_owner(
     ``user_id`` is ``None`` (auth disabled) the check is skipped, consistent
     with single-user/local behavior.
     """
+    conv_store = conversation_store or _shared_sandbox_conversation_store
+    perm_store = permission_store or _shared_sandbox_permission_store
     host = host_store.get_host(host_id)
     if host is not None and user_id is not None and host.user_id != user_id:
         if can_use_shared_sandbox_host(
             host,
             user_id=user_id,
-            conversation_store=conversation_store,
-            permission_store=permission_store,
+            conversation_store=conv_store,
+            permission_store=perm_store,
         ):
             return host
     return require_host_owner(host, user_id=user_id)
@@ -202,6 +204,18 @@ def require_host_owner(host: Host | None, *, user_id: str | None) -> Host:
 # :func:`host_absent_error` runs deep in route helpers with no request to read
 # ``app.state`` from.
 _host_sharded = False
+_shared_sandbox_conversation_store: ConversationStore | None = None
+_shared_sandbox_permission_store: PermissionStore | None = None
+
+
+def configure_shared_sandbox_stores(
+    conversation_store: ConversationStore | None,
+    permission_store: PermissionStore | None,
+) -> None:
+    """Register server stores so ``resolve_host_owner`` can authorize shared managed sandboxes."""
+    global _shared_sandbox_conversation_store, _shared_sandbox_permission_store
+    _shared_sandbox_conversation_store = conversation_store
+    _shared_sandbox_permission_store = permission_store
 
 
 def configure_host_sharding(enabled: bool) -> None:

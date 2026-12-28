@@ -3048,9 +3048,13 @@ def create_app(
     from omnigent.runner.transports.ws_tunnel.frames import RUNNER_IDLE_SHUTDOWN_CLOSE_REASON
     from omnigent.runner.transports.ws_tunnel.registry import RunnerSession, TunnelRegistry
     from omnigent.server.host_registry import HostRegistry, RunnerExitReports
-    from omnigent.server.routes._host_launch import configure_host_sharding
+    from omnigent.server.routes._host_launch import (
+        configure_host_sharding,
+        configure_shared_sandbox_stores,
+    )
 
     configure_host_sharding(host_sharded)
+    configure_shared_sandbox_stores(conversation_store, permission_store)
     # A tunnel this replica retires on purpose is a handoff, not a lost runner.
     tunnel_registry = TunnelRegistry(
         on_retire=shutdown_state.note_runner_tunnel_retired,
