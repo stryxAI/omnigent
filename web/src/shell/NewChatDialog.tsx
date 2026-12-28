@@ -188,6 +188,7 @@ import {
   SessionVisibilityToggle,
   type SessionVisibilityChoice,
 } from "@/components/SessionVisibilityToggle";
+import { useIsGuest } from "@/hooks/useUserProfiles";
 import { HarnessFixDialog } from "@/pages/settings/HarnessFixDialog";
 import { applyHarnessFixResult, harnessFixMode, harnessStatus } from "@/lib/harnessFix";
 import { HarnessSetupDialog } from "@/shell/HarnessSetupDialog";
@@ -8000,6 +8001,7 @@ function NewChatLandingContent({
     />
   );
 
+  const isGuest = useIsGuest();
   const showVisibilityToggle =
     !siblingSourceId &&
     homeProjectDraft === null &&
@@ -8014,6 +8016,7 @@ function NewChatLandingContent({
           onChange={setVisibilityChoice}
           inheritedScope={effectiveProjectShareScope}
           hasProject={Boolean(selectedProject || configProjectId)}
+          allowPublic={!isGuest}
           disabled={creating}
           className="ml-auto"
         />

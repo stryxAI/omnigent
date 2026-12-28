@@ -44,7 +44,7 @@ from omnigent.factory.project_settings import (
 )
 from omnigent.factory.seen import seen_key
 from omnigent.factory.ticket_store import DELETE_BATCH
-from omnigent.server.auth import RESERVED_USER_PUBLIC
+from omnigent.server.auth import RESERVED_USER_PUBLIC, is_guest_user
 from omnigent.stores.conversation_store import (
     PROJECT_VISIBILITY_LABEL_KEY,
     PROJECT_VISIBILITY_PRIVATE,
@@ -223,7 +223,11 @@ class SqlProjectShareProvider:
             and direct_row.level in GRANTABLE_LEVELS
             else None
         )
-        public_row = session.get(SqlProjectShare, (ws, project.id, RESERVED_USER_PUBLIC))
+        public_row = (
+            None
+            if is_guest_user(user_id)
+            else session.get(SqlProjectShare, (ws, project.id, RESERVED_USER_PUBLIC))
+        )
         public = (
             cls._effective_public_level(public_row.level)
             if public_row is not None and public_row.user_id == RESERVED_USER_PUBLIC
@@ -239,6 +243,7 @@ class SqlProjectShareProvider:
         ids = _batch(project_ids)
         if not ids:
             return {}
+        principals = (user_id,) if is_guest_user(user_id) else (user_id, RESERVED_USER_PUBLIC)
         stmt = (
             select(
                 SqlProjectShare.project_id,
@@ -250,7 +255,7 @@ class SqlProjectShareProvider:
             .join(SqlProject, self._project_of_share())
             .where(
                 SqlProjectShare.workspace_id == current_workspace_id(),
-                SqlProjectShare.user_id.in_((user_id, RESERVED_USER_PUBLIC)),
+                SqlProjectShare.user_id.in_(principals),
                 SqlProjectShare.project_id.in_(ids),
             )
         )
@@ -280,6 +285,7 @@ class SqlProjectShareProvider:
     def shared_with_me(self, user_id: str, *, after: str | None, limit: int) -> Page[str]:
         """Projects shared with *user_id* directly or workspace-wide (``__public__``)."""
         limit = _page_limit(limit)
+        principals = (user_id,) if is_guest_user(user_id) else (user_id, RESERVED_USER_PUBLIC)
         stmt = (
             select(
                 SqlProjectShare.project_id,
@@ -291,7 +297,7 @@ class SqlProjectShareProvider:
             .join(SqlProject, self._project_of_share())
             .where(
                 SqlProjectShare.workspace_id == current_workspace_id(),
-                SqlProjectShare.user_id.in_((user_id, RESERVED_USER_PUBLIC)),
+                SqlProjectShare.user_id.in_(principals),
                 SqlProject.user_id != user_id,
             )
         )
@@ -442,6 +448,7 @@ class SqlProjectShareProvider:
             return {}
         metadata = SqlConversationMetadata
         ws = current_workspace_id()
+        principals = (user_id,) if is_guest_user(user_id) else (user_id, RESERVED_USER_PUBLIC)
         stmt = (
             select(
                 metadata.id,
@@ -463,7 +470,7 @@ class SqlProjectShareProvider:
                 and_(
                     SqlProjectShare.workspace_id == metadata.workspace_id,
                     SqlProjectShare.project_id == metadata.project_id,
-                    SqlProjectShare.user_id.in_((user_id, RESERVED_USER_PUBLIC)),
+                    SqlProjectShare.user_id.in_(principals),
                 ),
             )
             .where(metadata.workspace_id == ws, metadata.id.in_(ids))

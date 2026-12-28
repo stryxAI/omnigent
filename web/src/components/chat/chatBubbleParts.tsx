@@ -34,7 +34,36 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { LOOP_TIMER_ORIGIN } from "@/lib/sessionTimersApi";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useUserProfile } from "@/hooks/useUserProfiles";
+
+function MessageAuthorAvatar({ author }: { author: string }) {
+  const profile = useUserProfile(author);
+  const displayName = profile?.displayName ?? null;
+  const label = displayName ? `${displayName} (${author})` : author;
+  const initials = userInitials(displayName ? displayName.replace(/\s+/g, ".") : author);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Avatar
+          size="sm"
+          data-testid="message-author"
+          aria-label={label}
+          className="shrink-0"
+        >
+          {profile?.avatarUrl && <AvatarImage src={profile.avatarUrl} alt={displayName ?? author} />}
+          <AvatarFallback
+            className="font-medium text-white"
+            style={{ backgroundColor: userColor(author) }}
+          >
+            {initials}
+          </AvatarFallback>
+        </Avatar>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { userColor, userColorTint, userInitials } from "@/lib/userBadge";
 import { personName } from "@/projectHome/factoryTicketLabels";
@@ -1601,26 +1630,7 @@ function UserBubble({
               <TooltipContent>Sent by /loop</TooltipContent>
             </Tooltip>
           )}
-          {showAuthorBadge && author && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Avatar
-                  size="sm"
-                  data-testid="message-author"
-                  aria-label={author}
-                  className="shrink-0"
-                >
-                  <AvatarFallback
-                    className="font-medium text-white"
-                    style={{ backgroundColor: userColor(author) }}
-                  >
-                    {userInitials(author)}
-                  </AvatarFallback>
-                </Avatar>
-              </TooltipTrigger>
-              <TooltipContent>{author}</TooltipContent>
-            </Tooltip>
-          )}
+          {showAuthorBadge && author && <MessageAuthorAvatar author={author} />}
           <div className="flex min-w-0 max-w-full flex-col items-end gap-1.5">
             {images.length > 0 && (
               <div

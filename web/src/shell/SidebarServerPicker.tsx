@@ -3,7 +3,9 @@ import { CheckIcon, LogOutIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { toast } from "sonner";
 import { signOutOfBrowserSession } from "@/lib/accountsApi";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useIsGuest, useUserProfile } from "@/hooks/useUserProfiles";
+import { getCurrentAvatarUrl, getCurrentDisplayName } from "@/lib/identity";
 import { CompactShortcutKeys, settingsShortcutKeys } from "@/components/KeyboardShortcut";
 import { Button } from "@/components/ui/button";
 import {
@@ -174,7 +176,15 @@ export const SidebarServerPicker = memo(function SidebarServerPicker() {
     currentManagedName === undefined && currentOwnName !== null
       ? `${currentOwnName} (${currentAddress})`
       : currentHost;
-  const userName = viewerId === "local" ? "Local user" : (viewerId ?? "User");
+  const currentProfile = useUserProfile(viewerId);
+  const isGuest = useIsGuest();
+  const displayName =
+    viewerId === "local"
+      ? "Local user"
+      : (currentProfile?.displayName ?? getCurrentDisplayName() ?? viewerId ?? "User");
+  const avatarUrl =
+    viewerId === "local" ? null : (currentProfile?.avatarUrl ?? getCurrentAvatarUrl());
+  const userName = displayName;
   const browserServerInfo = serverInfo === "loading" ? null : serverInfo;
   const canSignOut = nativeServerPicker
     ? info.canSignOut === true
@@ -225,13 +235,21 @@ export const SidebarServerPicker = memo(function SidebarServerPicker() {
             data-testid="sidebar-server-picker"
           >
             <Avatar className="size-7 after:hidden max-md:size-9">
+              {avatarUrl && <AvatarImage src={avatarUrl} alt={userName} />}
               <AvatarFallback className="bg-secondary font-medium text-sm text-secondary-foreground">
                 {userInitials(userName.replace(/\s+/g, "."))}
               </AvatarFallback>
             </Avatar>
             <span className="flex min-w-0 flex-1 flex-col items-start text-left">
-              <span className="w-full truncate text-left font-medium text-ui text-foreground leading-tight md:leading-4">
-                {userName}
+              <span className="flex w-full items-center gap-1.5">
+                <span className="truncate text-left font-medium text-ui text-foreground leading-tight md:leading-4">
+                  {userName}
+                </span>
+                {isGuest && (
+                  <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-500">
+                    Guest
+                  </span>
+                )}
               </span>
               <span
                 className="w-full truncate text-left text-sm text-muted-foreground leading-tight md:leading-4"

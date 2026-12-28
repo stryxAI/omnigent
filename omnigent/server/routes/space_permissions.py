@@ -267,6 +267,14 @@ def register_space_permissions_routes(
         # the server's public-sharing switch and ceiling. Local user stays refused.
         is_public = grantee == RESERVED_USER_PUBLIC or grantee in store.public_grantees()
         if is_public:
+            from omnigent.server.auth import is_guest_user
+
+            caller = require_user(request, auth_provider)
+            if is_guest_user(caller):
+                raise OmnigentError(
+                    "Guest users cannot share spaces publicly",
+                    code=ErrorCode.FORBIDDEN,
+                )
             if body.user_id.strip() != grantee:
                 raise OmnigentError(
                     "Public access requires the exact public grantee ID",

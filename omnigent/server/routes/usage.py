@@ -566,14 +566,17 @@ def create_usage_router(
         scope: Literal["workspace", "mine"] = Query(default="workspace"),
     ) -> UsageReport:
         """Aggregate LLM token and cost usage across workspace or caller sessions."""
+        from omnigent.server.auth import is_guest_user
+
         user_id = require_user(request, auth_provider)
+        effective_scope: Literal["workspace", "mine"] = "mine" if is_guest_user(user_id) else scope
         factory_runtime = getattr(request.app.state, "factory", None)
         return await asyncio.to_thread(
             _build_usage_report,
             conversation_store,
             user_id,
             include_page_details=flags.enabled(Feature.USAGE_PAGE),
-            scope=scope,
+            scope=effective_scope,
             project_store=project_store,
             permission_store=permission_store,
             factory_runtime=factory_runtime,
@@ -585,7 +588,11 @@ def create_usage_router(
         refresh: bool = Query(default=False),
     ) -> ProviderCreditsResponse:
         """Return live provider credit balances (currently OpenRouter)."""
-        require_user(request, auth_provider)
+        from omnigent.server.auth import is_guest_user
+
+        user_id = require_user(request, auth_provider)
+        if is_guest_user(user_id):
+            return ProviderCreditsResponse(openrouter=None)
         openrouter = await _fetch_openrouter_credits(refresh=refresh)
         return ProviderCreditsResponse(openrouter=openrouter)
 

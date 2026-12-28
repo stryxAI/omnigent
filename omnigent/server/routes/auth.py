@@ -29,6 +29,7 @@ import hmac
 import html
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -585,6 +586,24 @@ def create_auth_router(
         if email in _RESERVED_USERS:
             return fail(403, f"Reserved user name {email!r}")
 
+        # Optional Slack workspace lock: when OMNIGENT_OIDC_ALLOWED_TEAM_ID is
+        # set, require the OIDC id_token's https://slack.com/team_id claim to
+        # match one of the configured workspace IDs.
+        allowed_teams_raw = os.environ.get("OMNIGENT_OIDC_ALLOWED_TEAM_ID", "").strip()
+        if claims is not None:
+            slack_team = claims.get("https://slack.com/team_id")
+            if isinstance(slack_team, str) and slack_team:
+                _logger.info("OIDC login for %s from Slack team_id=%s", email, slack_team)
+            if allowed_teams_raw:
+                allowed_teams = {t.strip() for t in allowed_teams_raw.split(",") if t.strip()}
+                if not isinstance(slack_team, str) or slack_team not in allowed_teams:
+                    _logger.warning(
+                        "Rejecting OIDC login for %s: Slack team_id=%r not in allowed set",
+                        email,
+                        slack_team,
+                    )
+                    return fail(403, "Slack workspace is not permitted on this server")
+
         # Ensure user exists in the permission store, then apply the
         # file-backed admin list. Promotion is additive (never demotes)
         # and is OIDC's only path to admin — the IdP doesn't tell us
@@ -593,6 +612,18 @@ def create_auth_router(
         if permission_store is not None:
             await asyncio.to_thread(permission_store.ensure_user, email)
             await asyncio.to_thread(promote_if_listed, admin_list, permission_store, email)
+
+        # Persist IdP profile metadata (display name + avatar URL, e.g. Slack
+        # `name` and `picture` claims) so UI badges/headers show real names & photos.
+        if claims is not None:
+            from omnigent.server.user_profiles import upsert_user_profile
+
+            await asyncio.to_thread(
+                upsert_user_profile,
+                email,
+                display_name=claims.get("name"),
+                avatar_url=claims.get("picture"),
+            )
 
         # A native sign-in gets a one-time code at its redirect URI;
         # the session is minted when the app exchanges it with its verifier.

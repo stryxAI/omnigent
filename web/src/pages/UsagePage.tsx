@@ -11,7 +11,8 @@ import {
   type UsageGroupBy,
 } from "@/components/usage/UsageBreakdownCharts";
 import { UsageSessionTable } from "@/components/usage/UsageSessionTable";
-import { useProviderCredits, useUsageReport } from "@/hooks/useUsageReport";
+import { useIsGuest } from "@/hooks/useUserProfiles";
+import { useUsageReport, useProviderCredits } from "@/hooks/useUsageReport";
 import { formatSessionCostUsd } from "@/lib/formatCost";
 import {
   formatExactTokens,
@@ -86,11 +87,13 @@ function filterSessions(
 }
 
 export function UsagePage() {
+  const isGuest = useIsGuest();
   const [scope, setScope] = useState<UsageScope>("workspace");
+  const effectiveScope: UsageScope = isGuest ? "mine" : scope;
   const [metric, setMetric] = useState<UsageMetric>("tokens");
   const [groupBy, setGroupBy] = useState<UsageGroupBy>("project");
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
-  const { data, isLoading, isError, refetch } = useUsageReport(scope);
+  const { data, isLoading, isError, refetch } = useUsageReport(effectiveScope);
   const providerCredits = useProviderCredits();
   const { trackClick } = useOmnigentAnalytics();
 
@@ -153,31 +156,33 @@ export function UsagePage() {
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-lg font-semibold">Usage</h1>
-            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
-              {(
-                [
-                  ["workspace", "Workspace"],
-                  ["mine", "My sessions"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    setScope(key);
-                    setSelectedGroup(null);
-                  }}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer",
-                    scope === key
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {!isGuest && (
+              <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                {(
+                  [
+                    ["workspace", "Workspace"],
+                    ["mine", "My sessions"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setScope(key);
+                      setSelectedGroup(null);
+                    }}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer",
+                      scope === key
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
               {(
                 [

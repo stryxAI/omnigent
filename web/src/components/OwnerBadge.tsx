@@ -1,5 +1,6 @@
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useUserProfile } from "@/hooks/useUserProfiles";
 import { userColor, userInitials } from "@/lib/userBadge";
 import { cn } from "@/lib/utils";
 
@@ -34,8 +35,9 @@ export function ownerShortName(owner: string): string {
 }
 
 /**
- * Compact circular initials avatar matching `FactoryAvatar` (`size-4` by default)
- * for sidebar session rows and compact metadata lines.
+ * Compact circular avatar (Slack photo when available, initials fallback)
+ * matching `FactoryAvatar` (`size-4` by default) for sidebar session rows
+ * and compact metadata lines.
  */
 export function OwnerAvatarBadge({
   owner,
@@ -46,17 +48,21 @@ export function OwnerAvatarBadge({
   showName?: boolean;
   className?: string;
 }) {
+  const profile = useUserProfile(owner);
   if (!isRealOwner(owner)) return null;
-  const initials = userInitials(owner);
-  const label = ownerShortName(owner);
+  const displayName = profile?.displayName ?? null;
+  const label = displayName ?? ownerShortName(owner);
+  const initials = userInitials(displayName ? displayName.replace(/\s+/g, ".") : owner);
+  const tooltipText = displayName ? `Created by ${displayName} (${owner})` : `Created by ${owner}`;
   const circle = (
     <Avatar
       size="default"
       data-testid="session-owner-avatar"
-      aria-label={`Created by ${owner}`}
-      title={showName ? undefined : `Created by ${owner}`}
+      aria-label={tooltipText}
+      title={showName ? undefined : tooltipText}
       className={cn("size-4 shrink-0 after:hidden", className)}
     >
+      {profile?.avatarUrl && <AvatarImage src={profile.avatarUrl} alt={label} />}
       <AvatarFallback
         className="text-[0.5625rem] font-semibold leading-none text-white"
         style={{ backgroundColor: userColor(owner) }}
@@ -69,7 +75,7 @@ export function OwnerAvatarBadge({
   return (
     <span
       className="inline-flex min-w-0 items-center gap-1"
-      title={`Created by ${owner}`}
+      title={tooltipText}
       data-testid="session-owner-inline"
     >
       {circle}
@@ -80,7 +86,7 @@ export function OwnerAvatarBadge({
 
 /**
  * Discreet pill shown in the conversation header indicating who originally
- * created the conversation, with full email/identity on hover.
+ * created the conversation, with full name & email on hover.
  */
 export function OwnerHeaderBadge({
   owner,
@@ -89,21 +95,25 @@ export function OwnerHeaderBadge({
   owner: string | null | undefined;
   className?: string;
 }) {
+  const profile = useUserProfile(owner);
   if (!isRealOwner(owner)) return null;
-  const initials = userInitials(owner);
-  const label = ownerShortName(owner);
+  const displayName = profile?.displayName ?? null;
+  const label = displayName ?? ownerShortName(owner);
+  const initials = userInitials(displayName ? displayName.replace(/\s+/g, ".") : owner);
+  const tooltipText = displayName ? `Created by ${displayName} (${owner})` : `Created by ${owner}`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           data-testid="chat-header-owner"
-          aria-label={`Created by ${owner}`}
+          aria-label={tooltipText}
           className={cn(
             "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 p-0.5 lg:pr-2 text-xs text-muted-foreground select-none",
             className,
           )}
         >
           <Avatar size="default" className="size-4 shrink-0 after:hidden">
+            {profile?.avatarUrl && <AvatarImage src={profile.avatarUrl} alt={label} />}
             <AvatarFallback
               className="text-[0.5625rem] font-semibold leading-none text-white"
               style={{ backgroundColor: userColor(owner) }}
@@ -111,10 +121,15 @@ export function OwnerHeaderBadge({
               {initials}
             </AvatarFallback>
           </Avatar>
-          <span className="hidden max-w-28 truncate lg:inline">{label}</span>
+          <span className="hidden max-w-36 truncate lg:inline">{label}</span>
+          {profile?.isGuest && (
+            <span className="hidden rounded bg-amber-500/15 px-1 text-[10px] font-medium text-amber-500 lg:inline">
+              Guest
+            </span>
+          )}
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom">Created by {owner}</TooltipContent>
+      <TooltipContent side="bottom">{tooltipText}</TooltipContent>
     </Tooltip>
   );
 }

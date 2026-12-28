@@ -1,6 +1,7 @@
 import { Fragment, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { Avatar, AvatarFallback, AvatarGroupCount } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarGroupCount, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useUserProfiles } from "@/hooks/useUserProfiles";
 import { getCurrentAuthorId } from "@/lib/identity";
 import { userColor, userInitials } from "@/lib/userBadge";
 import { cn } from "@/lib/utils";
@@ -117,6 +118,7 @@ export function PresenceAvatars() {
   const others = viewers.filter((viewer) => viewer.userId !== self);
   // Spaced row, not an overlapping stack: with at most 3 circles +
   // an overflow chip, full visibility of each face beats the space
+  const profiles = useUserProfiles();
   // savings of AvatarGroup's negative-margin pile-up.
   return (
     <AvatarStack
@@ -124,25 +126,36 @@ export function PresenceAvatars() {
       data-testid="presence-avatars"
       overflowTestId="presence-overflow"
       countClassName="size-6 text-sm"
-      items={others.map((viewer) => ({
-        id: viewer.userId,
-        name: viewer.userId,
-        tooltip: viewer.idle ? `${viewer.userId} (idle)` : viewer.userId,
-        avatar: (
-          <Avatar
-            size="sm"
-            data-testid={`presence-avatar-${viewer.userId}`}
-            className={cn(viewer.idle && "opacity-40 saturate-50")}
-          >
-            <AvatarFallback
-              className="font-medium text-white"
-              style={{ backgroundColor: userColor(viewer.userId) }}
+      items={others.map((viewer) => {
+        const profile = profiles[viewer.userId.toLowerCase()];
+        const displayName = profile?.displayName ?? viewer.userId;
+        const initials = userInitials(
+          profile?.displayName ? profile.displayName.replace(/\s+/g, ".") : viewer.userId,
+        );
+        const tooltipLabel = profile?.displayName
+          ? `${profile.displayName} (${viewer.userId})`
+          : viewer.userId;
+        return {
+          id: viewer.userId,
+          name: displayName,
+          tooltip: viewer.idle ? `${tooltipLabel} (idle)` : tooltipLabel,
+          avatar: (
+            <Avatar
+              size="sm"
+              data-testid={`presence-avatar-${viewer.userId}`}
+              className={cn(viewer.idle && "opacity-40 saturate-50")}
             >
-              {userInitials(viewer.userId)}
-            </AvatarFallback>
-          </Avatar>
-        ),
-      }))}
+              {profile?.avatarUrl && <AvatarImage src={profile.avatarUrl} alt={displayName} />}
+              <AvatarFallback
+                className="font-medium text-white"
+                style={{ backgroundColor: userColor(viewer.userId) }}
+              >
+                {initials}
+              </AvatarFallback>
+            </Avatar>
+          ),
+        };
+      })}
     />
   );
 }

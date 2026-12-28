@@ -50,6 +50,38 @@ RESERVED_USER_LOCAL = "local"
 RESERVED_USER_PUBLIC = "__public__"
 _RESERVED_USERS = frozenset({RESERVED_USER_LOCAL, RESERVED_USER_PUBLIC})
 _TRUTHY_STRINGS = ("1", "true", "yes")
+_INTERNAL_DOMAINS_ENV = "OMNIGENT_INTERNAL_DOMAINS"
+
+
+def resolve_internal_domains() -> frozenset[str]:
+    """Return lowercase internal email domains from ``OMNIGENT_INTERNAL_DOMAINS``.
+
+    When unset or empty, guest mode is disabled and every authenticated user is
+    treated as an internal member (preserving default OSS behavior).
+    """
+    raw = os.environ.get(_INTERNAL_DOMAINS_ENV, "")
+    if not raw or not raw.strip():
+        return frozenset()
+    return frozenset(d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip())
+
+
+def is_guest_user(user_id: str | None) -> bool:
+    """Return ``True`` when *user_id* is an external guest outside internal domains.
+
+    Guests never receive ``__public__`` (workspace-wide) access on projects,
+    sessions, spaces, or workspace usage reports; they can only access
+    resources explicitly shared with them by name.
+    """
+    if not user_id:
+        return False
+    normalized = user_id.strip().lower()
+    if not normalized or normalized in _RESERVED_USERS:
+        return False
+    internal_domains = resolve_internal_domains()
+    if not internal_domains:
+        return False
+    domain = normalized.rsplit("@", 1)[-1] if "@" in normalized else ""
+    return domain not in internal_domains
 
 ADMIN_VIEW_COOKIE = "omnigent_admin_view"
 _admin_view_enabled: ContextVar[bool] = ContextVar("admin_view_enabled", default=True)

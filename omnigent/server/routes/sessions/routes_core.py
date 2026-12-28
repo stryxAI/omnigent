@@ -2487,6 +2487,39 @@ def register_core_routes(
             and running_task is None
             and identity_source is None
         )
+        from omnigent.server.auth import LEVEL_EDIT, is_guest_user
+
+        if user_authored and is_guest_user(user_id):
+            if body.visibility == "public":
+                raise OmnigentError(
+                    "Guest users cannot create public conversations",
+                    code=ErrorCode.FORBIDDEN,
+                )
+            if not body.project_id:
+                raise OmnigentError(
+                    "Guest users can only create conversations inside a shared project with Editor access",
+                    code=ErrorCode.FORBIDDEN,
+                )
+            factory_rt = getattr(request.app.state, "factory", None)
+
+            def _guest_can_edit_project() -> bool:
+                if project_store is None or not body.project_id or user_id is None:
+                    return False
+                proj = project_store.get_for_access([body.project_id]).get(body.project_id)
+                if proj is None:
+                    return False
+                if proj.user_id == user_id:
+                    return True
+                if factory_rt is None or not factory_rt.may_be_enabled():
+                    return False
+                lvl = factory_rt.project_level(proj, user_id)
+                return lvl is not None and lvl >= LEVEL_EDIT
+
+            if not await asyncio.to_thread(_guest_can_edit_project):
+                raise OmnigentError(
+                    "Editor access on the project is required for guest users to create a conversation",
+                    code=ErrorCode.FORBIDDEN,
+                )
         # A create that stops before it is seeded leaves no session. Only a child
         # create stops with its request; a cancelled top-level create runs to its end.
         try:
@@ -2807,6 +2840,7 @@ def register_core_routes(
                     managed=body.host_type == "managed",
                     workspace=conv.workspace if conv is not None else None,
                     host_id=launch_host_id,
+                    is_guest=is_guest_user(user_id),
                 )
                 if vis_labels:
                     resp.labels.update(vis_labels)
@@ -3385,6 +3419,8 @@ def register_core_routes(
                 and parsed_metadata.parent_session_id is None
                 and parsed_metadata.sibling_source_id is None
             ):
+                from omnigent.server.auth import is_guest_user as _is_guest_user
+
                 await _apply_initial_visibility(
                     request.app.state,
                     permission_store,
@@ -3395,6 +3431,7 @@ def register_core_routes(
                     managed=parsed_metadata.host_type == "managed",
                     workspace=parsed_metadata.workspace,
                     host_id=parsed_metadata.host_id,
+                    is_guest=_is_guest_user(user_id),
                 )
             return result
 

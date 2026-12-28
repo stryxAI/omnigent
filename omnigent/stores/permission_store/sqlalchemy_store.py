@@ -62,6 +62,7 @@ from omnigent.server.auth import (
     RESERVED_USER_LOCAL,
     RESERVED_USER_PUBLIC,
     effective_admin,
+    is_guest_user,
 )
 from omnigent.server.sharing_settings import effective_public_level
 from omnigent.stores.permission_store import (
@@ -1299,10 +1300,11 @@ class SqlAlchemyPermissionStore(PermissionStore):
         if grant is not None and grant.level >= required_level:
             return True
 
-        public_grant = self.get(RESERVED_USER_PUBLIC, conversation_id)
-        public_level = effective_public_level(public_grant.level if public_grant else None)
-        if public_level is not None and public_level >= required_level:
-            return True
+        if not is_guest_user(user_id):
+            public_grant = self.get(RESERVED_USER_PUBLIC, conversation_id)
+            public_level = effective_public_level(public_grant.level if public_grant else None)
+            if public_level is not None and public_level >= required_level:
+                return True
 
         return False
 
@@ -1316,20 +1318,28 @@ class SqlAlchemyPermissionStore(PermissionStore):
             return None
         if effective_admin(self.is_admin(user_id)):
             return LEVEL_OWNER
+        guest = is_guest_user(user_id)
         if type(self).get is not SqlAlchemyPermissionStore.get:
             # Deployment stores may translate ids or add policy in their lookup.
             grant = self.get(user_id, conversation_id)
-            public_grant = self.get(RESERVED_USER_PUBLIC, conversation_id)
+            public_grant = None if guest else self.get(RESERVED_USER_PUBLIC, conversation_id)
             user_level = grant.level if grant is not None else None
             public_level = public_grant.level if public_grant is not None else None
         else:
             # Scalar probes preserve database collation semantics for principal ids.
-            probes = [
-                _session_grant_level_probe(principal, conversation_id)
-                for principal in (user_id, RESERVED_USER_PUBLIC)
-            ]
-            with self._session("get_permission_level") as session:
-                user_level, public_level = session.execute(select(*probes)).one()
+            if guest:
+                with self._session("get_permission_level") as session:
+                    user_level = session.execute(
+                        select(_session_grant_level_probe(user_id, conversation_id))
+                    ).scalar_one()
+                public_level = None
+            else:
+                probes = [
+                    _session_grant_level_probe(principal, conversation_id)
+                    for principal in (user_id, RESERVED_USER_PUBLIC)
+                ]
+                with self._session("get_permission_level") as session:
+                    user_level, public_level = session.execute(select(*probes)).one()
         levels = [
             level
             for level in (
@@ -1457,6 +1467,7 @@ class SqlAlchemyPermissionStore(PermissionStore):
             )
             .scalar_subquery()
         )
+        guest = is_guest_user(user_id)
         with self._session("resolve_access") as session:
             is_admin, user_level, public_level = session.execute(
                 select(
@@ -1468,7 +1479,7 @@ class SqlAlchemyPermissionStore(PermissionStore):
             access = ResolvedAccess(
                 is_admin=bool(is_admin),
                 user_grant_level=user_level,
-                public_grant_level=public_level,
+                public_grant_level=None if guest else public_level,
             )
         # Cache only a positive standing: a no-access result is left uncached so
         # a freshly granted user is authorized on their next request, not after

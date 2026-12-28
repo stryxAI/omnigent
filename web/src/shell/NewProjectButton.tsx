@@ -9,6 +9,7 @@ import {
   SmilePlusIcon,
 } from "lucide-react";
 import { CardRadioGroup, type CardRadioOption } from "@/components/theme/CardRadioGroup";
+import { useIsGuest } from "@/hooks/useUserProfiles";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -276,6 +277,7 @@ export const NewProjectButton = memo(function NewProjectButton({
   // Safari confirms an IME candidate with an Enter that isn't flagged as
   // composing, so track composition like the chat composer does.
   const isComposingRef = useRef(false);
+  const isGuest = useIsGuest();
   const serverInfo = useServerInfo();
   const factoryAvailable = isFeatureEnabled(serverInfo, "factory");
   const factoryEnabled = factoryAvailable;
@@ -640,7 +642,7 @@ export const NewProjectButton = memo(function NewProjectButton({
   openDialogRef.current = openDialog;
   const paletteCommands = useMemo<PaletteCommand[]>(
     () =>
-      inPalette
+      inPalette && !isGuest
         ? [
             {
               id: "project.new",
@@ -653,7 +655,7 @@ export const NewProjectButton = memo(function NewProjectButton({
             },
           ]
         : NO_COMMANDS,
-    [inPalette],
+    [inPalette, isGuest],
   );
   // Each button's own key: one that doesn't offer the command (Canvas) never withdraws another's.
   const paletteSource = `new-project:${useId()}`;
@@ -1157,6 +1159,8 @@ export const NewProjectButton = memo(function NewProjectButton({
       </DialogContent>
     </Dialog>
   );
+
+  if (isGuest) return null;
 
   return (
     <>

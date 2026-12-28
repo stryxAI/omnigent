@@ -168,6 +168,13 @@ def register_permissions_routes(
                 code=ErrorCode.FORBIDDEN,
             )
         if grantee == RESERVED_USER_PUBLIC:
+            from omnigent.server.auth import is_guest_user
+
+            if is_guest_user(user_id):
+                raise OmnigentError(
+                    "Guest users cannot share conversations publicly",
+                    code=ErrorCode.FORBIDDEN,
+                )
             if body.user_id != RESERVED_USER_PUBLIC:
                 raise OmnigentError(
                     "Public access requires the exact public grantee ID",

@@ -331,11 +331,14 @@ class PermissionStoreSpaceAccess(SpaceAccess):
         return store if store is not None and store.supports_space_grants else None
 
     def _viewer_principals(self, grants: PermissionStore, viewer_id: str) -> list[str]:
-        """The caller's principals plus workspace-wide public grantees."""
+        """The caller's principals plus workspace-wide public grantees (internal users only)."""
+        from omnigent.server.auth import is_guest_user
+
         principals = list(grants.caller_principals(viewer_id))
-        for public_id in grants.public_grantees():
-            if public_id not in principals:
-                principals.append(public_id)
+        if not is_guest_user(viewer_id):
+            for public_id in grants.public_grantees():
+                if public_id not in principals:
+                    principals.append(public_id)
         return principals
 
     @property

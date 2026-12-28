@@ -361,6 +361,9 @@ function scheduledTaskHostId(url: string, init: RequestInit | undefined): string
 // auth mode — including OIDC/SSO, where the accounts-only `/auth/me`
 // endpoint doesn't exist. Defaults false until the probe resolves.
 let currentIsAdmin = false;
+let currentIsGuest = false;
+let currentDisplayName: string | null = null;
+let currentAvatarUrl: string | null = null;
 let identityResolved = false;
 let identityPromise: Promise<string | null> | null = null;
 
@@ -496,9 +499,15 @@ async function probeIdentity(): Promise<boolean> {
       const data = (await res.json()) as {
         user_id: string | null;
         is_admin?: boolean;
+        is_guest?: boolean;
+        display_name?: string | null;
+        avatar_url?: string | null;
       };
       currentUserId = data.user_id;
       currentIsAdmin = data.is_admin ?? false;
+      currentIsGuest = data.is_guest ?? false;
+      currentDisplayName = data.display_name ?? null;
+      currentAvatarUrl = data.avatar_url ?? null;
       identityStatus = { kind: "signedIn", userId: data.user_id };
       return true;
     }
@@ -641,6 +650,21 @@ export function getCurrentIsAdmin(): boolean {
 /** The account's role, used to keep the admin-view switch available while off. */
 export function getCurrentAdminEligibility(): boolean {
   return currentIsAdmin;
+}
+
+/** Whether the current signed-in user is an external guest (outside internal domains). */
+export function getCurrentIsGuest(): boolean {
+  return currentIsGuest;
+}
+
+/** IdP-supplied full display name for the current user (e.g. from Slack), if available. */
+export function getCurrentDisplayName(): string | null {
+  return currentDisplayName;
+}
+
+/** IdP-supplied avatar URL for the current user (e.g. from Slack), if available. */
+export function getCurrentAvatarUrl(): string | null {
+  return currentAvatarUrl;
 }
 
 /**

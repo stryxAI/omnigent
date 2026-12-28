@@ -34,6 +34,7 @@ export function SessionVisibilityToggle({
   onChange,
   inheritedScope,
   hasProject,
+  allowPublic = true,
   disabled = false,
   className,
 }: {
@@ -41,11 +42,26 @@ export function SessionVisibilityToggle({
   onChange: (next: SessionVisibilityChoice) => void;
   inheritedScope: ShareScope;
   hasProject: boolean;
+  allowPublic?: boolean;
   disabled?: boolean;
   className?: string;
 }) {
-  const options: SegmentOption[] =
-    hasProject && inheritedScope === "shared"
+  const options: SegmentOption[] = !allowPublic
+    ? [
+        {
+          id: "inherit",
+          scope: "shared",
+          label: "Shared",
+          tooltip: "Project default: shared with this project's members",
+        },
+        {
+          id: "private",
+          scope: "private",
+          label: "Private",
+          tooltip: "Override: private (only you)",
+        },
+      ]
+    : hasProject && inheritedScope === "shared"
       ? [
           {
             id: "public",

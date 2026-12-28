@@ -5640,7 +5640,34 @@ def create_app(
             except Exception:
                 _logger.warning("Could not promote listed admin %s", user_id, exc_info=True)
         # Still report the list, so admin chrome shows even if promotion failed.
-        return {"user_id": user_id, "is_admin": flagged or listed}
+        from omnigent.server.auth import is_guest_user
+        from omnigent.server.user_profiles import get_user_profile
+
+        profile = await asyncio.to_thread(get_user_profile, user_id)
+        return {
+            "user_id": user_id,
+            "is_admin": flagged or listed,
+            "is_guest": is_guest_user(user_id),
+            "display_name": profile.display_name if profile is not None else None,
+            "avatar_url": profile.avatar_url if profile is not None else None,
+        }
+
+    @app.get("/v1/users/profiles", response_model=None)
+    async def list_user_profiles_route(request: Request) -> dict[str, Any]:
+        """Return display names, avatars, and guest flags for known users."""
+        from omnigent.server.routes._auth_helpers import require_user
+        from omnigent.server.user_profiles import list_user_profiles
+
+        require_user(request, auth_provider)
+        known_ids: list[str] = []
+        if permission_store is not None:
+            try:
+                accounts = await asyncio.to_thread(permission_store.list_users)
+                known_ids = [a.id for a in accounts]
+            except Exception:
+                known_ids = []
+        profiles = await asyncio.to_thread(list_user_profiles, known_ids)
+        return {"profiles": profiles}
 
     app.include_router(
         create_sessions_router(

@@ -290,6 +290,13 @@ def create_projects_router(
             if the caller already has a project with this name.
         """
         user_id = require_user(request, auth_provider)
+        from omnigent.server.auth import is_guest_user
+
+        if is_guest_user(user_id):
+            raise OmnigentError(
+                "Guest users cannot create projects",
+                code=ErrorCode.FORBIDDEN,
+            )
         await _require_private_source(request, user_id)
         _check_auto_compact_window(body.config)
         if body.factory_enabled:

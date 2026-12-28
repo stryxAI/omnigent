@@ -829,6 +829,7 @@ async def _apply_initial_visibility(
     managed: bool,
     workspace: str | None,
     host_id: str | None = None,
+    is_guest: bool = False,
 ) -> dict[str, str]:
     """Apply an explicit per-session visibility override or fall back to defaults.
 
@@ -836,7 +837,7 @@ async def _apply_initial_visibility(
       label when filed in a project so shared project members cannot see the conversation.
     - ``"public"``: grants ``LEVEL_EDIT`` to ``RESERVED_USER_PUBLIC`` (workspace-wide).
     - ``None`` / ``"inherit"``: preserves existing server default-public and project
-      inheritance behavior.
+      inheritance behavior (guests never grant ``RESERVED_USER_PUBLIC``).
     """
     from omnigent.stores.conversation_store import (
         PROJECT_VISIBILITY_LABEL_KEY,
@@ -851,6 +852,10 @@ async def _apply_initial_visibility(
                 {PROJECT_VISIBILITY_LABEL_KEY: PROJECT_VISIBILITY_PRIVATE},
             )
             return {PROJECT_VISIBILITY_LABEL_KEY: PROJECT_VISIBILITY_PRIVATE}
+        return {}
+    if is_guest:
+        # Guest-created sessions inherit their shared project's member visibility
+        # (unless explicitly private above) and never receive a __public__ grant.
         return {}
     if visibility == "public":
         if permission_store is not None:
