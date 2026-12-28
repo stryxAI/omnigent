@@ -49,20 +49,20 @@ function rangeToWindow(
   key: RangeKey,
   customStart: string,
   customEnd: string,
-): { since: string | null; until: string | null; rollingHours: number | null } {
+): { since: string | null; until: string | null } {
   switch (key) {
     case "24h":
-      return { since: daysAgoIso(2), until: null, rollingHours: 24 };
+      return { since: daysAgoIso(1), until: null };
     case "7d":
-      return { since: daysAgoIso(7), until: null, rollingHours: null };
+      return { since: daysAgoIso(7), until: null };
     case "30d":
-      return { since: daysAgoIso(30), until: null, rollingHours: null };
+      return { since: daysAgoIso(30), until: null };
     case "90d":
-      return { since: daysAgoIso(90), until: null, rollingHours: null };
+      return { since: daysAgoIso(90), until: null };
     case "all":
-      return { since: null, until: null, rollingHours: null };
+      return { since: null, until: null };
     case "custom":
-      return { since: customStart || null, until: customEnd || null, rollingHours: null };
+      return { since: customStart || null, until: customEnd || null };
   }
 }
 
@@ -82,12 +82,7 @@ function filterSessions(
   sessions: SessionUsage[],
   since: string | null,
   until: string | null,
-  rollingHours: number | null = null,
 ): SessionUsage[] {
-  if (rollingHours !== null) {
-    const sinceEpoch = Date.now() / 1000 - rollingHours * 3600;
-    return sessions.filter((s) => s.updatedAt >= sinceEpoch);
-  }
   if (!since && !until) return sessions;
   const sinceEpoch = since ? new Date(since + "T00:00:00Z").getTime() / 1000 : 0;
   const untilEpoch = until ? new Date(until + "T23:59:59Z").getTime() / 1000 : Infinity;
@@ -110,7 +105,7 @@ export function UsagePage() {
   const [customEnd, setCustomEnd] = useState(todayIso);
 
   const today = todayIso();
-  const { since, until, rollingHours } = rangeToWindow(rangeKey, customStart, customEnd);
+  const { since, until } = rangeToWindow(rangeKey, customStart, customEnd);
 
   const filteredCosts = useMemo(
     () => (data ? filterDailyCosts(data.dailyCosts, since, until) : []),
@@ -118,8 +113,8 @@ export function UsagePage() {
   );
 
   const filteredSessions = useMemo(
-    () => (data ? filterSessions(data.sessions, since, until, rollingHours) : []),
-    [data, since, until, rollingHours],
+    () => (data ? filterSessions(data.sessions, since, until) : []),
+    [data, since, until],
   );
 
   const tableSessions = useMemo(() => {
@@ -142,11 +137,12 @@ export function UsagePage() {
       sessionCost += s.costUsd;
       if (s.costEstimated) estimatedCost += s.costUsd;
     }
-    const fromDaily =
-      rollingHours !== null
-        ? (data?.costToday ?? 0)
-        : filteredCosts.reduce((sum, d) => sum + d.costUsd, 0);
-    const costUsd = fromDaily > 0 ? Math.max(fromDaily, sessionCost) : sessionCost;
+    const fromDaily = filteredCosts.reduce((sum, d) => sum + d.costUsd, 0);
+    // Daily rollups track actual per-day spend deltas, whereas `sessionCost`
+    // sums lifetime cumulative costs of sessions touched in the window. Trust
+    // `fromDaily` whenever available so multi-day sessions don't inflate short
+    // ranges like 24h or single-day custom windows.
+    const costUsd = fromDaily > 0 ? fromDaily : sessionCost;
     const cacheShare = totalTokens > 0 ? (cacheReadTokens / totalTokens) * 100 : 0;
     return {
       inputTokens,
@@ -157,7 +153,7 @@ export function UsagePage() {
       estimatedCost,
       cacheShare,
     };
-  }, [data?.costToday, filteredCosts, filteredSessions, rollingHours]);
+  }, [filteredCosts, filteredSessions]);
 
   const groupLabel = USAGE_GROUP_OPTIONS.find((o) => o.key === groupBy)?.label ?? groupBy;
 
