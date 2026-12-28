@@ -3,6 +3,17 @@ import { isBootFallbackInfo } from "@/lib/bootCapabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { authenticatedFetch } from "@/lib/identity";
 
+export interface StryxDagNode {
+  name: string;
+  logical_name: string;
+  needs: string[];
+  runner: string;
+  gpu: boolean;
+  manual_only: boolean;
+  allow_failure: boolean;
+  image: string;
+}
+
 export interface StryxCiJobSpec {
   name: string;
   runner: string;
@@ -10,6 +21,7 @@ export interface StryxCiJobSpec {
   manual_only: boolean;
   shards: number;
   vm_images: string[];
+  needs?: string[];
 }
 
 export interface StryxBranch {
@@ -20,6 +32,7 @@ export interface StryxBranch {
   subject: string;
   has_ci: boolean;
   ci_jobs: StryxCiJobSpec[];
+  dag?: StryxDagNode[];
 }
 
 export interface StryxCiJobRun {
@@ -33,6 +46,12 @@ export interface StryxCiJobRun {
   summary: string | null;
   started_at: number | null;
   finished_at: number | null;
+  needs?: string[];
+  all_needs?: string[];
+  runner?: string;
+  gpu?: boolean;
+  logical_name?: string;
+  allow_failure?: boolean;
 }
 
 export interface StryxCiRun {
@@ -51,6 +70,7 @@ export interface StryxCiRun {
   started_at: number | null;
   finished_at: number | null;
   jobs?: StryxCiJobRun[];
+  dag?: StryxDagNode[];
 }
 
 export interface StryxRepo {

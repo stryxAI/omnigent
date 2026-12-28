@@ -5,13 +5,11 @@ import {
   CheckIcon,
   ClockIcon,
   CopyIcon,
-  CpuIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
   KeyRoundIcon,
   Loader2Icon,
   LockIcon,
-  MonitorIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -21,6 +19,7 @@ import {
   XCircleIcon,
 } from "lucide-react";
 import { PageScroll } from "@/components/PageScroll";
+import { CiDagGraph } from "@/components/git/CiDagGraph";
 import { useDocumentTitle } from "@/lib/documentTitle";
 import {
   createStryxRepo,
@@ -33,7 +32,6 @@ import {
   triggerStryxRun,
   useStryxGitAccess,
   type StryxBranch,
-  type StryxCiJobRun,
   type StryxCiRun,
   type StryxRepo,
 } from "@/lib/stryxGitApi";
@@ -576,52 +574,26 @@ export function GitCiPage() {
                   </button>
                 </div>
 
-                {triggerTarget.branch.ci_jobs.length > 1 && (
-                  <div className="space-y-2">
+                {(triggerTarget.branch.dag?.length ?? 0) > 0 && (
+                  <div className="space-y-2.5">
                     <div className="text-xs text-muted-foreground">
-                      Sélectionne un ou plusieurs jobs spécifiques (ou laisse vide pour filtrer selon
-                      le diff Git) :
+                      Clique sur un ou plusieurs jobs dans le graphe pour cibler le run (les
+                      dépendances <code className="text-sky-300">needs</code> sont incluses
+                      automatiquement), ou laisse vide pour filtrer selon le diff Git :
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {triggerTarget.branch.ci_jobs.map((j) => {
-                        const checked = selectedJobsToRun.includes(j.name);
-                        return (
-                          <button
-                            key={j.name}
-                            type="button"
-                            onClick={() => {
-                              setRunAllJobs(false);
-                              setSelectedJobsToRun((prev) =>
-                                prev.includes(j.name)
-                                  ? prev.filter((x) => x !== j.name)
-                                  : [...prev, j.name],
-                              );
-                            }}
-                            className={cn(
-                              "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-mono transition-colors",
-                              checked
-                                ? "border-primary bg-primary/15 text-primary"
-                                : "border-border bg-background text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            {j.runner === "vm" ? (
-                              <MonitorIcon className="h-3 w-3" />
-                            ) : (
-                              <CpuIcon className="h-3 w-3" />
-                            )}
-                            {j.name}
-                            {j.gpu && (
-                              <span className="text-[10px] text-amber-400 font-sans">GPU</span>
-                            )}
-                            {j.manual_only && (
-                              <span className="text-[10px] text-muted-foreground font-sans">
-                                manuel
-                              </span>
-                            )}
-                          </button>
+                    <CiDagGraph
+                      mode="select"
+                      dag={triggerTarget.branch.dag ?? []}
+                      selectedLogicalJobs={selectedJobsToRun}
+                      onToggleLogicalJob={(logicalName) => {
+                        setRunAllJobs(false);
+                        setSelectedJobsToRun((prev) =>
+                          prev.includes(logicalName)
+                            ? prev.filter((x) => x !== logicalName)
+                            : [...prev, logicalName],
                         );
-                      })}
-                    </div>
+                      }}
+                    />
                     <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                       <input
                         type="checkbox"
@@ -708,7 +680,7 @@ export function GitCiPage() {
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                 {/* Left: Runs List */}
-                <div className="xl:col-span-5 rounded-xl border border-border bg-card overflow-hidden">
+                <div className="xl:col-span-4 rounded-xl border border-border bg-card overflow-hidden">
                   {runsQuery.isLoading ? (
                     <div className="p-6 text-sm text-muted-foreground flex items-center gap-2">
                       <Loader2Icon className="h-4 w-4 animate-spin" />
@@ -790,8 +762,8 @@ export function GitCiPage() {
                   )}
                 </div>
 
-                {/* Right: Selected Run Detail + Jobs + Logs */}
-                <div className="xl:col-span-7 rounded-xl border border-border bg-card overflow-hidden">
+                {/* Right: Selected Run Detail + Visual DAG + Logs */}
+                <div className="xl:col-span-8 rounded-xl border border-border bg-card overflow-hidden">
                   {!activeRun ? (
                     <div className="p-8 text-sm text-muted-foreground text-center">
                       Sélectionne un run CI pour consulter ses jobs et ses logs.
@@ -822,66 +794,16 @@ export function GitCiPage() {
                           </span>
                         </div>
 
-                        {/* Job Selector Pills */}
-                        {(activeRun.jobs ?? []).length > 0 && (
-                          <div className="space-y-1.5 pt-1">
-                            <div className="text-[11px] font-medium text-muted-foreground">
-                              Jobs du DAG ({(activeRun.jobs ?? []).length}) — clique pour filtrer
-                              les logs
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedJobName(null)}
-                                className={cn(
-                                  "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                                  effectiveJobName === null
-                                    ? "border-primary bg-primary/15 text-primary"
-                                    : "border-border bg-background text-muted-foreground hover:text-foreground",
-                                )}
-                              >
-                                Tous les logs
-                              </button>
-                              {(activeRun.jobs ?? []).map((job: StryxCiJobRun) => {
-                                const isVm = (job.image ?? "").startsWith("vm:");
-                                const isSel = effectiveJobName === job.job_name;
-                                return (
-                                  <button
-                                    key={job.job_name}
-                                    type="button"
-                                    onClick={() => setSelectedJobName(job.job_name)}
-                                    className={cn(
-                                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono transition-colors",
-                                      isSel
-                                        ? "border-primary bg-primary/15 text-foreground"
-                                        : "border-border bg-background text-muted-foreground hover:text-foreground",
-                                    )}
-                                  >
-                                    {isVm ? (
-                                      <MonitorIcon className="h-3 w-3 text-violet-400" />
-                                    ) : (
-                                      <CpuIcon className="h-3 w-3 text-sky-400" />
-                                    )}
-                                    <span>{job.job_name}</span>
-                                    <span className="text-[10px] opacity-75">
-                                      {formatDuration(job.started_at, job.finished_at)}
-                                    </span>
-                                    <span
-                                      className={cn(
-                                        "h-2 w-2 rounded-full",
-                                        job.status === "passed"
-                                          ? "bg-emerald-400"
-                                          : job.status === "running" || job.status === "queued"
-                                            ? "bg-sky-400 animate-pulse"
-                                            : job.status === "skipped"
-                                              ? "bg-muted-foreground"
-                                              : "bg-rose-400",
-                                      )}
-                                    />
-                                  </button>
-                                );
-                              })}
-                            </div>
+                        {/* Visual Interactive CI DAG */}
+                        {((activeRun.jobs ?? []).length > 0 || (activeRun.dag ?? []).length > 0) && (
+                          <div className="pt-1">
+                            <CiDagGraph
+                              mode="run"
+                              jobs={activeRun.jobs ?? []}
+                              fullDag={activeRun.dag}
+                              selectedJobName={effectiveJobName}
+                              onSelectJob={setSelectedJobName}
+                            />
                           </div>
                         )}
                       </div>
