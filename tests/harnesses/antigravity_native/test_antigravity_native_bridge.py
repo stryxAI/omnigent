@@ -4166,6 +4166,23 @@ def test_broad_trust_is_honored_only_from_the_users_agy_settings(
     assert json.loads(record_path.read_text(encoding="utf-8")) == record
 
 
+def test_auto_trust_workspace_env_seeds_session_workspace(
+    agy_trust_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Managed sandboxes opt into trusting the exact launch workspace via env var."""
+    workspace = tmp_path / "workspace" / "repo"
+    workspace.mkdir(parents=True)
+    session = prepare_bridge_dir("bridge_sandbox_auto_trust")
+
+    monkeypatch.delenv("OMNIGENT_AGY_AUTO_TRUST_WORKSPACE", raising=False)
+    seed_isolated_agy_home(session, workspace=workspace)
+    assert _trusted_workspaces(session) == []
+
+    monkeypatch.setenv("OMNIGENT_AGY_AUTO_TRUST_WORKSPACE", "1")
+    seed_isolated_agy_home(session, workspace=workspace)
+    assert str(workspace) in _trusted_workspaces(session)
+
+
 @pytest.mark.parametrize("fault", ["malformed", "writable_by_others", "symlink"])
 def test_unusable_host_record_is_ignored_and_left_untouched(
     agy_trust_root: Path, tmp_path: Path, agy_pane: _FakeAgyPane, fault: str
