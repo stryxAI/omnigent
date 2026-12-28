@@ -291,6 +291,49 @@ class _FileAttachFromSession(_Arguments):
     )
 
 
+class _PdfInspect(_Arguments):
+    file_id: str = Id
+    pages: str | list[int] | None = Field(
+        default=None,
+        description='Optional 1-indexed page selection, e.g. "1-5" or [1, 3, 4]; omit for all pages.',
+    )
+    max_chars_per_page: int = Field(
+        default=1500,
+        ge=200,
+        le=8000,
+        description="Max characters of extracted text returned per page.",
+    )
+
+
+class _PdfExtract(_Arguments):
+    file_id: str = Id
+    pages: str | list[int] = Field(
+        description='1-indexed pages to extract from the source project PDF, e.g. "1,4-6" or [1, 4, 5, 6].'
+    )
+    filename: str = Field(
+        min_length=1,
+        max_length=files.FILENAME_MAX_CHARS,
+        description='Filename for the extracted PDF (e.g. "ticket-06-villebon-jll.pdf").',
+    )
+    ticket_id: str | None = Field(
+        default=None,
+        max_length=_ID_MAX_CHARS,
+        description="Ticket ID to attach the extracted PDF to as an output.",
+    )
+    folder: str | None = Field(
+        default=None,
+        max_length=file_folders.FOLDER_PATH_MAX_CHARS,
+        description='Optional project folder (e.g. "plaquettes").',
+    )
+    title: str | None = Field(default=None, max_length=files.TITLE_MAX_CHARS)
+    description: str | None = Field(default=None, max_length=files.DESCRIPTION_MAX_CHARS)
+    replace_id: str | None = Field(
+        default=None,
+        max_length=_ID_MAX_CHARS,
+        description="An existing project artifact to replace, keeping its id and URL.",
+    )
+
+
 class _ArtifactList(_Arguments):
     ticket_id: str | None = Field(
         default=None,
@@ -774,6 +817,48 @@ async def _file_attach_from_session(call: _Call, arguments: BaseModel) -> dict[s
     return {key: saved[key] for key in kept}
 
 
+async def _pdf_inspect(call: _Call, arguments: BaseModel) -> _ToolText:
+    assert isinstance(arguments, _PdfInspect)
+    result = await to_thread_joined(
+        files.inspect_pdf,
+        call.factory,
+        call.caller,
+        arguments.file_id,
+        pages=arguments.pages,
+        max_chars_per_page=arguments.max_chars_per_page,
+    )
+    return _ToolText(files.fenced(result))
+
+
+async def _pdf_extract(call: _Call, arguments: BaseModel) -> dict[str, Any]:
+    assert isinstance(arguments, _PdfExtract)
+    saved = await to_thread_joined(
+        files.extract_pdf_pages,
+        call.factory,
+        call.caller,
+        arguments.file_id,
+        arguments.pages,
+        arguments.filename,
+        title=arguments.title,
+        description=arguments.description,
+        ticket_id=arguments.ticket_id,
+        folder=arguments.folder,
+        replace_id=arguments.replace_id,
+    )
+    kept = (
+        "id",
+        "filename",
+        "content_type",
+        "bytes",
+        "page_count",
+        "pages_extracted",
+        "ticket_id",
+        "folder",
+        "url",
+    )
+    return {key: saved[key] for key in kept}
+
+
 async def _artifact_list(call: _Call, arguments: BaseModel) -> _ToolText:
     assert isinstance(arguments, _ArtifactList)
     filters = arguments.model_dump(include={"kind", "since", "after", "limit"})
@@ -1053,6 +1138,23 @@ TOOLS: tuple[_Tool, ...] = (
         "session_id you can read. Returns the new project file's id, url, and metadata." + _SCOPE,
         _FileAttachFromSession,
         _file_attach_from_session,
+    ),
+    _Tool(
+        "pdf_inspect",
+        "Inspect a project PDF file by file_id (Viewer): returns total page_count and extracted "
+        "text per 1-indexed page so you can identify which pages belong to which topic or ticket."
+        + _SCOPE,
+        _PdfInspect,
+        _pdf_inspect,
+    ),
+    _Tool(
+        "pdf_extract",
+        "Extract specific 1-indexed pages (e.g. '1,4-6' or [1, 4, 5, 6]) from an existing project "
+        "PDF file into a new standalone PDF saved in the project's Files (Editor), and optionally "
+        "attach it directly to a ticket via ticket_id (and/or folder). Ideal for splitting "
+        "multi-item PDF brochures into per-ticket PDF attachments." + _SCOPE,
+        _PdfExtract,
+        _pdf_extract,
     ),
     _Tool(
         "artifact_list",

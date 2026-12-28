@@ -154,12 +154,7 @@ def create_file_router(access: FactoryAccess) -> APIRouter:
                         "Send the file, with its name, as the multipart field file",
                         code=ErrorCode.INVALID_INPUT,
                     )
-                image_only = "true" if require_image else _form_text(form, "image_only")
-                if image_only not in (None, "true") or (image_only and ticket_id is None):
-                    raise OmnigentError(
-                        "image_only needs a ticket and the value true",
-                        code=ErrorCode.INVALID_INPUT,
-                    )
+                image_only = "true" if require_image else None
                 content_type, limit = (
                     ("image/png", MAX_IMAGE_UPLOAD_BYTES)
                     if image_only
@@ -445,8 +440,8 @@ def create_file_router(access: FactoryAccess) -> APIRouter:
     async def attach_image(
         request: Request, ticket_id: TicketId, caller: editor, background: BackgroundTasks
     ) -> dict[str, Any]:
-        """Attach a verified raster image; older servers do not serve this path."""
-        return await upload(request, caller, ticket_id, background, require_image=True)
+        """Attach a project-allowed file (images, PDFs, text, videos) to a ticket."""
+        return await upload(request, caller, ticket_id, background, require_image=False)
 
     @router.post(attachments_path, status_code=201)
     async def attach_file(

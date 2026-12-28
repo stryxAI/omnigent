@@ -373,6 +373,156 @@ def attach_session_file(
     )
 
 
+def _parse_pdf_pages(spec: str | list[int], total_pages: int) -> list[int]:
+    """Parse 1-indexed page numbers or ranges (e.g. '1,3-5' or [1, 3, 4]) into 1-indexed ints."""
+    if total_pages <= 0:
+        raise _invalid("PDF has no pages")
+    pages: list[int] = []
+    if isinstance(spec, list):
+        for p in spec:
+            if not isinstance(p, int) or p < 1 or p > total_pages:
+                raise _invalid(f"Page {p} is out of range (1..{total_pages})")
+            pages.append(p)
+    else:
+        raw = spec.strip()
+        if not raw:
+            raise _invalid("pages must not be empty")
+        for part in raw.split(","):
+            token = part.strip()
+            if not token:
+                continue
+            if "-" in token:
+                bounds = token.split("-", 1)
+                try:
+                    start, end = int(bounds[0].strip()), int(bounds[1].strip())
+                except ValueError as exc:
+                    raise _invalid(f"Invalid page range: {token!r}") from exc
+                if start < 1 or end < start or end > total_pages:
+                    raise _invalid(f"Page range {token!r} is out of range (1..{total_pages})")
+                pages.extend(range(start, end + 1))
+            else:
+                try:
+                    num = int(token)
+                except ValueError as exc:
+                    raise _invalid(f"Invalid page number: {token!r}") from exc
+                if num < 1 or num > total_pages:
+                    raise _invalid(f"Page {num} is out of range (1..{total_pages})")
+                pages.append(num)
+    if not pages:
+        raise _invalid("At least one page must be specified")
+    # Preserve order while removing accidental duplicates
+    seen: set[int] = set()
+    unique: list[int] = []
+    for p in pages:
+        if p not in seen:
+            seen.add(p)
+            unique.append(p)
+    return unique
+
+
+def _read_project_pdf(factory: FactoryRuntime, caller: FactoryCaller, file_id: str) -> tuple[StoredFile, bytes]:
+    stored = _scoped_file(factory, caller.project.id, file_id)
+    if is_link(stored):
+        raise _invalid("A saved link is not a PDF file")
+    is_pdf = (stored.content_type or "").lower() == "application/pdf" or stored.filename.lower().endswith(".pdf")
+    if not is_pdf:
+        raise _invalid(f"File {stored.filename!r} is not a PDF ({stored.content_type})")
+    _, artifacts = _stores(factory)
+    content = artifacts.get(stored.blob_key or stored.id)
+    if content is None:
+        raise _file_not_found()
+    return stored, content
+
+
+def inspect_pdf(
+    factory: FactoryRuntime,
+    caller: FactoryCaller,
+    file_id: str,
+    *,
+    pages: str | list[int] | None = None,
+    max_chars_per_page: int = 1500,
+) -> dict[str, Any]:
+    """Return page count and extracted text per page for a project PDF (Viewer)."""
+    require_level(caller, LEVEL_READ)
+    from pypdf import PdfReader
+
+    stored, content = _read_project_pdf(factory, caller, file_id)
+    reader = PdfReader(BytesIO(content))
+    total = len(reader.pages)
+    selected = _parse_pdf_pages(pages, total) if pages is not None else list(range(1, total + 1))
+    cap = max(200, min(max_chars_per_page, 8000))
+    page_items: list[dict[str, Any]] = []
+    for page_num in selected:
+        raw_text = (reader.pages[page_num - 1].extract_text() or "").strip()
+        truncated = len(raw_text) > cap
+        page_items.append(
+            {
+                "page": page_num,
+                "chars": len(raw_text),
+                "truncated": truncated,
+                "text": raw_text[:cap] if truncated else raw_text,
+            }
+        )
+    return {
+        "file_id": stored.id,
+        "filename": stored.filename,
+        "page_count": total,
+        "pages": page_items,
+    }
+
+
+def extract_pdf_pages(
+    factory: FactoryRuntime,
+    caller: FactoryCaller,
+    file_id: str,
+    pages: str | list[int],
+    filename: str,
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    ticket_id: str | None = None,
+    folder: str | None = None,
+    replace_id: str | None = None,
+) -> dict[str, Any]:
+    """Slice selected 1-indexed pages from a project PDF into a new persistent project PDF
+    and optionally attach it to a ticket (Editor)."""
+    require_level(caller, LEVEL_EDIT)
+    from pypdf import PdfReader, PdfWriter
+
+    stored, content = _read_project_pdf(factory, caller, file_id)
+    reader = PdfReader(BytesIO(content))
+    total = len(reader.pages)
+    selected = _parse_pdf_pages(pages, total)
+
+    writer = PdfWriter()
+    for page_num in selected:
+        writer.add_page(reader.pages[page_num - 1])
+    out = BytesIO()
+    writer.write(out)
+    out_bytes = out.getvalue()
+
+    target_name = filename.strip()
+    if not target_name.lower().endswith(".pdf"):
+        target_name += ".pdf"
+
+    saved = save_file(
+        factory,
+        caller,
+        Upload(target_name, "application/pdf", out_bytes),
+        title=title,
+        description=description,
+        ticket_id=ticket_id,
+        folder=folder,
+        replace_id=replace_id,
+    )
+    return {
+        **saved,
+        "source_file_id": stored.id,
+        "pages_extracted": selected,
+        "page_count": len(selected),
+    }
+
+
 def content_file(factory: FactoryRuntime, caller: FactoryCaller, file_id: str) -> StoredFile:
     """The existing file an Editor may replace, without reading its bytes."""
     require_level(caller, LEVEL_EDIT)

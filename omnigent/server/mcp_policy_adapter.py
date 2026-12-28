@@ -281,6 +281,7 @@ class McpPolicyAdapter:
                 "identity_session",
                 "artifact_save",
                 "file_attach_from_session",
+                "pdf_extract",
                 "link_save",
                 "link_update",
                 "file_comments",
