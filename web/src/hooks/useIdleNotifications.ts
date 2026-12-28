@@ -75,9 +75,23 @@ import {
   isHeldForBackgroundWork,
   useHoldNotificationsForBackgroundWork,
 } from "@/lib/backgroundWorkNotifications";
+import { getCurrentAuthorId } from "@/lib/identity";
 
 const IDLE_BODY = "Agent finished and is ready for your input.";
 const ELICITATION_BODY = "Agent is asking for your input.";
+const TURN_ACTOR_LABEL = "omnigent.turn_actor";
+
+/**
+ * True when the signed-in user authored the latest turn of *conversation*.
+ * In single-user mode (`getCurrentAuthorId() === null`), all sessions pass.
+ */
+function isCurrentUserLastTurnAuthor(conversation: Conversation): boolean {
+  const me = getCurrentAuthorId();
+  if (!me) return true;
+  const actor = conversation.labels?.[TURN_ACTOR_LABEL]?.trim();
+  if (!actor) return false;
+  return actor.toLowerCase() === me.toLowerCase();
+}
 
 // How long a session must stay idle after a turn ends before it's treated as
 // "actually done" and notified — long enough that an imminent next step (the
@@ -295,7 +309,10 @@ export function useIdleNotifications(activeConversationId?: string): void {
           id === activeIdRef.current
         )
           return;
-        const mutedNow = () => mutedSessions.current.has(id) || isInMutedProject(latestRow());
+        const mutedNow = () =>
+          mutedSessions.current.has(id) ||
+          isInMutedProject(latestRow()) ||
+          !isCurrentUserLastTurnAuthor(latestRow());
         if (mutedNow()) return;
         // Background work started during the settle window or the preview fetch:
         // wait for it too.
@@ -338,6 +355,7 @@ export function useIdleNotifications(activeConversationId?: string): void {
         row.status === "running" ||
         row.runner_online === false ||
         isConversationMuted(row) ||
+        !isCurrentUserLastTurnAuthor(row) ||
         notifiedSessions.current.has(id) ||
         (id === viewedId && !alwaysViewing)
       ) {
@@ -499,6 +517,7 @@ export function useIdleNotifications(activeConversationId?: string): void {
         // `undefined` connectivity is treated as online so we never
         // over-suppress a genuine completion.
         if (conversation.runner_online === false) continue;
+        if (!isCurrentUserLastTurnAuthor(conversation)) continue;
         const id = conversation.id;
         // Already beeped for this session and the user hasn't viewed it since —
         // don't beep again for another finish (no new banner increments). This
@@ -520,6 +539,7 @@ export function useIdleNotifications(activeConversationId?: string): void {
         // Same offline-runner guard: a prompt on a dead-runner session can't be
         // acted on and is almost always stale reconciliation.
         if (conversation.runner_online === false) continue;
+        if (!isCurrentUserLastTurnAuthor(conversation)) continue;
         // "Needs response" is surfaced immediately. Drop any deferred or held
         // turn-end cue for this session — it's awaiting input, not quietly finishing.
         const pending = timers.get(conversation.id);
