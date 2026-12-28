@@ -169,8 +169,39 @@ def create_stryx_git_router(
             "GET",
             "/v1/repos",
             user_id=user_id,
-            params={"include_branches": "true"},
             timeout=20.0,
+        )
+
+    @router.get("/repos/{repo}/branches")
+    async def list_repo_branches(
+        request: Request,
+        repo: str,
+        q: str | None = None,
+        filter: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if q:
+            params["q"] = q
+        if filter:
+            params["filter"] = filter
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branches",
+            user_id=user_id,
+            params=params,
+            timeout=20.0,
+        )
+
+    @router.delete("/repos/{repo}/branches/{branch:path}")
+    async def delete_repo_branch(request: Request, repo: str, branch: str) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "DELETE",
+            f"/v1/repos/{quote(repo, safe='')}/branches/{quote(branch, safe='/')}",
+            user_id=user_id,
         )
 
     @router.post("/repos", status_code=201)

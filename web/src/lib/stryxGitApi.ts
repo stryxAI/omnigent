@@ -94,11 +94,21 @@ export interface StryxBranch {
   committed_at: number | null;
   author: string;
   subject: string;
+  is_protected?: boolean;
   has_ci: boolean;
   ci_jobs: StryxCiJobSpec[];
   dag?: StryxDagNode[];
   approvals?: StryxApproval[];
   active_queue_item?: StryxBranchQueueRef | null;
+}
+
+export interface StryxBranchesPage {
+  repo: string;
+  total: number;
+  filtered: number;
+  offset: number;
+  limit: number;
+  branches: StryxBranch[];
 }
 
 export interface StryxCiJobRun {
@@ -147,6 +157,9 @@ export interface StryxRepo {
   protected_branches: string;
   created_by: string | null;
   created_at: number;
+  branch_count?: number;
+  awaiting_approval_count?: number;
+  running_queue_count?: number;
   branches?: StryxBranch[];
   latest_run?: StryxCiRun | null;
 }
@@ -203,6 +216,35 @@ export async function fetchStryxRepos(): Promise<StryxRepo[]> {
   if (!res.ok) throw new Error(await readError(res));
   const data = (await res.json()) as { repos?: StryxRepo[] };
   return data.repos ?? [];
+}
+
+export async function fetchStryxRepoBranches(
+  repo: string,
+  params?: { q?: string; filter?: "all" | "ci" | "queued"; limit?: number; offset?: number },
+): Promise<StryxBranchesPage> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.filter && params.filter !== "all") qs.set("filter", params.filter);
+  if (params?.limit != null) qs.set("limit", String(params.limit));
+  if (params?.offset != null) qs.set("offset", String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branches${suffix}`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchesPage;
+}
+
+export async function deleteStryxBranch(repo: string, branch: string): Promise<void> {
+  const encodedBranch = branch
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branches/${encodedBranch}`,
+    { method: "DELETE" },
+  );
+  if (!res.ok) throw new Error(await readError(res));
 }
 
 export async function createStryxRepo(payload: {
