@@ -40,6 +40,7 @@ interface CreatedServiceAccount {
   client_secret: string;
   sub: string;
   token_endpoint: string;
+  rotated?: boolean;
 }
 
 function formatEpoch(ts: number | null): string {
@@ -96,6 +97,7 @@ export function ServiceAccountsPage() {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [createdResult, setCreatedResult] = useState<CreatedServiceAccount | null>(null);
+  const [rotateTarget, setRotateTarget] = useState<ServiceAccount | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ServiceAccount | null>(null);
 
   const refresh = useCallback(async () => {
@@ -155,6 +157,29 @@ export function ServiceAccountsPage() {
       void refresh();
     } catch {
       setCreateError("Network error while creating service account");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRotate = async () => {
+    if (!rotateTarget) return;
+    setSubmitting(true);
+    try {
+      const res = await authenticatedFetch(
+        `/v1/service-accounts/${encodeURIComponent(rotateTarget.client_id)}/rotate`,
+        { method: "POST" },
+      );
+      if (!res.ok) {
+        toast.error(`Failed to rotate secret (${res.status})`);
+        return;
+      }
+      const rotated = (await res.json()) as CreatedServiceAccount;
+      setRotateTarget(null);
+      setCreatedResult({ ...rotated, rotated: true });
+      void refresh();
+    } catch {
+      toast.error("Network error while rotating secret");
     } finally {
       setSubmitting(false);
     }
@@ -306,16 +331,28 @@ export function ServiceAccountsPage() {
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-right align-middle">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setRevokeTarget(acc)}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                        Revoke
-                      </Button>
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          title="Generate a new client secret"
+                          onClick={() => setRotateTarget(acc)}
+                        >
+                          <KeyRoundIcon className="size-3.5" />
+                          New secret
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => setRevokeTarget(acc)}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          Revoke
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -395,10 +432,13 @@ export function ServiceAccountsPage() {
       <Dialog open={createdResult !== null} onOpenChange={(o) => !o && setCreatedResult(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Service account created</DialogTitle>
+            <DialogTitle>
+              {createdResult?.rotated ? "New client secret generated" : "Service account created"}
+            </DialogTitle>
             <DialogDescription>
-              Copy the client secret now — only its HMAC hash is stored on the server and it will
-              not be shown again.
+              {createdResult?.rotated
+                ? "The previous secret has been invalidated. Copy this new client secret now — only its HMAC hash is stored on the server and it will not be shown again."
+                : "Copy the client secret now — only its HMAC hash is stored on the server and it will not be shown again."}
             </DialogDescription>
           </DialogHeader>
           {createdResult && (
@@ -426,6 +466,34 @@ export function ServiceAccountsPage() {
           <DialogFooter>
             <Button type="button" onClick={() => setCreatedResult(null)}>
               Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rotate confirmation dialog */}
+      <Dialog open={rotateTarget !== null} onOpenChange={(o) => !o && setRotateTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Generate a new client secret?</DialogTitle>
+            <DialogDescription>
+              A new secret will be generated for <strong>{rotateTarget?.name}</strong> (
+              <code>{rotateTarget?.sub}</code>). The previous secret will immediately stop working
+              on <code>/oauth/token</code>, while the client ID and all existing shares are
+              preserved.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRotateTarget(null)}
+              disabled={submitting}
+            >
+              Cancel
+            </Button>
+            <Button type="button" disabled={submitting} onClick={() => void handleRotate()}>
+              {submitting ? "Generating…" : "Generate new secret"}
             </Button>
           </DialogFooter>
         </DialogContent>

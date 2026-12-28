@@ -15,6 +15,7 @@ from omnigent.server.service_accounts import (
     create_service_account,
     delete_service_account,
     list_service_accounts,
+    rotate_service_account_secret,
 )
 from omnigent.server.user_profiles import upsert_user_profile
 from omnigent.stores.permission_store import PermissionStore
@@ -104,6 +105,31 @@ def create_service_accounts_router(
             return rec, raw_secret
 
         rec, raw_secret = await asyncio.to_thread(_create)
+        return {
+            "service_account": rec.to_public_dict(),
+            "client_id": rec.client_id,
+            "client_secret": raw_secret,
+            "sub": rec.sub,
+            "token_endpoint": "/oauth/token",
+        }
+
+    @router.post("/service-accounts/{client_id}/rotate")
+    async def rotate_account_secret(request: Request, client_id: str) -> dict[str, Any]:
+        await _require_admin(request)
+        cookie_secret = _extract_cookie_secret(auth_provider)
+        if cookie_secret is None:
+            raise OmnigentError(
+                "Service accounts require OIDC or Accounts auth mode",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        rotated = await asyncio.to_thread(
+            rotate_service_account_secret,
+            client_id,
+            cookie_secret=cookie_secret,
+        )
+        if rotated is None:
+            raise OmnigentError("Service account not found", code=ErrorCode.NOT_FOUND)
+        rec, raw_secret = rotated
         return {
             "service_account": rec.to_public_dict(),
             "client_id": rec.client_id,

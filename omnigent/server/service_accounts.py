@@ -303,6 +303,36 @@ def delete_service_account(client_id: str) -> ServiceAccountRecord | None:
         return _to_record(removed)
 
 
+def rotate_service_account_secret(
+    client_id: str,
+    *,
+    cookie_secret: bytes,
+) -> tuple[ServiceAccountRecord, str] | None:
+    """Generate and persist a new secret hash for *client_id*, invalidating the old one.
+
+    Preserves ``client_id``, ``sub``, metadata, and all existing shares.
+    Returns ``(updated_record, raw_new_secret)`` or ``None`` if not found.
+    """
+    key = client_id.strip()
+    if not key:
+        return None
+    raw_secret = f"sa_sec_{secrets.token_urlsafe(32)}"
+    secret_hash = hash_secret(raw_secret, cookie_secret)
+    with _lock:
+        records = dict(_load_locked())
+        existing = records.get(key)
+        if existing is None:
+            return None
+        updated = dict(existing)
+        updated["secret_hash"] = secret_hash
+        records[key] = updated
+        _save_locked(records)
+        rec = _to_record(updated)
+    if rec is None:
+        return None
+    return rec, raw_secret
+
+
 def touch_service_account_used(client_id: str, when_epoch: int | None = None) -> None:
     """Best-effort update of ``last_used_at`` (throttled to avoid excessive writes)."""
     key = client_id.strip()
