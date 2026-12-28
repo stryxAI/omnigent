@@ -640,7 +640,7 @@ class SqlAlchemyFactorySettingsStore:
                 SqlProjectIdentity,
                 (current_workspace_id(), project_id, LEAD_IDENTITY_UUID),
             )
-            if lead is None:
+            if lead is None and not factory_enabled(config):
                 if enabled is not True:
                     raise OmnigentError(
                         "Turn Factory on for the project before changing its Factory settings.",
