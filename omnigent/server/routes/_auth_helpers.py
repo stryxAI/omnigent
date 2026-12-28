@@ -63,9 +63,22 @@ def get_user_id(
     :param auth_provider: The auth provider, or ``None`` to skip auth.
     :returns: User ID string, or ``None`` if no auth provider.
     """
+    from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER, token_bound_runner_id
+    from omnigent.server.permissions import (
+        get_request_bound_runner_id,
+        set_request_bound_runner_id,
+    )
+
     if auth_provider is None:
-        return None
-    return auth_provider.get_user_id(request)
+        set_request_bound_runner_id(None)
+        user_id = None
+    else:
+        user_id = auth_provider.get_user_id(request)
+    if get_request_bound_runner_id() is None:
+        raw_token = (request.headers.get(RUNNER_TUNNEL_TOKEN_HEADER) or "").strip()
+        if raw_token:
+            set_request_bound_runner_id(token_bound_runner_id(raw_token))
+    return user_id
 
 
 def attribution_user(user_id: str | None) -> str | None:
@@ -437,6 +450,12 @@ def require_access_and_level_sync(
                 label_keys=label_keys,
                 ancestry=ancestry,
             )
+        if not allowed and required_level <= LEVEL_EDIT:
+            from omnigent.server.permissions import is_bound_side_chat_runner
+
+            if is_bound_side_chat_runner(conv):
+                allowed = True
+                level = max(level or 0, LEVEL_EDIT)
         if allowed:
             report_authorized(user_id, conversation_id, required_level)
             return SessionAccess(

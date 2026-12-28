@@ -303,10 +303,15 @@ export interface Session {
    */
   sideChatParentId?: string | null;
   /**
-   * Whether the viewer may start side chats here (only the owner of the
-   * session's root can); `null` when the server didn't say.
+   * Whether the viewer may start side chats here (root owner, or an Editor on
+   * a managed sandbox session); `null` when the server didn't say.
    */
   sideChatAllowed?: boolean | null;
+  /**
+   * Whether the viewer holds the owner grant on the session's root (no admin
+   * bypass); `null` when the server didn't say.
+   */
+  isRootOwner?: boolean | null;
   id: string;
   agentId: string;
   /**

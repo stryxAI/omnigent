@@ -332,6 +332,7 @@ export function SideChatPane({
   selectionParentId,
   onStart,
   pendingHarness,
+  parentIsRootOwner = true,
   readOnly: restoredReadOnly = false,
   fullSession = false,
   evenComposerPadding = false,
@@ -347,6 +348,8 @@ export function SideChatPane({
   onStart?: (text: string) => Promise<void>;
   /** A pending tab's parent harness, which its fork runs. */
   pendingHarness?: string | null;
+  /** Whether the viewer owns the parent session's root (drives Codex native vs generic fork). */
+  parentIsRootOwner?: boolean | null;
   /** Show the transcript without a composer when the viewer cannot edit. */
   readOnly?: boolean;
   /** Display an existing session with its complete history and scoped composer. */
@@ -452,10 +455,13 @@ export function SideChatPane({
 
   // Hide the forked-in history: snapshot the item ids present once hydration
   // settles, then render only what arrives after (the side chat's own turns).
-  // GENERIC forks only — they copy the parent transcript. A native Codex child
-  // already holds only its own turns (context lives in the native thread), so
-  // filtering there would wrongly hide the side chat's first question.
-  const filterHistory = !fullSession && !usesNativeSideChatFork(sessionHarness);
+  // GENERIC forks only — they copy the parent transcript (including non-owner
+  // Codex side chats, which carry `omnigent.side_chat = "1"`). A native Codex
+  // child already holds only its own turns (context lives in the native thread),
+  // so filtering there would wrongly hide the side chat's first question.
+  const isNativeSideChat =
+    usesNativeSideChatFork(sessionHarness) && session?.labels?.["omnigent.side_chat"] !== "1";
+  const filterHistory = !fullSession && !isNativeSideChat;
   // A newer side chat's copied items have ids starting with its own id's first 12
   // characters, so every device hides exactly the copied history; older ones use
   // this browser's snapshot.
@@ -595,8 +601,7 @@ export function SideChatPane({
       bubbles,
     );
   // Native interruption needs an observed turn; local streaming can start before one exists.
-  const interruptReady =
-    !usesNativeSideChatFork(sessionHarness) || activeResponse?.state === "streaming";
+  const interruptReady = !isNativeSideChat || activeResponse?.state === "streaming";
 
   // Keep the newest content in view until the reader scrolls up; sending
   // follows the tail again. A side chat is short and non-virtualized, so a
@@ -669,6 +674,7 @@ export function SideChatPane({
           childId={childId}
           harness={sessionHarness}
           pendingHarness={pendingHarness}
+          parentIsRootOwner={parentIsRootOwner}
           session={session}
           settingsSession={pending ? draftSource : session}
           agentId={boundAgentId}
@@ -1006,6 +1012,7 @@ function SideChatComposer({
   childId,
   harness,
   pendingHarness = null,
+  parentIsRootOwner = true,
   session,
   settingsSession,
   agentId,
@@ -1025,6 +1032,7 @@ function SideChatComposer({
   childId: string;
   harness: string | null | undefined;
   pendingHarness?: string | null;
+  parentIsRootOwner?: boolean | null;
   session: Session | null | undefined;
   settingsSession: Session | null | undefined;
   agentId: string | null;
@@ -1482,7 +1490,7 @@ function SideChatComposer({
   // forks send it as the child's first message. Only the root's owner starts a side chat.
   // A live tab's null level means owner, so wait for the snapshot before codex's owner-only `!`.
   const nativeShell = pending
-    ? usesNativeSideChatFork(pendingHarness)
+    ? usesNativeSideChatFork(pendingHarness, parentIsRootOwner)
       ? null
       : nativeShellHarness(pendingHarness, LEVEL_OWNER)
     : session

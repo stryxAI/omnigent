@@ -15,6 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useIsSessionOwner } from "@/hooks/usePermissions";
 import { useSession } from "@/hooks/useSession";
 import { isFeatureEnabled } from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
@@ -69,6 +70,7 @@ export function SideChatAnchorsProvider({
   // A side chat opened directly (`/c/<id>`) renders as a main chat, but has no side
   // chats of its own; wait for the session so it never flashes the action.
   const { session } = useSession(conversationId);
+  const isRootOwner = useIsSessionOwner(conversationId);
   const isSideChat =
     session === null ||
     session.sideChatParentId != null ||
@@ -131,10 +133,12 @@ export function SideChatAnchorsProvider({
         ? {
             linksByResponse: groupSideChatsByResponse(rows ?? []),
             openSideChat,
-            startFromResponse: usesNativeSideChatFork(harness) ? undefined : startFromResponse,
+            startFromResponse: usesNativeSideChatFork(harness, isRootOwner)
+              ? undefined
+              : startFromResponse,
           }
         : null,
-    [enabled, rows, openSideChat, startFromResponse, harness],
+    [enabled, rows, openSideChat, startFromResponse, harness, isRootOwner],
   );
   return (
     <SideChatAnchorsContext.Provider value={value}>{children}</SideChatAnchorsContext.Provider>

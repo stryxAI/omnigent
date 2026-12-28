@@ -2040,8 +2040,8 @@ def register_core_routes(
             )
         return runner_id, launch_failed
 
-    def _side_chat_allowed_sync(user_id: str | None, conversation: Conversation) -> bool:
-        """Synchronous :func:`side_chat_allowed` for an already-read *conversation*."""
+    def _is_root_owner_sync(user_id: str | None, conversation: Conversation) -> bool:
+        """Whether *user_id* holds the owner grant on *conversation*'s root."""
         return _is_session_owner(
             user_id,
             conversation,
@@ -2049,16 +2049,52 @@ def register_core_routes(
             permission_store=permission_store,
         )
 
-    async def side_chat_allowed(
+    def _side_chat_allowed_sync(
+        user_id: str | None,
+        conversation: Conversation,
+        *,
+        host_store: Any = None,
+    ) -> bool:
+        """Whether *user_id* may start side chats on *conversation*."""
+        if _is_root_owner_sync(user_id, conversation):
+            return True
+        from omnigent.server.routes._host_launch import can_share_managed_sandbox_session_runner
+
+        return can_share_managed_sandbox_session_runner(
+            conversation,
+            user_id=user_id,
+            host_store=host_store,
+            conversation_store=conversation_store,
+            permission_store=permission_store,
+        )
+
+    async def is_root_owner(
         user_id: str | None, session_id: str, conversation: Conversation | None = None
     ) -> bool:
-        """Whether *user_id* may start side chats in a session: its root's owner only."""
+        """Whether *user_id* holds the owner grant on *session_id*'s root."""
         if auth_provider is None or permission_store is None:
             return True
         conv = conversation or await asyncio.to_thread(
             conversation_store.get_conversation, session_id
         )
-        return conv is not None and await asyncio.to_thread(_side_chat_allowed_sync, user_id, conv)
+        return conv is not None and await asyncio.to_thread(_is_root_owner_sync, user_id, conv)
+
+    async def side_chat_allowed(
+        user_id: str | None,
+        session_id: str,
+        conversation: Conversation | None = None,
+        *,
+        host_store: Any = None,
+    ) -> bool:
+        """Whether *user_id* may start side chats in a session."""
+        if auth_provider is None or permission_store is None:
+            return True
+        conv = conversation or await asyncio.to_thread(
+            conversation_store.get_conversation, session_id
+        )
+        return conv is not None and await asyncio.to_thread(
+            _side_chat_allowed_sync, user_id, conv, host_store=host_store
+        )
 
     @router.post(
         "/sessions/orchestrated/host",
@@ -3669,10 +3705,12 @@ def register_core_routes(
         response.headers["Cache-Control"] = "no-store"
         user_id = _get_user_id(request, auth_provider)
 
+        host_store = getattr(request.app.state, "host_store", None)
+
         # One read burst over a single pool checkout: authorization, the
-        # conversation row, the bound agent row and the side-chat owner
-        # grant, each reused by the snapshot instead of re-read.
-        def _read_inputs() -> tuple[SessionAccess, Conversation, Agent | None, bool]:
+        # conversation row, the bound agent row and the side-chat / root-owner
+        # grants, each reused by the snapshot instead of re-read.
+        def _read_inputs() -> tuple[SessionAccess, Conversation, Agent | None, bool, bool]:
             with shared_read_scope():
                 access, conv, agent = _read_session_snapshot_inputs(
                     user_id,
@@ -3681,9 +3719,15 @@ def register_core_routes(
                     conversation_store,
                     agent_store,
                 )
-                return access, conv, agent, _side_chat_allowed_sync(user_id, conv)
+                return (
+                    access,
+                    conv,
+                    agent,
+                    _side_chat_allowed_sync(user_id, conv, host_store=host_store),
+                    _is_root_owner_sync(user_id, conv),
+                )
 
-        access, conv, agent, side_chat_ok = await asyncio.to_thread(_read_inputs)
+        access, conv, agent, side_chat_ok, root_owner = await asyncio.to_thread(_read_inputs)
         snapshot = await _get_session_snapshot(
             conversation_store,
             session_id,
@@ -3698,12 +3742,13 @@ def register_core_routes(
             include_usage=include_usage,
             runner_exit_reports=runner_exit_reports,
             refresh_state=refresh_state,
-            host_store=getattr(request.app.state, "host_store", None),
+            host_store=host_store,
             sandbox_config=getattr(request.app.state, "sandbox_config", None),
             viewer_id=user_id,
             request=request,
         )
         snapshot.side_chat_allowed = side_chat_ok
+        snapshot.is_root_owner = root_owner
         from omnigent.factory.role_launch import (
             ROLE_CONTINUATION_SOURCE_LABEL_KEY,
             role_requires_approval,
@@ -5602,7 +5647,15 @@ def register_core_routes(
                 viewer_id=user_id,
                 request=request,
             )
-            snapshot.side_chat_allowed = await side_chat_allowed(user_id, session_id)
+            snapshot.side_chat_allowed = await side_chat_allowed(
+                user_id,
+                session_id,
+                access.conversation,
+                host_store=getattr(request.app.state, "host_store", None),
+            )
+            snapshot.is_root_owner = await is_root_owner(
+                user_id, session_id, access.conversation
+            )
             return snapshot
         # Last check before the first write, so the validations above reject first.
         role_checked_family = (
@@ -5705,8 +5758,39 @@ def register_core_routes(
                             "side chat runner is connected to another server replica",
                             host_id=host_id,
                         )
+                allow_shared_side_chat_runner = False
+                if (
+                    user_id is not None
+                    and conv.kind == "default"
+                    and conv.labels.get(SIDE_CHAT_LABEL_KEY) == "1"
+                ):
+                    side_source_id = (
+                        conv.side_chat_parent_id or conv.labels.get(SIDE_CHAT_SOURCE_LABEL_KEY)
+                    )
+                    if side_source_id:
+                        side_source = await asyncio.to_thread(
+                            conversation_store.get_conversation, side_source_id
+                        )
+                        if (
+                            side_source is not None
+                            and side_source.runner_id == body.runner_id.strip()
+                        ):
+                            from omnigent.server.routes._host_launch import (
+                                can_share_managed_sandbox_session_runner,
+                            )
+
+                            allow_shared_side_chat_runner = await asyncio.to_thread(
+                                can_share_managed_sandbox_session_runner,
+                                side_source,
+                                user_id=user_id,
+                                host_store=getattr(request.app.state, "host_store", None),
+                                conversation_store=conversation_store,
+                                permission_store=permission_store,
+                            )
                 runner_id = _sf._registered_runner_id(
-                    runner_router, body.runner_id, user_id=user_id
+                    runner_router,
+                    body.runner_id,
+                    user_id=None if allow_shared_side_chat_runner else user_id,
                 )
                 if runner_router is not None:
                     await asyncio.to_thread(
@@ -6443,8 +6527,12 @@ def register_core_routes(
             request=request,
         )
         snapshot.side_chat_allowed = await side_chat_allowed(
-            user_id, session_id, access.conversation
+            user_id,
+            session_id,
+            access.conversation,
+            host_store=getattr(request.app.state, "host_store", None),
         )
+        snapshot.is_root_owner = await is_root_owner(user_id, session_id, access.conversation)
         return snapshot
 
     # ── POST /sessions/{source_id}/fork ─────────────────────────
@@ -6585,15 +6673,16 @@ def register_core_routes(
                     f"Session not found: {source_id!r}",
                     code=ErrorCode.NOT_FOUND,
                 )
+        fork_host_store = getattr(request.app.state, "host_store", None)
         if body.side_chat and not await asyncio.to_thread(
-            _is_session_owner,
+            _side_chat_allowed_sync,
             user_id,
             source,
-            auth_provider=auth_provider,
-            permission_store=permission_store,
+            host_store=fork_host_store,
         ):
             raise OmnigentError(
-                "Only the session's owner can start a side chat", code=ErrorCode.FORBIDDEN
+                "Only the session's owner (or an editor on a managed sandbox) can start a side chat",
+                code=ErrorCode.FORBIDDEN,
             )
         if source.agent_id is None:
             raise OmnigentError(
@@ -6622,7 +6711,10 @@ def register_core_routes(
             from omnigent.server.auth import RESERVED_USER_LOCAL
 
             assert source.inference_snapshot is not None
-            if source.inference_snapshot["owner_id"] != (user_id or RESERVED_USER_LOCAL):
+            if (
+                source.inference_snapshot["owner_id"] != (user_id or RESERVED_USER_LOCAL)
+                and not body.side_chat
+            ):
                 raise OmnigentError(
                     "This session's inference configuration belongs to another user. "
                     "Start a new session to use your own provider connection.",
@@ -7453,7 +7545,13 @@ def register_core_routes(
             harness=fork_harness,
             owner=user_id,
         )
-        response.side_chat_allowed = await side_chat_allowed(user_id, new_conv.id, new_conv)
+        response.side_chat_allowed = await side_chat_allowed(
+            user_id,
+            new_conv.id,
+            new_conv,
+            host_store=getattr(request.app.state, "host_store", None),
+        )
+        response.is_root_owner = await is_root_owner(user_id, new_conv.id, new_conv)
         return response
 
     # ── POST /sessions/{session_id}/managed-host ────────────────

@@ -185,6 +185,8 @@ interface SessionResponseWire {
   side_chat_parent_id?: string | null;
   /** Whether the viewer may start side chats here; absent from older servers. */
   side_chat_allowed?: boolean | null;
+  /** Whether the viewer owns the session's root (no admin bypass); absent from older servers. */
+  is_root_owner?: boolean | null;
   /** Canonical working directory; ``null`` when unbound. */
   workspace?: string | null;
   /**
@@ -408,6 +410,7 @@ function sessionFromWire(wire: SessionResponseWire): Session {
     projectId: wire.project_id ?? null,
     sideChatParentId: wire.side_chat_parent_id ?? null,
     sideChatAllowed: wire.side_chat_allowed ?? null,
+    isRootOwner: wire.is_root_owner ?? null,
     workspace: wire.workspace ?? null,
     terminalLaunchArgs: wire.terminal_launch_args ?? null,
     gitBranch: wire.git_branch ?? null,

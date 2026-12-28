@@ -92,7 +92,7 @@ import {
 import { isIOSShell, onNativeSidebarDrag, setNativeServerSwitcherHidden } from "@/lib/nativeBridge";
 import { type Agent, useSessionAgent, useAgents } from "@/hooks/useAgents";
 import { useSessionFileMentions } from "@/hooks/useSessionFileMentions";
-import { useCanStartSideChat } from "@/hooks/usePermissions";
+import { useCanStartSideChat, useIsSessionOwner } from "@/hooks/usePermissions";
 import { useSessionShared } from "@/hooks/useSessionShared";
 import type { NativeModelOption, Session, SessionStatus, SkillSummary } from "@/lib/types";
 import { usePromptHistory } from "@/hooks/usePromptHistory";
@@ -3501,8 +3501,11 @@ function ComposerImpl(
   // vendor TUI (see submit) — the forwarder relays its answer to the overlay.
   const showBtw = sessionHarness === "claude-native";
   const skillPrefix = skillInvocationPrefix(sessionHarness);
-  // /side is available across harnesses; Codex forks natively once given a question.
+  // /side is available across harnesses; Codex forks natively once given a question
+  // (for the root owner; non-owner editors use the generic server-side fork).
   const canStartSideChat = useCanStartSideChat(composerSessionId, permissionLevel);
+  const composerIsRootOwner = useIsSessionOwner(composerSessionId);
+  const nativeSideChatFork = usesNativeSideChatFork(sessionHarness, composerIsRootOwner);
   const showSide = supportsSideChat(sessionHarness, canStartSideChat);
   // "Run a workflow" opens a dialog that asks for the goal, or a saved workflow's
   // details, and sends the workflow. The "+" menu offers it, and so does the
@@ -3621,9 +3624,9 @@ function ComposerImpl(
   const anyCaseBuiltinNames = useMemo(
     () =>
       Object.keys(offeredBuiltinCommands).filter(
-        (name) => name !== "/btw" && !(name === "/side" && usesNativeSideChatFork(sessionHarness)),
+        (name) => name !== "/btw" && !(name === "/side" && nativeSideChatFork),
       ),
-    [offeredBuiltinCommands, sessionHarness],
+    [offeredBuiltinCommands, nativeSideChatFork],
   );
   // Skills always need an optional argument fill-in so the user can
   // type extra context after the name; built-in commands keep their
@@ -4774,12 +4777,12 @@ function ComposerImpl(
     const cmd = parts[0].toLowerCase();
     const opensGenericSideChat =
       cmd === "/side" &&
-      !usesNativeSideChatFork(sessionHarness) &&
+      !nativeSideChatFork &&
       !sendsAsMessage &&
       (skill === null || skill.command === parts[0]);
     const opensNativeSideChat =
       cmd === "/side" &&
-      usesNativeSideChatFork(sessionHarness) &&
+      nativeSideChatFork &&
       !sendsAsMessage &&
       trimmed !== "/side";
     if (
@@ -4909,7 +4912,7 @@ function ComposerImpl(
       }
       // A bare /side opens an empty draft tab; Codex's native fork needs the question first.
       // Quoted context goes to the side chat as its question.
-      const isBareSide = usesNativeSideChatFork(sessionHarness)
+      const isBareSide = nativeSideChatFork
         ? trimmed === "/side"
         : opensGenericSideChat && parts.length === 1 && !quotedCommand;
       if (isBareSide && showSide) {
@@ -5325,7 +5328,7 @@ function ComposerImpl(
   const togglePlanMode = useStableCallback(() => void toggleCodexPlanMode());
   const startSideChatIn = useStableCallback((sessionId: string) => {
     if (useChatStore.getState().conversationId !== sessionId) return;
-    if (usesNativeSideChatFork(sessionHarness)) {
+    if (nativeSideChatFork) {
       // Codex forks in-process from a typed /side; prefill so
       // the user types the question.
       setValue(SIDE_CHAT_COMMAND_PREFIX);

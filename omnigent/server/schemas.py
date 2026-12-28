@@ -2817,9 +2817,13 @@ class SessionResponse(BaseModel):
     # The session whose Workspace rail lists this one as a side chat; ``None``
     # otherwise, including side chats from before the rail was server-listed.
     side_chat_parent_id: str | None = None
-    # Whether the viewer may start side chats here: only the owner of the
-    # session's root can. ``None`` where the response doesn't compute it.
+    # Whether the viewer may start side chats here (root owner, or an Editor
+    # on a managed sandbox session). ``None`` where the response doesn't compute it.
     side_chat_allowed: bool | None = None
+    # Whether the viewer holds the owner grant on the session's root (no admin
+    # bypass). Distinct from ``side_chat_allowed`` so owner-only features like
+    # PR actions and Mac Chrome stay gated on root ownership.
+    is_root_owner: bool | None = None
 
 
 class UpdateSessionRequest(BaseModel):

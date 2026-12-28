@@ -626,35 +626,53 @@ def register_items_routes(
         )
         if parent is None:
             raise _session_not_found()
-        # Only the owner of the parent's root starts its side chats, so they are all theirs.
-        if not await asyncio.to_thread(
-            _is_session_owner,
-            user_id,
-            parent,
-            auth_provider=auth_provider,
-            permission_store=permission_store,
-        ):
-            return PaginatedList(data=[], has_more=False)
-        ids = await asyncio.to_thread(
-            conversation_store.list_side_chat_ids, parent.id, after=after, limit=limit + 1
-        )
-        has_more = len(ids) > limit
-        ids = ids[:limit]
-        rows = await asyncio.to_thread(conversation_store.get_conversations, ids)
-        return PaginatedList(
-            data=[
-                SideChatSummary(
-                    id=side_id,
-                    created_at=rows[side_id].created_at,
-                    title=rows[side_id].title,
-                    source_response_id=(rows[side_id].labels or {}).get(
-                        SIDE_CHAT_SOURCE_RESPONSE_LABEL_KEY
-                    ),
+        # Side chats are private per creator: each user only lists the side chats
+        # whose root they own (no admin bypass), scanning past other collaborators'
+        # side chats so cursor pagination stays exact.
+        def _read_owned_side_chats() -> tuple[list[SideChatSummary], bool]:
+            collected: list[SideChatSummary] = []
+            cursor = after
+            batch_size = max(limit + 1, 20)
+            while len(collected) <= limit:
+                batch_ids = conversation_store.list_side_chat_ids(
+                    parent.id, after=cursor, limit=batch_size
                 )
-                for side_id in ids
-                if side_id in rows
-            ],
-            first_id=ids[0] if ids else None,
-            last_id=ids[-1] if ids else None,
+                if not batch_ids:
+                    break
+                rows = conversation_store.get_conversations(batch_ids)
+                for side_id in batch_ids:
+                    row = rows.get(side_id)
+                    if row is None:
+                        continue
+                    if not _is_session_owner(
+                        user_id,
+                        row,
+                        auth_provider=auth_provider,
+                        permission_store=permission_store,
+                    ):
+                        continue
+                    collected.append(
+                        SideChatSummary(
+                            id=side_id,
+                            created_at=row.created_at,
+                            title=row.title,
+                            source_response_id=(row.labels or {}).get(
+                                SIDE_CHAT_SOURCE_RESPONSE_LABEL_KEY
+                            ),
+                        )
+                    )
+                    if len(collected) > limit:
+                        break
+                if len(batch_ids) < batch_size:
+                    break
+                cursor = batch_ids[-1]
+            has_more_items = len(collected) > limit
+            return collected[:limit], has_more_items
+
+        summaries, has_more = await asyncio.to_thread(_read_owned_side_chats)
+        return PaginatedList(
+            data=summaries,
+            first_id=summaries[0].id if summaries else None,
+            last_id=summaries[-1].id if summaries else None,
             has_more=has_more,
         )

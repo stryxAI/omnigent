@@ -13,12 +13,17 @@ def runner_authorized(
     request: Request, conversation: Conversation, *, bound_only: bool = False
 ) -> bool:
     """Check the session's runner binding, allowing server tokens unless bound_only is set."""
+    from omnigent.server.permissions import get_request_bound_runner_id
+
     token = (request.headers.get(RUNNER_TUNNEL_TOKEN_HEADER) or "").strip()
     allowed = getattr(request.app.state, "runner_tunnel_tokens", None)
-    return bool(token) and (
+    if bool(token) and (
         token_bound_runner_id(token) == conversation.runner_id
         or (not bound_only and allowed is not None and token in allowed)
-    )
+    ):
+        return True
+    bound_id = get_request_bound_runner_id()
+    return bool(bound_id) and bound_id == conversation.runner_id
 
 
 def session_turn_user(conversation: Conversation, owner: str | None) -> str | None:

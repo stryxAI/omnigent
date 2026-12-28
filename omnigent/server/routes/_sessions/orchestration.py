@@ -7493,17 +7493,30 @@ async def _recover_side_chat_runner_via_source(
         if not reuse_existing and user_id is not None and runner_router is not None:
             runner_owner = runner_router.runner_owner(source.runner_id)
             if runner_owner is not None and runner_owner != user_id:
-                _logger.info(
-                    "Side chat %s not recovered: source runner %s has another owner",
-                    side_chat.id,
-                    source.runner_id,
-                    extra={"session_id": side_chat.id},
+                from omnigent.server.routes._host_launch import (
+                    can_share_managed_sandbox_session_runner,
                 )
-                raise OmnigentError(
-                    "This side chat can't reconnect: its parent session runs on "
-                    "another user's runner.",
-                    code=ErrorCode.FORBIDDEN,
+
+                shared_ok = await asyncio.to_thread(
+                    can_share_managed_sandbox_session_runner,
+                    source,
+                    user_id=user_id,
+                    host_store=getattr(app_state, "host_store", None),
+                    conversation_store=conversation_store,
+                    permission_store=permission_store,
                 )
+                if not shared_ok:
+                    _logger.info(
+                        "Side chat %s not recovered: source runner %s has another owner",
+                        side_chat.id,
+                        source.runner_id,
+                        extra={"session_id": side_chat.id},
+                    )
+                    raise OmnigentError(
+                        "This side chat can't reconnect: its parent session runs on "
+                        "another user's runner.",
+                        code=ErrorCode.FORBIDDEN,
+                    )
         if native_side_chat:
             # A failed native resume must remain retryable after its binding changes.
             await asyncio.to_thread(

@@ -474,7 +474,13 @@ class AuthProvider(ABC):
         """Return the authenticated user ID, or ``None``."""
         ...
 
-    def mint_runner_token(self, user_id: str, ttl_seconds: int) -> str | None:  # noqa: ARG002
+    def mint_runner_token(
+        self,
+        user_id: str,
+        ttl_seconds: int,
+        *,
+        runner_id: str | None = None,
+    ) -> str | None:  # noqa: ARG002
         """
         Mint a short-lived bearer a managed-sandbox runner presents as *user_id*.
 
@@ -497,6 +503,7 @@ class AuthProvider(ABC):
 
 
 _CONNECTION_IDENTITY_KEY = "omnigent.account_identity"
+TOKEN_RUNNER_ID_SCOPE_KEY = "omnigent.token_runner_id"
 
 
 @dataclass(frozen=True)
@@ -658,8 +665,10 @@ class UnifiedAuthProvider(AuthProvider):
         """
         from omnigent.db.account_authority import bind_account_authority, clear_account_authority
         from omnigent.db.db_models import current_workspace_id
+        from omnigent.server.permissions import set_request_bound_runner_id
 
         clear_account_authority()
+        set_request_bound_runner_id(None)
         identity = request.scope.get(_CONNECTION_IDENTITY_KEY)
         if (
             isinstance(identity, _ConnectionIdentity)
@@ -668,12 +677,21 @@ class UnifiedAuthProvider(AuthProvider):
         ):
             if identity.user_id is not None and identity.generation is not None:
                 bind_account_authority(identity.user_id, identity.generation)
+            scoped_runner_id = request.scope.get(TOKEN_RUNNER_ID_SCOPE_KEY)
+            if isinstance(scoped_runner_id, str) and scoped_runner_id:
+                set_request_bound_runner_id(scoped_runner_id)
             return identity.user_id
         if self._source in ("oidc", "accounts"):
             return self._check_cookie(request)
         return self._check_header(request)
 
-    def mint_runner_token(self, user_id: str, ttl_seconds: int) -> str | None:
+    def mint_runner_token(
+        self,
+        user_id: str,
+        ttl_seconds: int,
+        *,
+        runner_id: str | None = None,
+    ) -> str | None:
         """
         Mint a short-lived owner JWT for a managed-sandbox runner.
 
@@ -686,6 +704,8 @@ class UnifiedAuthProvider(AuthProvider):
         :param user_id: The session owner the runner acts as, e.g.
             ``"alice@example.com"``.
         :param ttl_seconds: Token lifetime in seconds.
+        :param runner_id: Managed runner id embedded in the JWT so bound
+            runner callbacks are cryptographically identifiable.
         :returns: An HS256-signed JWT, or ``None`` for header mode, an
             empty/reserved user, or a missing cookie config.
         """
@@ -705,6 +725,7 @@ class UnifiedAuthProvider(AuthProvider):
             ttl_seconds,
             self._source,
             account_generation=account_generation(user_id),
+            runner_id=runner_id,
         )
 
     def _check_cookie(self, request: HTTPConnection) -> str | None:
@@ -770,6 +791,12 @@ class UnifiedAuthProvider(AuthProvider):
         # a hit on one path would replay past both checks on every other.
         grant_id = payload.get("grant_id")
         scope = payload.get("scope")
+        token_runner_id = payload.get("runner_id")
+        if isinstance(token_runner_id, str) and token_runner_id:
+            from omnigent.server.permissions import set_request_bound_runner_id
+
+            request.scope[TOKEN_RUNNER_ID_SCOPE_KEY] = token_runner_id
+            set_request_bound_runner_id(token_runner_id)
         # Only client-credentials tokens (scope without a grant) are machine
         # principals. Every user-backed credential carries the account generation.
         if self._account_check is not None and not (scope is not None and grant_id is None):
@@ -801,7 +828,9 @@ class UnifiedAuthProvider(AuthProvider):
                 return None
             return user_id
 
-        if self._account_check is None:
+        if self._account_check is None and not (
+            isinstance(token_runner_id, str) and token_runner_id
+        ):
             remaining = payload.get("exp", 0) - time.time()
             if remaining > 0:
                 self._cookie_cache[cache_key] = (user_id, time.monotonic() + remaining)

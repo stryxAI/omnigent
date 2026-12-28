@@ -7865,12 +7865,20 @@ async def _auto_create_antigravity_terminal(
     #
     # Reconstruct the server URL + refresh-capable auth from the runner's own
     # environment, exactly like ``_auto_create_claude_terminal``.
-    from omnigent.runner._entry import _make_auth_token_factory, _RunnerDatabricksAuth
+    from omnigent.runner._entry import (
+        _make_auth_token_factory,
+        _runner_tunnel_binding_token_from_env,
+        _RunnerDatabricksAuth,
+    )
+    from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER
 
     server_url = _required_runner_env("RUNNER_SERVER_URL")
     auth_factory = await asyncio.to_thread(_make_auth_token_factory)
     auth_token = await asyncio.to_thread(auth_factory) if auth_factory is not None else None
     runner_headers = {"Authorization": f"Bearer {auth_token}"} if auth_token else {}
+    _agy_binding_token = _runner_tunnel_binding_token_from_env()
+    if _agy_binding_token:
+        runner_headers[RUNNER_TUNNEL_TOKEN_HEADER] = _agy_binding_token
 
     # Seed bridge state with the id known so far (the real id on resume; on a
     # fresh launch a placeholder the cold-start below replaces with agy's real
@@ -10484,8 +10492,13 @@ async def _auto_create_claude_terminal(
     # refresh-capable auth of its own); the helper pairs the bearer with the
     # workspace-routing header so neither is dropped.
     from omnigent.cli_auth import databricks_request_headers
+    from omnigent.runner._entry import _runner_tunnel_binding_token_from_env
+    from omnigent.runner.identity import RUNNER_TUNNEL_TOKEN_HEADER
 
     _runner_headers = databricks_request_headers(server_url, bearer_token=_auth_token)
+    _claude_binding_token = _runner_tunnel_binding_token_from_env()
+    if _claude_binding_token:
+        _runner_headers[RUNNER_TUNNEL_TOKEN_HEADER] = _claude_binding_token
     _runner_auth = _RunnerDatabricksAuth(_auth_factory)
 
     from omnigent.harnesses.claude_native.main import (

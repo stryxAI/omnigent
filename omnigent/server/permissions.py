@@ -106,10 +106,57 @@ def project_level(
     user_id: str | None, conversation: Conversation, own_level: int | None
 ) -> int | None:
     """The session level *conversation*'s project gives *user_id*, when it could add to
-    *own_level*; a project confers at most MANAGE, so MANAGE or more asks nothing."""
+    *own_level*; a project confers at most MANAGE, so MANAGE or more asks nothing.
+
+    Side chats are always private scratch forks for their creator, never shared
+    via project membership.
+    """
     if own_level is not None and own_level >= LEVEL_MANAGE:
         return None
+    if conversation.side_chat_parent_id is not None:
+        return None
     return project_session_levels(user_id, [conversation]).get(conversation.id)
+
+
+# Authenticated runner id for the current request, set only from cryptographic
+# runner proof (X-Omnigent-Runner-Tunnel-Token or a runner-minted JWT carrying
+# the ``runner_id`` claim — never from browser cookies or CLI login tokens).
+_request_bound_runner_id: ContextVar[str | None] = ContextVar(
+    "request_bound_runner_id", default=None
+)
+
+
+def get_request_bound_runner_id() -> str | None:
+    """Return the verified runner id for the current request, or ``None``."""
+    return _request_bound_runner_id.get()
+
+
+def set_request_bound_runner_id(runner_id: str | None) -> None:
+    """Record the verified runner id for the current request (or ``None``)."""
+    _request_bound_runner_id.set(runner_id)
+
+
+def is_bound_side_chat_runner(
+    conversation: Conversation | None, runner_id: str | None = None
+) -> bool:
+    """Return whether *runner_id* (or the request's verified runner) is bound to a side chat.
+
+    When an Editor starts a private side chat on a colleague's shared managed
+    sandbox session, the parent's runner executes that side chat using the
+    parent owner's delegated runner token. Recognizing the exact bound runner
+    lets the runner read/stream the private side chat without granting the
+    parent's owner (or any browser/CLI client) access to it.
+    """
+    if conversation is None or not conversation.runner_id:
+        return False
+    is_side = (
+        conversation.side_chat_parent_id is not None
+        or (conversation.labels or {}).get("omnigent.side_chat") == "1"
+    )
+    if not is_side:
+        return False
+    resolved = runner_id if runner_id is not None else _request_bound_runner_id.get()
+    return bool(resolved) and resolved == conversation.runner_id
 
 
 # Called with (user, session, level) when this request's own authorization lets a caller
@@ -241,7 +288,9 @@ def _check_session_access(
     if permission_store.check_access(user_id, conv.id, required_level):
         return True
     via_project = project_level(user_id, conv, None)
-    return via_project is not None and via_project >= required_level
+    if via_project is not None and via_project >= required_level:
+        return True
+    return required_level <= LEVEL_EDIT and is_bound_side_chat_runner(conv)
 
 
 def _same_session_id(stored_id: str, requested_id: str) -> bool:

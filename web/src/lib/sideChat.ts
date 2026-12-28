@@ -51,12 +51,18 @@ export function supportsSideChat(
  * fork (typed `/side` reaches the runner as plaintext, which forks in-process
  * and stays prompt-cache-warm) rather than the generic server-side fork.
  *
+ * Non-owners on a Codex session use the generic server-side fork instead so
+ * their side chat is created as a private session owned by them.
+ *
  * The two paths diverge only in how the child is created; both surface it as a
  * side-chat rail tab. Gated in one place so the composer's send routing and the
  * store's optimistic-bubble suppression can't disagree.
  */
-export function usesNativeSideChatFork(harness: string | null | undefined): boolean {
-  return harness === "codex-native";
+export function usesNativeSideChatFork(
+  harness: string | null | undefined,
+  isRootOwner: boolean | null = true,
+): boolean {
+  return harness === "codex-native" && isRootOwner !== false;
 }
 
 /**

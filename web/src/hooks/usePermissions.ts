@@ -184,9 +184,9 @@ export function useCanEdit(conversationId: string): boolean {
 }
 
 /**
- * Whether the viewer can start side chats in a session: only the owner of its
- * root can. Uses the server's answer, falling back to the viewer's permission
- * level for servers that don't send one.
+ * Whether the viewer can start side chats in a session (the root's owner, or an
+ * Editor on a managed sandbox). Uses the server's answer, falling back to the
+ * viewer's permission level for servers that don't send one.
  */
 export function useCanStartSideChat(
   sessionId: string | null | undefined,
@@ -197,12 +197,13 @@ export function useCanStartSideChat(
 }
 
 /**
- * Whether the viewer holds the owner grant on the session's root, as the server decides
- * it for side chats (no admin bypass). `null` while loading or from a server that doesn't say.
+ * Whether the viewer holds the owner grant on the session's root (no admin
+ * bypass). Uses `isRootOwner` when sent, falling back to `sideChatAllowed` for
+ * older servers. `null` while loading or from a server that doesn't say.
  */
 export function useIsSessionOwner(sessionId: string | null | undefined): boolean | null {
   const { session } = useSession(sessionId);
-  return session?.sideChatAllowed ?? null;
+  return session?.isRootOwner ?? session?.sideChatAllowed ?? null;
 }
 
 export type { GrantList, Permission, ShareGrant, ShareTarget };
@@ -215,15 +216,16 @@ export type { GrantList, Permission, ShareGrant, ShareTarget };
 export type PullRequestChangeAccess = "owner" | "not_owner" | "unknown";
 /**
  * The server's answer for whether the viewer owns the session's root (its owner grant, never
- * an admin flag; everyone where permissions are off), sent as `side_chat_allowed`. Older
- * servers fall back to the viewer's own level.
+ * an admin flag; everyone where permissions are off), sent as `is_root_owner` (falling back
+ * to `side_chat_allowed` on older servers, or the viewer's own level).
  */
 export function pullRequestChangeAccess(
-  session: Pick<Session, "sideChatAllowed" | "permissionLevel"> | null | undefined,
+  session: Pick<Session, "isRootOwner" | "sideChatAllowed" | "permissionLevel"> | null | undefined,
   isLoading: boolean,
 ): PullRequestChangeAccess {
   if (!session) return isLoading ? "unknown" : "not_owner";
-  const owner = session.sideChatAllowed ?? isOwnerLevel(session.permissionLevel ?? null);
+  const owner =
+    session.isRootOwner ?? session.sideChatAllowed ?? isOwnerLevel(session.permissionLevel ?? null);
   return owner ? "owner" : "not_owner";
 }
 /** {@link pullRequestChangeAccess} for `sessionId`. */

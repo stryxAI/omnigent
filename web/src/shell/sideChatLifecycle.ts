@@ -11,6 +11,7 @@ import { useChatStore } from "@/store/chatStore";
 export interface StartSideChatOptions {
   conversationId: string;
   harness: Parameters<typeof usesNativeSideChatFork>[0];
+  isRootOwner?: boolean | null;
   parentAgentId: string | null;
   /** The draft tab's id (a `pending:` id), which also keys its composer. */
   draftKey: string;
@@ -21,18 +22,20 @@ export interface StartSideChatOptions {
 
 /**
  * Send a draft side chat's first message, creating its child conversation. Codex
- * forks in-process from a `/side` message on the parent; every other harness forks
- * server-side. Rejects so the composer re-enables and keeps the text for a retry.
+ * forks in-process from a `/side` message on the parent (for the root owner);
+ * every other harness — and non-owners on Codex — forks server-side. Rejects so
+ * the composer re-enables and keeps the text for a retry.
  */
 export function startSideChat({
   conversationId,
   harness,
+  isRootOwner = true,
   parentAgentId,
   draftKey,
   text,
   onCreated,
 }: StartSideChatOptions): Promise<void> {
-  if (usesNativeSideChatFork(harness)) {
+  if (usesNativeSideChatFork(harness, isRootOwner)) {
     if (parentAgentId === null) return Promise.reject(new Error("no agent"));
     // `send` resolves after its internal catch, so a failure (e.g. the host is too
     // old to fork) has set `sendFailed` by the time the await returns; reject then

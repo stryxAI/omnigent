@@ -1928,6 +1928,7 @@ function WorkspacePanelImpl({
     startSideChat({
       conversationId,
       harness: sideChatHarness,
+      isRootOwner: sessionOwner,
       parentAgentId,
       draftKey: pendingId,
       text,
@@ -2057,6 +2058,7 @@ function WorkspacePanelImpl({
           }
           onStart={(text) => startPendingSideChat(selectedSideChat, text)}
           pendingHarness={sideChatHarness}
+          parentIsRootOwner={sessionOwner}
         />
       </SideChatSurface>
     );

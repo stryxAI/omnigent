@@ -1280,13 +1280,18 @@ def register_events_routes(
     def _has_bound_runner_authority(
         request: Request | _RunnerEventContext | StartupInputContext, conv: Any
     ) -> bool:
+        from omnigent.server.permissions import get_request_bound_runner_id
+
         if isinstance(request, _RunnerEventContext):
             return conv.runner_id == request.runner_id
-        token = (request.headers.get(RUNNER_TUNNEL_TOKEN_HEADER) or "").strip()
-        if not token:
-            return False
         runner_id = getattr(conv, "runner_id", None)
-        return isinstance(runner_id, str) and token_bound_runner_id(token) == runner_id
+        if not isinstance(runner_id, str) or not runner_id:
+            return False
+        token = (request.headers.get(RUNNER_TUNNEL_TOKEN_HEADER) or "").strip()
+        if token and token_bound_runner_id(token) == runner_id:
+            return True
+        bound_id = get_request_bound_runner_id()
+        return bool(bound_id) and bound_id == runner_id
 
     def _reporting_runner_id(
         request: Request | _RunnerEventContext | StartupInputContext,
@@ -1381,16 +1386,27 @@ def register_events_routes(
                     request.factory_level_cap = min(cap, request.factory_level_cap or cap)
                 authority_id = caller.principal_id
         conv = None
-        if external_transcript:
-            conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+        if external_transcript or isinstance(request, _RunnerEventContext):
+            conv = (
+                await asyncio.to_thread(conversation_store.get_conversation, session_id)
+                if label_keys is None or external_transcript
+                else await asyncio.to_thread(
+                    conversation_store.get_conversation, session_id, label_keys=label_keys
+                )
+            )
             if conv is None:
                 raise _session_not_found()
             if isinstance(request, _RunnerEventContext) and conv.runner_id != request.runner_id:
                 raise _RunnerNotBoundError(
                     "session is not bound to this runner", code=ErrorCode.FORBIDDEN
                 )
-            if _has_bound_runner_authority(request, conv):
+            if external_transcript and _has_bound_runner_authority(request, conv):
                 return user_id, conv
+            if isinstance(request, _RunnerEventContext):
+                from omnigent.server.permissions import is_bound_side_chat_runner
+
+                if is_bound_side_chat_runner(conv, request.runner_id):
+                    return user_id, conv
         access = await _require_access_and_level(
             authority_id,
             session_id,

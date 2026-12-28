@@ -159,6 +159,51 @@ def can_use_shared_sandbox_host(
     return False
 
 
+def can_share_managed_sandbox_session_runner(
+    source: Conversation | None,
+    *,
+    user_id: str | None,
+    host_store: HostStore | None,
+    conversation_store: ConversationStore | None,
+    permission_store: PermissionStore | None,
+) -> bool:
+    """Return whether *user_id* may reuse *source*'s managed sandbox runner for a side chat.
+
+    Requires:
+    - *source* is placed on a managed sandbox host (``host.sandbox_provider`` set);
+      personal hosts and standalone CLI runners remain strictly owner-only.
+    - *user_id* has ``LEVEL_EDIT`` access to *source*.
+    """
+    if (
+        source is None
+        or user_id is None
+        or host_store is None
+        or conversation_store is None
+        or permission_store is None
+    ):
+        return False
+    host_id = source.host_id
+    if host_id is None:
+        from omnigent.runner.routing import routing_host_id
+
+        host_id = routing_host_id(source, conversation_store)
+    if not host_id:
+        return False
+    host = host_store.get_host(host_id)
+    if host is None or not host.sandbox_provider:
+        return False
+    from omnigent.server.auth import LEVEL_EDIT
+
+    return check_session_access(
+        user_id,
+        source.id,
+        LEVEL_EDIT,
+        permission_store,
+        conversation_store,
+        conversation=source,
+    )
+
+
 def resolve_host_owner(
     *,
     user_id: str | None,
