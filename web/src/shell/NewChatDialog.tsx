@@ -3026,7 +3026,11 @@ function NewChatLandingContent({
   // is a new link.
   const consumedLinkRef = useRef<URLSearchParams | null>(null);
   // The space whose start message is in the draft; see `LandingDraft.spaceId`.
-  const linkSpaceRef = useRef<string | undefined>(restoredDraft?.spaceId);
+  const linkSpaceRef = useRef<string | undefined>(
+    restoredDraft?.spaceId ??
+      (restoresKeptLinkedPrompt ? keptLinkedPrompt?.spaceId : undefined) ??
+      (linkedPrompt?.trim() ? currentSpaceStart : undefined),
+  );
   useEffect(() => {
     if (!searchParams.has("prompt") && handoffToken === null) return;
     if (consumedLinkRef.current === searchParams) return;
@@ -3080,11 +3084,10 @@ function NewChatLandingContent({
   // (e.g. clicking "+ New conversation" or a project's new-session button),
   // clear the Space's auto-prefilled coordinator prompt immediately.
   useEffect(() => {
-    if (
-      linkSpaceRef.current === undefined ||
-      currentSpaceStart === linkSpaceRef.current ||
-      searchParams.has("prompt")
-    ) {
+    const leftSpace =
+      linkSpaceRef.current !== undefined && currentSpaceStart !== linkSpaceRef.current;
+    const staleSpaceText = isStaleSpacePromptText(message, currentSpaceStart);
+    if ((!leftSpace && !staleSpaceText) || searchParams.has("prompt")) {
       return;
     }
     linkSpaceRef.current = undefined;
@@ -3092,12 +3095,17 @@ function NewChatLandingContent({
     const kept = keptLinkedRef.current;
     keptLinkedRef.current = null;
     if (kept !== null) forgetKeptLinkedPrompt(siblingSourceId, kept);
-    if (draftState.draft?.spaceId !== undefined) {
+    if (
+      draftState.draft !== null &&
+      (draftState.draft.spaceId !== undefined ||
+        isStaleSpacePromptText(draftState.draft.message, currentSpaceStart))
+    ) {
       writeLandingDraft(draftState, null);
     }
+    storeLandingDraft(siblingSourceId, cacheUser, null);
     setMessage("");
     resetTaggedMentionsRef.current();
-  }, [currentSpaceStart, searchParams, draftState, siblingSourceId]);
+  }, [currentSpaceStart, searchParams, draftState, siblingSourceId, message, cacheUser]);
   // Once the user acts on the prompt, a reload must not bring the link's text
   // back over their work. Any change to the text counts (typing, dictation,
   // slash completion, clearing).
@@ -6585,6 +6593,7 @@ function NewChatLandingContent({
     if (
       submittedRef.current ||
       linkSpaceRef.current !== undefined ||
+      isStaleSpacePromptText(message, undefined) ||
       (siblingSourceId && draftState.nestedProvisional !== nestedProvisionalRef.current)
     )
       return;
