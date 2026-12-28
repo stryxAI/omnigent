@@ -4169,16 +4169,17 @@ def test_broad_trust_is_honored_only_from_the_users_agy_settings(
 def test_auto_trust_workspace_env_seeds_session_workspace(
     agy_trust_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Managed sandboxes opt into trusting the exact launch workspace via env var."""
+    """Managed sandboxes (IS_SANDBOX=1 or OMNIGENT_AGY_AUTO_TRUST_WORKSPACE=1) trust launch workspace."""
     workspace = tmp_path / "workspace" / "repo"
     workspace.mkdir(parents=True)
     session = prepare_bridge_dir("bridge_sandbox_auto_trust")
 
+    monkeypatch.delenv("IS_SANDBOX", raising=False)
     monkeypatch.delenv("OMNIGENT_AGY_AUTO_TRUST_WORKSPACE", raising=False)
     seed_isolated_agy_home(session, workspace=workspace)
     assert _trusted_workspaces(session) == []
 
-    monkeypatch.setenv("OMNIGENT_AGY_AUTO_TRUST_WORKSPACE", "1")
+    monkeypatch.setenv("IS_SANDBOX", "1")
     seed_isolated_agy_home(session, workspace=workspace)
     assert str(workspace) in _trusted_workspaces(session)
 

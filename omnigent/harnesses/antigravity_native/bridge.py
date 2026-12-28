@@ -1325,28 +1325,28 @@ def _seed_isolated_agy_trusted_workspaces(
     Merge the workspace trust the user already granted into this session's settings.
 
     Sources are the user's real agy ``settings.json`` (read only, honored as agy wrote
-    it) and the host record of answers seen at agy's trust menu. When
-    ``OMNIGENT_AGY_AUTO_TRUST_WORKSPACE=1`` is set (managed sandbox pods with no
-    interactive terminal user), the session's *workspace* is also seeded. Seeding never writes
-    the record, and a seeded entry never shows the menu, so it is never recorded as a
-    decision. Entries are compared verbatim, never resolved; retargeting a symlink therefore
-    keeps the trust, matching agy's own trust list. Merge-only; malformed files are left untouched
-    and failures logged.
+    it) and the host record of answers seen at agy's trust menu. When running inside a
+    managed sandbox (``IS_SANDBOX=1``, baked into the host image and never set on laptops)
+    or when ``OMNIGENT_AGY_AUTO_TRUST_WORKSPACE=1`` is set, the session's *workspace* is
+    also seeded. Seeding never writes the record, and a seeded entry never shows the menu,
+    so it is never recorded as a decision. Entries are compared verbatim, never resolved;
+    retargeting a symlink therefore keeps the trust, matching agy's own trust list.
+    Merge-only; malformed files are left untouched and failures logged.
 
     :param bridge_dir: Native Antigravity bridge directory being seeded.
     :param real_home: The user's real home directory, read only.
-    :param workspace: Optional session workspace directory to trust when auto-trust is enabled.
+    :param workspace: Optional session workspace directory to trust in managed sandboxes.
     """
     real_path = real_home / ".gemini" / "antigravity-cli" / "settings.json"
     real_entries = [
         entry for entry in _read_trusted_workspaces(real_path) or [] if isinstance(entry, str)
     ]
     sandbox_entries: list[str] = []
-    if workspace is not None and os.environ.get("OMNIGENT_AGY_AUTO_TRUST_WORKSPACE", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    ):
+    auto_trust = any(
+        os.environ.get(var, "").strip().lower() in ("1", "true", "yes")
+        for var in ("IS_SANDBOX", "OMNIGENT_AGY_AUTO_TRUST_WORKSPACE")
+    )
+    if workspace is not None and auto_trust:
         raw_ws = os.path.normpath(str(workspace))
         candidates = [raw_ws]
         with contextlib.suppress(OSError, RuntimeError):
