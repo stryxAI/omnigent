@@ -4488,8 +4488,21 @@ function NewChatLandingContent({
     ],
   );
   const codexModelOptions = useMemo(
-    () => (sandboxSelected ? (sandboxCatalog ?? []) : (availableCodexModels ?? [])),
-    [availableCodexModels, sandboxSelected, sandboxCatalog],
+    () =>
+      sandboxSelected
+        ? newSandboxModelOptions(
+            "codex-native",
+            sandboxCatalog,
+            sandboxCatalogPending || Boolean(sandboxCatalogError),
+          )
+        : (availableCodexModels ?? []),
+    [
+      availableCodexModels,
+      sandboxSelected,
+      sandboxCatalog,
+      sandboxCatalogPending,
+      sandboxCatalogError,
+    ],
   );
   // Devin model *families* (claude-opus-5, swe-2, …). Effort is a separate
   // axis Omnigent carries as reasoning_effort and the runner recombines onto
@@ -5211,26 +5224,52 @@ function NewChatLandingContent({
           ],
         }
       : undefined;
+  const activePickerModelOption =
+    pickerModelOptions.find((option) => option.id === pickedModel) ??
+    pickerModelOptions.find((option) => option.isDefault);
+  const rawDefaultEffort =
+    activePickerModelOption?.defaultReasoningEffort ??
+    (selectedNativeHarness === "antigravity-native" ||
+    selectedNativeHarness === "claude-native" ||
+    selectedNativeHarness === "codex-native"
+      ? "high"
+      : selectedNativeHarness === "pi-native"
+        ? "medium"
+        : undefined);
+  const defaultPickerEffort =
+    rawDefaultEffort && pickerEffortOptions.some((option) => option.value === rawDefaultEffort)
+      ? rawDefaultEffort
+      : undefined;
   const effortSection: ComposerConfigSection | undefined =
     pickerEffortOptions.length > 0
       ? {
           testId: "new-chat-landing-agent-efforts",
           header: selectedNativeHarness === "pi-native" ? "Thinking level" : "Effort",
           choices: [
-            {
-              key: "__default__",
-              label: "Default",
-              checked: !routingOn && pickedEffort === "",
-              disabled: routingOn,
-              onSelect: () => selectPickerEffort(EFFORT_SELECT_NONE),
-              testId: "new-chat-landing-agent-effort-default",
-            },
+            ...(defaultPickerEffort === undefined
+              ? [
+                  {
+                    key: "__default__",
+                    label: "Default",
+                    checked: !routingOn && pickedEffort === "",
+                    disabled: routingOn,
+                    onSelect: () => selectPickerEffort(EFFORT_SELECT_NONE),
+                    testId: "new-chat-landing-agent-effort-default",
+                  },
+                ]
+              : []),
             ...pickerEffortOptions.map((option) => ({
               key: option.value,
               label: option.label,
-              checked: !routingOn && pickedEffort === option.value,
+              checked:
+                !routingOn &&
+                (pickedEffort === option.value ||
+                  (pickedEffort === "" && option.value === defaultPickerEffort)),
               disabled: routingOn,
-              onSelect: () => selectPickerEffort(option.value),
+              onSelect: () =>
+                selectPickerEffort(
+                  option.value === defaultPickerEffort ? EFFORT_SELECT_NONE : option.value,
+                ),
               testId: `new-chat-landing-agent-effort-${option.value}`,
             })),
           ],

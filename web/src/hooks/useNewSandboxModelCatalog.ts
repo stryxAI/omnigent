@@ -7,8 +7,26 @@ import type { NativeModelOption } from "@/lib/types";
 
 const CLAUDE_BUILT_IN_MODEL_OPTIONS: NativeModelOption[] = CLAUDE_NATIVE_MODELS.map((model) => ({
   id: model.id,
-  displayName: model.id,
+  displayName: model.label,
+  isDefault: model.id === "opus",
+  defaultReasoningEffort: "high",
 }));
+
+const CODEX_BUILT_IN_MODEL_OPTIONS: NativeModelOption[] = [
+  {
+    id: "openai/gpt-6.3-astra",
+    model: "openai/gpt-6.3-astra",
+    displayName: "GPT-6.3 Astra",
+    isDefault: true,
+    defaultReasoningEffort: "high",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low" },
+      { reasoningEffort: "medium" },
+      { reasoningEffort: "high" },
+      { reasoningEffort: "xhigh" },
+    ],
+  },
+];
 
 /**
  * The model catalog a sandbox that does not exist yet offers one harness.
@@ -116,7 +134,10 @@ export function newSandboxModelOptions(
   unavailable: boolean,
 ): NativeModelOption[] {
   if (catalog !== undefined) return catalog;
-  return harness === "claude-native" && !unavailable ? CLAUDE_BUILT_IN_MODEL_OPTIONS : [];
+  if (unavailable) return [];
+  if (harness === "claude-native") return CLAUDE_BUILT_IN_MODEL_OPTIONS;
+  if (harness === "codex-native") return CODEX_BUILT_IN_MODEL_OPTIONS;
+  return [];
 }
 
 /** Why a launch is blocked when the provider is certain no model serves *name*. */

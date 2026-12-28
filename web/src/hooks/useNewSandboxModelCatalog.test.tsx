@@ -193,7 +193,8 @@ describe("newSandboxModelOptions", () => {
       expected: CLAUDE_NATIVE_MODELS.map((m) => m.id),
     },
     { harness: "claude-native", unavailable: true, expected: [] },
-    { harness: "codex-native", unavailable: false, expected: [] },
+    { harness: "codex-native", unavailable: false, expected: ["openai/gpt-6.3-astra"] },
+    { harness: "codex-native", unavailable: true, expected: [] },
   ])(
     "without a catalog offers $harness (unavailable: $unavailable) $expected",
     ({ harness, unavailable, expected }) => {
