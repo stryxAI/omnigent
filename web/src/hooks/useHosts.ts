@@ -93,7 +93,10 @@ export async function fetchHosts(
   sourceHostId?: string | null,
   signal?: AbortSignal,
 ): Promise<Host[]> {
-  const res = await authenticatedFetch("/v1/hosts", signal ? { signal } : undefined);
+  const url = sourceHostId
+    ? `/v1/hosts?source_host_id=${encodeURIComponent(sourceHostId)}`
+    : "/v1/hosts";
+  const res = await authenticatedFetch(url, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const body = (await res.json()) as HostsResponse;
   const receivedAt = Date.now();
@@ -190,9 +193,11 @@ export function useHosts(options: UseHostsOptions = {}) {
   const pollMs = hostsPollOverride ? hostsPollSeconds * 1000 : 60_000;
   return useQuery({
     // Every consumer shares the one unfiltered list, so a page mixing pickers
-    // and badges polls /v1/hosts once; pickers filter it in `select`.
-    queryKey: HOSTS_QUERY_KEY,
-    queryFn: () => fetchHosts(true),
+    // and badges polls /v1/hosts once; pickers filter it in `select`. When a
+    // specific sourceHostId is requested (e.g. adding a nested agent on a
+    // colleague's shared sandbox), pass it through so the server can include it.
+    queryKey: sourceHostId ? [...HOSTS_QUERY_KEY, { sourceHostId }] : HOSTS_QUERY_KEY,
+    queryFn: () => fetchHosts(true, sourceHostId),
     select: includeSandbox ? undefined : select,
     enabled,
     // Readiness is pushed live via WS (hosts_changed → invalidate in

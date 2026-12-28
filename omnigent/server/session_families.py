@@ -10,21 +10,44 @@ from fastapi import Request
 
 from omnigent.entities import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
-from omnigent.server.auth import LEVEL_OWNER
+from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ, check_session_access
 from omnigent.server.feature_flags import Feature
 from omnigent.server.schemas import SessionFamily
-from omnigent.server.session_orchestration import require_owned_session
+from omnigent.server.session_orchestration import is_session_closed
 from omnigent.server.sharing_settings import SiblingSessionDestinations
 from omnigent.stores.conversation_store import (
     SIDE_CHAT_LABEL_KEY,
     SIDE_CHAT_SOURCE_LABEL_KEY,
     ConversationStore,
     family_pinned_label_key,
+    normalize_uuid,
 )
 from omnigent.stores.permission_store import PermissionStore
 
 _FAMILY_GRANT_BATCH_SIZE = 1000
 _logger = logging.getLogger(__name__)
+
+
+def _require_editable_sibling_session(
+    identifier: str,
+    user_id: str,
+    conversations: ConversationStore,
+    permissions: PermissionStore,
+) -> Conversation:
+    """Resolve *identifier* and require edit access (>= LEVEL_EDIT) on a live session."""
+    session_id = normalize_uuid(identifier)
+    conv = conversations.get_conversation(session_id) if session_id else None
+    if conv is None or not check_session_access(
+        user_id, conv.id, LEVEL_EDIT, permissions, conversations, conversation=conv
+    ):
+        raise OmnigentError(f"Session {identifier} not found", code=ErrorCode.NOT_FOUND)
+    if conv.archived or is_session_closed(conv.labels, conv.title):
+        closed = is_session_closed(conv.labels, conv.title)
+        raise OmnigentError(
+            f"Session {identifier} is {'closed' if closed else 'archived'}; use another session",
+            code=ErrorCode.FORBIDDEN,
+        )
+    return conv
 
 
 def authorize_sibling_source(
@@ -42,20 +65,19 @@ def authorize_sibling_source(
         raise OmnigentError("Nested agents are disabled", code=ErrorCode.FORBIDDEN)
     if parent_id is not None or permissions is None or user_id is None:
         raise OmnigentError(
-            "Siblings require an owned source and no execution parent",
+            "Siblings require an editable source and no execution parent",
             code=ErrorCode.INVALID_INPUT,
         )
-    source = require_owned_session(source_id, user_id, conversations, permissions, private=True)
+    source = _require_editable_sibling_session(source_id, user_id, conversations, permissions)
+    seen: set[str] = {source.id}
     while (
         source.parent_conversation_id is not None or source.labels.get(SIDE_CHAT_LABEL_KEY) == "1"
     ):
-        source = require_owned_session(
-            source.parent_conversation_id or source.labels[SIDE_CHAT_SOURCE_LABEL_KEY],
-            user_id,
-            conversations,
-            permissions,
-            private=True,
-        )
+        next_id = source.parent_conversation_id or source.labels.get(SIDE_CHAT_SOURCE_LABEL_KEY)
+        if not next_id or next_id in seen:
+            break
+        source = _require_editable_sibling_session(next_id, user_id, conversations, permissions)
+        seen.add(source.id)
     require_sibling_destination(request, source.host_id, host_id=host_id, host_type=host_type)
     if host_id is not None:
         host_store = getattr(request.app.state, "host_store", None)
@@ -133,28 +155,28 @@ def project_families(
     if permissions is not None and user_id is None:
         return sessions, {}
 
-    def owned_ids(session_ids: list[str]) -> set[str]:
+    def accessible_ids(convs: list[Conversation]) -> set[str]:
         if permissions is None:
-            return set(session_ids)
+            return {c.id for c in convs}
         return {
-            grant.conversation_id
-            for batch in batched(session_ids, _FAMILY_GRANT_BATCH_SIZE)
-            for grants in permissions.list_for_sessions(list(batch), user_id=user_id).values()
-            for grant in grants
-            if grant.level == LEVEL_OWNER and grant.user_id == user_id
+            c.id
+            for c in convs
+            if check_session_access(
+                user_id, c.id, LEVEL_READ, permissions, conversations, conversation=c
+            )
         }
 
-    candidate_owners = owned_ids([item.id for item in candidates])
+    candidate_visible = accessible_ids(candidates)
     family_ids = list(
         dict.fromkeys(
             item.family_id
             for item in candidates
-            if item.family_id is not None and item.id in candidate_owners
+            if item.family_id is not None and item.id in candidate_visible
         )
     )
     members_by_family = conversations.get_session_families(family_ids) if family_ids else {}
-    member_owners = owned_ids(
-        [member.id for members in members_by_family.values() for member in members]
+    member_visible = accessible_ids(
+        [member for members in members_by_family.values() for member in members]
     )
     result = {item.id: item for item in sessions}
     families: dict[str, SessionFamily] = {}
@@ -163,13 +185,13 @@ def project_families(
     for item in candidates:
         family_id = item.family_id
         assert family_id is not None
-        if family_id in seen or item.id not in candidate_owners:
+        if family_id in seen or item.id not in candidate_visible:
             continue
         seen.add(family_id)
         members = members_by_family.get(family_id, [])
-        owned = [member for member in members if member.id in member_owners]
-        active = [member for member in owned if not member.archived]
-        representative = (active or owned)[0] if owned else None
+        visible_members = [member for member in members if member.id in member_visible]
+        active = [member for member in visible_members if not member.archived]
+        representative = (active or visible_members)[0] if visible_members else None
         info = SessionFamily(
             id=family_id,
             representative_id=representative.id if representative else None,
@@ -177,7 +199,7 @@ def project_families(
             pinned=pin_key in item.labels,
             pinned_at=item.labels.get(pin_key),
         )
-        for member in owned:
+        for member in visible_members:
             families[member.id] = info
             if expand and (
                 member.archived if archived_only else (include_archived or not member.archived)

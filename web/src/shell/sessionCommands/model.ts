@@ -22,6 +22,8 @@ export interface SessionCommandFacts {
   provisional: boolean;
   /** The viewer owns it, as far as the app can tell; see `sessionOwnership`. */
   owner: boolean;
+  /** The viewer can edit it (>= LEVEL_EDIT), including via shared project access. */
+  canEdit?: boolean;
   /** The row the app has names no owner, so the owner's actions wait for one that does. */
   ownerUnknown: boolean;
   archived: boolean;
@@ -220,7 +222,7 @@ function availabilityOf(id: SessionCommandId, facts: SessionCommandFacts): Comma
   if (facts.provisional) return HIDDEN;
   switch (id) {
     case "add-sibling":
-      return when(owner && !facts.archived && server.siblingSessions, AVAILABLE);
+      return when((owner || facts.canEdit === true) && !facts.archived && server.siblingSessions, AVAILABLE);
     case "open-in-new-window":
       return when(facts.canOpenWindow, AVAILABLE);
     case "pin":

@@ -50,7 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
-import { isOwnerLevel } from "@/lib/permissionsApi";
+import { isEditorLevel, isOwnerLevel } from "@/lib/permissionsApi";
 import { isIndentedSibling, isSessionPinned } from "@/lib/sessionFamilies";
 import { useFactorySessionProjectFixed } from "@/projectHome/useFactorySessionRole";
 import { PIN_WRITE_MUTATION_KEY } from "@/lib/sessionListCache";
@@ -175,7 +175,11 @@ export function HeaderConversationMenu({
   const isPinned = isSessionPinned(conversation);
   const canPin = !isIndentedSibling(conversation);
   const isArchived = conversation.archived === true;
-  const canAddAgent = isOwner && !isArchived && info !== "loading" && info.sibling_sessions;
+  const canAddAgent =
+    (isOwner || isEditorLevel(conversation.permission_level)) &&
+    !isArchived &&
+    info !== "loading" &&
+    info.sibling_sessions;
   const addAgentPath = `/?sibling=${encodeURIComponent(conversation.id)}`;
   const label = conversationDisplayLabel(conversation);
   // Mobile taps need a bigger target than the dense desktop row.

@@ -2854,6 +2854,18 @@ def register_core_routes(
                 if vis_labels:
                     resp.labels.update(vis_labels)
             if body.sibling_source_id is not None and conv is not None:
+                if permission_store is not None and user_id is not None and not conv.project_id:
+                    src_grants = await asyncio.to_thread(
+                        permission_store.list_for_sessions, [body.sibling_source_id]
+                    )
+                    for g in src_grants.get(body.sibling_source_id, ()):
+                        if g.user_id == user_id:
+                            continue
+                        copied_level = LEVEL_EDIT if g.level >= LEVEL_EDIT else g.level
+                        await asyncio.to_thread(permission_store.ensure_user, g.user_id)
+                        await asyncio.to_thread(
+                            permission_store.grant, g.user_id, conv.id, copied_level
+                        )
                 from omnigent.server.session_families import project_families
 
                 _, families = await asyncio.to_thread(
@@ -3133,6 +3145,8 @@ def register_core_routes(
                 spec_cwd=getattr(os_env, "cwd", None) if os_env is not None else None,
                 host_store=getattr(request.app.state, "host_store", None),
                 host_registry=getattr(request.app.state, "host_registry", None),
+                conversation_store=conversation_store,
+                permission_store=permission_store,
             )
             parsed_metadata = parsed_metadata.model_copy(update={"workspace": canonical_workspace})
 

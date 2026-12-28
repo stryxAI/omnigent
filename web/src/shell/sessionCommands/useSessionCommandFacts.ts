@@ -14,6 +14,7 @@ import { useConversationReadState } from "@/hooks/useUnseenConversations";
 import { canCreateAutomationFromSession } from "@/lib/automationFromSession";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isSingleUserMode } from "@/lib/capabilities";
+import { isEditorLevel } from "@/lib/permissionsApi";
 import { isIndentedSibling, isSessionPinned } from "@/lib/sessionFamilies";
 import { PIN_WRITE_MUTATION_KEY, PROJECT_LABEL_KEY } from "@/lib/sessionListCache";
 import { isInMutedProject, isSessionMuted, useMutedProjects } from "@/lib/sessionMute";
@@ -65,6 +66,7 @@ export function useSessionCommandFacts(
     return {
       provisional: conversation.provisional === true,
       owner,
+      canEdit: owner || isEditorLevel(conversation.permission_level),
       ownerUnknown: ownership === "unknown",
       archived: conversation.archived === true,
       // As the row decides it, so a family pinned through its leader reads as pinned.

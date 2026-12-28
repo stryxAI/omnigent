@@ -120,32 +120,73 @@ class HostLaunchTarget:
     conv: Conversation
 
 
+def can_use_shared_sandbox_host(
+    host: Host | None,
+    *,
+    user_id: str | None,
+    conversation_store: ConversationStore | None,
+    permission_store: PermissionStore | None,
+) -> bool:
+    """Allow an Editor of an existing session on a managed sandbox host to reuse it.
+
+    Personal connected hosts (``sandbox_provider is None``) remain strictly
+    owner-only. Managed sandbox pods may be reused by collaborators who already
+    have edit access (direct or via shared project) to a session on that pod
+    (e.g. when launching a nested agent on the same sandbox).
+    """
+    if (
+        host is None
+        or user_id is None
+        or not host.sandbox_provider
+        or conversation_store is None
+        or permission_store is None
+    ):
+        return False
+    list_ids = getattr(conversation_store, "list_host_conversation_ids", None)
+    if not callable(list_ids):
+        return False
+    from omnigent.server.auth import LEVEL_EDIT
+
+    for cid in list_ids(host.host_id, limit=32):
+        if check_session_access(
+            user_id,
+            cid,
+            LEVEL_EDIT,
+            permission_store,
+            conversation_store,
+        ):
+            return True
+    return False
+
+
 def resolve_host_owner(
     *,
     user_id: str | None,
     host_id: str,
     host_store: HostStore,
+    conversation_store: ConversationStore | None = None,
+    permission_store: PermissionStore | None = None,
 ) -> Host:
     """
-    Authorize that the caller owns a known host.
+    Authorize that the caller owns a known host (or may edit a shared managed sandbox).
 
     Every route that reaches a host on the caller's behalf must pass
     this first so the owner check can't drift between them: the runner
     launch (via :func:`resolve_host_launch`) AND the session-create
-    workspace probe, which sends a ``host.stat`` to the host. The
-    original bug had that probe contacting another user's host before
-    any ownership check. When ``user_id`` is ``None`` (auth disabled)
-    the check is skipped, consistent with single-user/local behavior.
-
-    :param user_id: Authenticated caller, e.g. ``"alice@example.com"``,
-        or ``None`` when auth is disabled.
-    :param host_id: Target host id, e.g. ``"host_a1b2c3d4..."``.
-    :param host_store: Persistent host registrations.
-    :returns: The host record owned by the caller.
-    :raises HTTPException: 404 if the host is unknown; 403 if it is
-        owned by a different user.
+    workspace probe, which sends a ``host.stat`` to the host. When
+    ``user_id`` is ``None`` (auth disabled) the check is skipped, consistent
+    with single-user/local behavior.
     """
-    return require_host_owner(host_store.get_host(host_id), user_id=user_id)
+    host = host_store.get_host(host_id)
+    if host is not None and user_id is not None and host.user_id != user_id:
+        if can_use_shared_sandbox_host(
+            host,
+            user_id=user_id,
+            conversation_store=conversation_store,
+            permission_store=permission_store,
+        ):
+            return host
+    return require_host_owner(host, user_id=user_id)
 
 
 def require_host_owner(host: Host | None, *, user_id: str | None) -> Host:
@@ -280,6 +321,8 @@ def resolve_host_launch(
         user_id=user_id,
         host_id=host_id,
         host_store=host_store,
+        conversation_store=conversation_store,
+        permission_store=permission_store,
     )
 
     conn = host_registry.get(host_id)

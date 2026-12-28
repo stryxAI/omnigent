@@ -666,7 +666,9 @@ export function ChatHeader({
         title={conversationTitle ?? UNTITLED_CONVERSATION_LABEL}
         members={familyRows}
         canAddNestedAgent={
-          actionConversation != null && isOwnerLevel(permissionLevel) && !actionConversation.archived
+          actionConversation != null &&
+          isEditorLevel(permissionLevel) &&
+          !actionConversation.archived
         }
       />
     ) : null;

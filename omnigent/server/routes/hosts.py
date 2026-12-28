@@ -1038,18 +1038,11 @@ def create_hosts_router(
         return conn.hello.configured_harnesses, conn.hello.harness_accounts
 
     @router.get("/hosts", responses={200: {"model": HostListDiskStatusResponse}})
-    async def list_hosts(request: Request) -> dict[str, list[dict[str, Any]]]:
-        """List all hosts owned by the authenticated user.
-
-        Returns both online and offline hosts, with live runner
-        information for online hosts.
-
-        :param request: The incoming request (for auth).
-        :returns: ``{"hosts": [...]}`` with host details — ``host_id``,
-            ``name``, ``owner``, ``status``, ``sandbox_provider``,
-            ``configured_harnesses``, and ``gateway_inference`` (``None`` when
-            no connected host has reported it to this replica).
-        """
+    async def list_hosts(
+        request: Request,
+        source_host_id: str | None = Query(default=None),
+    ) -> dict[str, list[dict[str, Any]]]:
+        """List all hosts owned by the authenticated user (plus an optional shared sandbox host)."""
         # require_user: unauthenticated callers 401. user_id is None
         # only when auth is disabled entirely — there the single-user
         # server's hosts are owned by the reserved "local" user.
@@ -1058,6 +1051,18 @@ def create_hosts_router(
             hosts = await asyncio.to_thread(host_store.list_hosts, "local")
         else:
             hosts = await asyncio.to_thread(host_store.list_hosts, user_id)
+            if source_host_id and not any(h.host_id == source_host_id for h in hosts):
+                from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+                candidate = await asyncio.to_thread(host_store.get_host, source_host_id)
+                if candidate is not None and await asyncio.to_thread(
+                    can_use_shared_sandbox_host,
+                    candidate,
+                    user_id=user_id,
+                    conversation_store=conversation_store,
+                    permission_store=permission_store,
+                ):
+                    hosts = [*hosts, candidate]
 
         # One clock for the whole batch so every host is classified
         # against a consistent "now" (host_is_live's documented idiom).
@@ -1140,7 +1145,16 @@ def create_hosts_router(
         if host is None:
             raise HTTPException(status_code=404, detail="host not found")
         if user_id is not None and host.user_id != user_id:
-            raise HTTPException(status_code=403, detail="not your host")
+            from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+            if not await asyncio.to_thread(
+                can_use_shared_sandbox_host,
+                host,
+                user_id=user_id,
+                conversation_store=conversation_store,
+                permission_store=permission_store,
+            ):
+                raise HTTPException(status_code=403, detail="not your host")
 
         # Status comes from the DB so the answer is consistent across
         # replicas, gated on the liveness freshness window — see
@@ -1220,7 +1234,16 @@ def create_hosts_router(
         if host is None:
             raise HTTPException(status_code=404, detail="host not found")
         if user_id is not None and host.user_id != user_id:
-            raise HTTPException(status_code=403, detail="not your host")
+            from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+            if not await asyncio.to_thread(
+                can_use_shared_sandbox_host,
+                host,
+                user_id=user_id,
+                conversation_store=conversation_store,
+                permission_store=permission_store,
+            ):
+                raise HTTPException(status_code=403, detail="not your host")
         conn = host_registry.get(host.host_id)
         if conn is None:
             raise _host_absent_error(host)
@@ -1878,7 +1901,16 @@ def create_hosts_router(
         if host is None:
             raise HTTPException(status_code=404, detail="host not found")
         if user_id is not None and host.user_id != user_id:
-            raise HTTPException(status_code=403, detail="not your host")
+            from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+            if not await asyncio.to_thread(
+                can_use_shared_sandbox_host,
+                host,
+                user_id=user_id,
+                conversation_store=conversation_store,
+                permission_store=permission_store,
+            ):
+                raise HTTPException(status_code=403, detail="not your host")
 
         if "\x00" in path:
             raise HTTPException(
@@ -1959,7 +1991,16 @@ def create_hosts_router(
         if host is None:
             raise HTTPException(status_code=404, detail="host not found")
         if user_id is not None and host.user_id != user_id:
-            raise HTTPException(status_code=403, detail="not your host")
+            from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+            if not await asyncio.to_thread(
+                can_use_shared_sandbox_host,
+                host,
+                user_id=user_id,
+                conversation_store=conversation_store,
+                permission_store=permission_store,
+            ):
+                raise HTTPException(status_code=403, detail="not your host")
 
         path = body.path
         _require_host_directory_path(path)
@@ -2022,7 +2063,16 @@ def create_hosts_router(
         if host is None:
             raise HTTPException(status_code=404, detail="host not found")
         if user_id is not None and host.user_id != user_id:
-            raise HTTPException(status_code=403, detail="not your host")
+            from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+            if not await asyncio.to_thread(
+                can_use_shared_sandbox_host,
+                host,
+                user_id=user_id,
+                conversation_store=conversation_store,
+                permission_store=permission_store,
+            ):
+                raise HTTPException(status_code=403, detail="not your host")
 
         try:
             repository = parse_project_repository({"url": body.url, "branch": body.branch})
@@ -2710,7 +2760,16 @@ def create_hosts_router(
         if host is None:
             raise HTTPException(status_code=404, detail="host not found")
         if user_id is not None and host.user_id != user_id:
-            raise HTTPException(status_code=403, detail="not your host")
+            from omnigent.server.routes._host_launch import can_use_shared_sandbox_host
+
+            if not await asyncio.to_thread(
+                can_use_shared_sandbox_host,
+                host,
+                user_id=user_id,
+                conversation_store=conversation_store,
+                permission_store=permission_store,
+            ):
+                raise HTTPException(status_code=403, detail="not your host")
 
         if not path.strip():
             raise HTTPException(status_code=400, detail="path must not be empty")

@@ -610,24 +610,11 @@ async def _authorize_host_for_workspace(
     host_id: str,
     host_store: Any | None,
     host_registry: Any,
+    conversation_store: Any | None = None,
+    permission_store: Any | None = None,
 ) -> str | None:
     """
-    Authorize host ownership and classify a wrong-replica landing.
-
-    Ownership runs FIRST — before any agent-spec load or the
-    ``host.stat`` round-trip the caller performs next. A non-owner must
-    be rejected (403/404 via the shared ``resolve_host_owner``) before
-    we touch the host or even read the agent bundle (cross-user host
-    probe).
-
-    :param user_id: Authenticated caller, or ``None`` when auth is off.
-    :param host_id: Target host id.
-    :param host_store: Persistent host registrations; ``None`` skips
-        the ownership check (minimal test wirings).
-    :param host_registry: Live host tunnels on this replica.
-    :returns: The host's display name for error messages, or ``None``.
-    :raises WrongReplicaError: When the host is live but its tunnel is on
-        another replica.
+    Authorize host ownership (or shared managed sandbox access) and classify a wrong-replica landing.
     """
     from omnigent.server.routes._host_launch import resolve_host_owner
 
@@ -638,6 +625,8 @@ async def _authorize_host_for_workspace(
         user_id=user_id,
         host_id=host_id,
         host_store=host_store,
+        conversation_store=conversation_store,
+        permission_store=permission_store,
     )
     # Wrong-replica classification, same as the /v1/hosts/* endpoints and
     # RunnerRouter: validate_workspace does a local host_registry miss
@@ -694,6 +683,8 @@ async def validate_existing_host_workspace(
     agent_cache: AgentCache | None,
     host_store: Any | None,
     host_registry: Any | None,
+    conversation_store: Any | None = None,
+    permission_store: Any | None = None,
 ) -> str:
     """Validate a connected-host workspace against the agent's os_env boundary."""
     workspace = _require_absolute_host_workspace(workspace)
@@ -716,6 +707,8 @@ async def validate_existing_host_workspace(
         host_id=host_id,
         host_store=host_store,
         host_registry=host_registry,
+        conversation_store=conversation_store,
+        permission_store=permission_store,
     )
 
     # Read the agent's os_env.cwd — None when the spec has no os_env block
@@ -757,30 +750,11 @@ async def validate_uploaded_bundle_host_workspace(
     spec_cwd: str | None,
     host_store: Any | None,
     host_registry: Any | None,
+    conversation_store: Any | None = None,
+    permission_store: Any | None = None,
 ) -> str:
     """
     Validate a connected-host workspace for a bundle-upload create.
-
-    The multipart ``POST /v1/sessions`` form carries the agent spec in
-    the request itself, so — unlike
-    :func:`validate_existing_host_workspace` — there is no registered
-    agent row or cache entry to load the boundary from; the caller
-    passes the freshly parsed spec's ``os_env.cwd`` directly. Shares
-    every other check (shape, ownership-before-host-contact,
-    wrong-replica classification, the seven-step host validation) so
-    the two create forms cannot drift.
-
-    :param user_id: Authenticated caller, or ``None`` when auth is off.
-    :param host_id: Caller-supplied external host id.
-    :param workspace: Caller-supplied absolute path on the host.
-    :param spec_cwd: ``os_env.cwd`` from the uploaded bundle's spec,
-        or ``None`` when the spec has no os_env block.
-    :param host_store: Persistent host registrations.
-    :param host_registry: Live host tunnels on this replica.
-    :returns: The canonical workspace path to persist on the session
-        row.
-    :raises OmnigentError: On any validation failure; ``INTERNAL_ERROR``
-        when the server has no host registry.
     """
     workspace = _require_absolute_host_workspace(workspace)
     if host_registry is None:
@@ -793,6 +767,8 @@ async def validate_uploaded_bundle_host_workspace(
         host_id=host_id,
         host_store=host_store,
         host_registry=host_registry,
+        conversation_store=conversation_store,
+        permission_store=permission_store,
     )
     return await _canonical_workspace_or_invalid_input(
         host_registry=host_registry,

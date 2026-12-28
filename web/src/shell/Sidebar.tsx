@@ -6861,7 +6861,11 @@ export function ConversationMenuItems({
 
   return (
     <>
-      {!kanbanCard && isOwner && !isArchived && info !== "loading" && info.sibling_sessions && (
+      {!kanbanCard &&
+        (isOwner || isEditorLevel(conversation.permission_level)) &&
+        !isArchived &&
+        info !== "loading" &&
+        info.sibling_sessions && (
         <>
           <C.Item asChild data-testid="add-sibling-session">
             <Link to={`/?sibling=${encodeURIComponent(conversation.id)}`} onClick={onNavigate}>
