@@ -11,19 +11,19 @@ from fastapi import Request
 from omnigent.entities import Conversation
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.server.auth import LEVEL_EDIT, LEVEL_OWNER, LEVEL_READ
-from omnigent.server.permissions import check_session_access
 from omnigent.server.feature_flags import Feature
+from omnigent.server.permissions import check_session_access
 from omnigent.server.schemas import SessionFamily
-from omnigent.server.session_orchestration import is_session_closed
 from omnigent.server.sharing_settings import SiblingSessionDestinations
 from omnigent.stores.conversation_store import (
     SIDE_CHAT_LABEL_KEY,
     SIDE_CHAT_SOURCE_LABEL_KEY,
     ConversationStore,
     family_pinned_label_key,
-    normalize_uuid,
 )
 from omnigent.stores.permission_store import PermissionStore
+from omnigent.util.session_lifecycle import is_session_closed
+from omnigent.util.uuid import normalize_uuid
 
 _FAMILY_GRANT_BATCH_SIZE = 1000
 _logger = logging.getLogger(__name__)
