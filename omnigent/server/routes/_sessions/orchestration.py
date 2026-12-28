@@ -2457,6 +2457,31 @@ def _subagent_costs_from_report(data: dict[str, Any]) -> dict[str, float]:
     return costs
 
 
+def _is_antigravity_native_session(conv: Any) -> bool:
+    """Return True when *conv* runs the ``antigravity-native`` harness.
+
+    Antigravity's ``step.metadata.modelUsage.inputTokens`` reports ONLY the
+    non-cached prompt tokens while ``cacheReadTokens`` is separate (additive),
+    unlike Codex where ``inputTokens`` includes cached reads.
+    """
+    if conv is None:
+        return False
+    override = getattr(conv, "harness_override", None)
+    if isinstance(override, str) and "antigravity" in override:
+        return True
+    labels = getattr(conv, "labels", None) or {}
+    wrapper = labels.get(_CLAUDE_NATIVE_WRAPPER_LABEL_KEY)
+    if isinstance(wrapper, str) and "antigravity" in wrapper:
+        return True
+    snapshot = getattr(conv, "inference_snapshot", None)
+    if isinstance(snapshot, dict):
+        snap_harness = snapshot.get("harness")
+        if isinstance(snap_harness, str) and "antigravity" in snap_harness:
+            return True
+    resolved = _resolve_harness(conv)
+    return isinstance(resolved, str) and "antigravity" in resolved
+
+
 def _persist_native_cumulative_usage(
     session_id: str,
     data: dict[str, Any],
@@ -2532,8 +2557,14 @@ def _persist_native_cumulative_usage(
     cin = _coerce_cumulative_field(data, "cumulative_input_tokens", numeric=False)
     cout = _coerce_cumulative_field(data, "cumulative_output_tokens", numeric=False)
     ccache = _coerce_cumulative_field(data, "cumulative_cache_read_input_tokens", numeric=False)
+    raw_exclude_cache = data.get("input_tokens_exclude_cache")
+    if raw_exclude_cache is not None and type(raw_exclude_cache) is not bool:
+        raise OmnigentError(
+            "input_tokens_exclude_cache must be a bool",
+            code=ErrorCode.INVALID_INPUT,
+        )
     subagent_costs = _subagent_costs_from_report(data)
-    if cost is None and policy_cost is None and cin is None and cout is None:
+    if cost is None and policy_cost is None and cin is None and cout is None and ccache is None:
         return None
 
     # Deliberately a FRESH read — never a caller-supplied row. This row is the
@@ -2566,35 +2597,56 @@ def _persist_native_cumulative_usage(
     # Old cumulative token totals, captured before the overwrites below so
     # per-model attribution can add only this report's growth (new - old).
     old_tokens = {key: int(current.get(key, 0) or 0) for key in _MODEL_TOKEN_KEYS}
-    if cin is not None:
-        # The reported input total is INCLUSIVE of cached tokens (codex's
-        # ``inputTokens`` counts cache reads). Split the cached portion into
-        # its own bucket so compute_llm_cost prices it at the cache-read rate;
-        # ``input_tokens`` keeps only the non-cached remainder (its contract).
-        # Clamp cached to the total so a malformed report never makes
-        # ``input_tokens`` negative.
-        if ccache is None:
-            # Cumulative cache counts never shrink: a report that omits the
-            # field keeps the persisted split instead of re-billing earlier
-            # cache reads at the full input rate.
-            ccache = int(current.get("cache_read_input_tokens", 0) or 0)
-        cached = min(int(ccache), int(cin))
-        if int(ccache) > int(cin):
-            # Reported or carried cache reads exceed the input total; surface it
-            # so operators can spot a malformed or shrunken cumulative report
-            # instead of silently clamping.
-            _logger.warning(
-                "Cumulative cache reads (%d) exceed the reported input total (%d) "
-                "for session %r; clamping cache reads to the input total.",
-                int(ccache),
-                int(cin),
-                session_id,
+    additive_cache_input = (
+        raw_exclude_cache
+        if raw_exclude_cache is not None
+        else _is_antigravity_native_session(conv)
+    )
+    if additive_cache_input:
+        # Antigravity reports non-cached ``inputTokens`` and ``cacheReadTokens``
+        # separately (additive, NOT inclusive like Codex), and restarts its
+        # in-memory accumulators from 0 on pod/reader reconnect while replaying
+        # historical steps. Keep both buckets separate and monotonically
+        # non-decreasing so replays never wipe ``input_tokens``, never clamp
+        # cache reads, and never double-count ``by_model``.
+        if cin is not None:
+            current["input_tokens"] = max(old_tokens["input_tokens"], int(cin))
+        if ccache is not None:
+            current["cache_read_input_tokens"] = max(
+                old_tokens["cache_read_input_tokens"], int(ccache)
             )
-        current["cache_read_input_tokens"] = cached
-        current["input_tokens"] = int(cin) - cached
-    if cout is not None:
-        current["output_tokens"] = cout
-    if cin is not None or cout is not None:
+        if cout is not None:
+            current["output_tokens"] = max(old_tokens["output_tokens"], int(cout))
+    else:
+        if cin is not None:
+            # The reported input total is INCLUSIVE of cached tokens (codex's
+            # ``inputTokens`` counts cache reads). Split the cached portion into
+            # its own bucket so compute_llm_cost prices it at the cache-read rate;
+            # ``input_tokens`` keeps only the non-cached remainder (its contract).
+            # Clamp cached to the total so a malformed report never makes
+            # ``input_tokens`` negative.
+            if ccache is None:
+                # Cumulative cache counts never shrink: a report that omits the
+                # field keeps the persisted split instead of re-billing earlier
+                # cache reads at the full input rate.
+                ccache = int(current.get("cache_read_input_tokens", 0) or 0)
+            cached = min(int(ccache), int(cin))
+            if int(ccache) > int(cin):
+                # Reported or carried cache reads exceed the input total; surface it
+                # so operators can spot a malformed or shrunken cumulative report
+                # instead of silently clamping.
+                _logger.warning(
+                    "Cumulative cache reads (%d) exceed the reported input total (%d) "
+                    "for session %r; clamping cache reads to the input total.",
+                    int(ccache),
+                    int(cin),
+                    session_id,
+                )
+            current["cache_read_input_tokens"] = cached
+            current["input_tokens"] = int(cin) - cached
+        if cout is not None:
+            current["output_tokens"] = cout
+    if cin is not None or cout is not None or (additive_cache_input and ccache is not None):
         # ``total_tokens`` reflects the full input (non-cached + cached) plus
         # output, so the split above doesn't shrink the displayed total.
         current["total_tokens"] = (
@@ -2618,7 +2670,7 @@ def _persist_native_cumulative_usage(
     # Computed once out of the pricing-only branch so attribution works even on
     # an unpriced turn. (The agent-cache lookup in ``_resolve_llm_model`` is
     # memoized, so resolving on cost-only polls is cheap.)
-    has_tokens = cin is not None or cout is not None
+    has_tokens = cin is not None or cout is not None or (additive_cache_input and ccache is not None)
     needs_model = has_tokens or cost is not None
     model_name = (
         (

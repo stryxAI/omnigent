@@ -2915,6 +2915,8 @@ async def _maybe_emit_session_usage(
         model_id = _catalog_model_id(_resolve_display_name(model_enum, catalog))
         _logger.debug("agy usage model enum=%r priced as id=%r", model_enum, model_id)
     # Build the cumulative payload (SET-semantics running totals).
+    # agy's ``inputTokens`` excludes ``cacheReadTokens`` (additive, unlike Codex),
+    # so signal this explicitly to the server alongside the running totals.
     payload: dict[str, object] = {}
     if state.cumulative_input_tokens > 0:
         payload["cumulative_input_tokens"] = state.cumulative_input_tokens
@@ -2922,9 +2924,11 @@ async def _maybe_emit_session_usage(
         payload["cumulative_output_tokens"] = state.cumulative_output_tokens
     if state.cumulative_cache_read_input_tokens > 0:
         payload["cumulative_cache_read_input_tokens"] = state.cumulative_cache_read_input_tokens
+    if payload:
+        payload["input_tokens_exclude_cache"] = True
     if model_id is not None:
         payload["model"] = model_id
-    if not payload:
+    if not payload or payload == {"model": model_id}:
         return
     step_idx = _step_index(step) or 0
     await _post_event(

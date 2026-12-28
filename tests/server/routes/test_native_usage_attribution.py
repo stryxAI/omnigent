@@ -1421,3 +1421,96 @@ async def test_flush_telemetry_reports_the_callers_installation_id(db_uri: str) 
         )
 
     assert [e.host_installation_id for e in events] == ["inst-host-9", None]
+
+
+def test_antigravity_additive_cache_and_replay_monotonicity(
+    db_uri: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = SqlAlchemyConversationStore(db_uri)
+    # Simulate an existing antigravity-native pod (no explicit flag in payload).
+    conv = store.create_conversation(
+        title="ag-lead",
+        agent_id=_AGENT_ID,
+        harness_override="antigravity-native",
+    )
+
+    monkeypatch.setattr(
+        "omnigent.llms.context_window.fetch_model_pricing",
+        lambda model: ModelPricing(
+            input_per_token=3e-6,
+            output_per_token=15e-6,
+            cache_read_per_token=0.15e-6,
+            cache_write_per_token=None,
+        ),
+    )
+
+    # Turn 1: cacheReadTokens > inputTokens (additive, NOT inclusive).
+    _persist_native_cumulative_usage(
+        conv.id,
+        {
+            "cumulative_input_tokens": 20_000,
+            "cumulative_cache_read_input_tokens": 50_000,
+            "cumulative_output_tokens": 1_000,
+            "model": "gemini-4-neon",
+        },
+        store,
+    )
+    # Turn 2: advance.
+    _persist_native_cumulative_usage(
+        conv.id,
+        {
+            "cumulative_input_tokens": 28_000,
+            "cumulative_cache_read_input_tokens": 120_000,
+            "cumulative_output_tokens": 2_500,
+            "model": "gemini-4-neon",
+        },
+        store,
+    )
+    # Simulated reader restart replaying Turn 1 then Turn 2 from 0.
+    _persist_native_cumulative_usage(
+        conv.id,
+        {
+            "cumulative_input_tokens": 20_000,
+            "cumulative_cache_read_input_tokens": 50_000,
+            "cumulative_output_tokens": 1_000,
+            "model": "gemini-4-neon",
+        },
+        store,
+    )
+    _persist_native_cumulative_usage(
+        conv.id,
+        {
+            "cumulative_input_tokens": 28_000,
+            "cumulative_cache_read_input_tokens": 120_000,
+            "cumulative_output_tokens": 2_500,
+            "model": "gemini-4-neon",
+        },
+        store,
+    )
+    # Turn 3: new step after replay.
+    _persist_native_cumulative_usage(
+        conv.id,
+        {
+            "cumulative_input_tokens": 35_000,
+            "cumulative_cache_read_input_tokens": 200_000,
+            "cumulative_output_tokens": 4_000,
+            "input_tokens_exclude_cache": True,
+            "model": "gemini-4-neon",
+        },
+        store,
+    )
+
+    usage = _usage(store, conv.id)
+    expected_cost = (35_000 * 3.0 + 200_000 * 0.15 + 4_000 * 15.0) / 1_000_000
+    assert usage["input_tokens"] == 35_000
+    assert usage["cache_read_input_tokens"] == 200_000
+    assert usage["output_tokens"] == 4_000
+    assert usage["total_tokens"] == 239_000
+    assert usage["total_cost_usd"] == pytest.approx(expected_cost)
+    bucket = usage["by_model"]["gemini-4-neon"]
+    assert bucket["input_tokens"] == 35_000
+    assert bucket["cache_read_input_tokens"] == 200_000
+    assert bucket["output_tokens"] == 4_000
+    assert bucket["total_tokens"] == 239_000
+    assert bucket["total_cost_usd"] == pytest.approx(expected_cost)
