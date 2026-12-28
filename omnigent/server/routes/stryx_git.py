@@ -83,9 +83,13 @@ class ApproveBranchBody(BaseModel):
 
 class QueueMergeBody(BaseModel):
     branch: str
-    delete_branch: bool = False
+    delete_branch: bool = True
     source_project: str | None = None
     ticket_ref: str | None = None
+
+
+class ApproveQueueBody(BaseModel):
+    delete_branch: bool | None = None
 
 
 class CreateTokenBody(BaseModel):
@@ -255,6 +259,21 @@ def create_stryx_git_router(
             f"/v1/repos/{quote(repo, safe='')}/queue",
             user_id=user_id,
             json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.post("/queue/{item_id}/approve")
+    async def approve_queue_item(
+        request: Request,
+        item_id: int,
+        body: ApproveQueueBody | None = None,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        payload = body.model_dump(exclude_none=True) if body is not None else {}
+        return await _proxy(
+            "POST",
+            f"/v1/queue/{item_id}/approve",
+            user_id=user_id,
+            json_body=payload,
         )
 
     @router.delete("/queue/{item_id}")

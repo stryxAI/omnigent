@@ -38,6 +38,31 @@ export interface StryxBranchQueueRef {
   run_id?: number | null;
 }
 
+export interface StryxDiffFileStat {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface StryxBranchDiffSummary {
+  subject: string;
+  author: string;
+  ahead: number;
+  files_changed: number;
+  insertions: number;
+  deletions: number;
+  files: StryxDiffFileStat[];
+}
+
+export interface StryxQueueCiRef {
+  id: number;
+  status: string;
+  summary: string | null;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
 export interface StryxMergeQueueItem {
   id: number;
   repo: string;
@@ -45,7 +70,7 @@ export interface StryxMergeQueueItem {
   source_sha: string;
   target_branch: string;
   requested_by: string;
-  status: string; // queued | rebasing | testing | merged | failed | cancelled
+  status: string; // awaiting_approval | queued | rebasing | testing | merged | failed | cancelled
   run_id: number | null;
   merged_sha: string | null;
   delete_branch: boolean;
@@ -57,6 +82,10 @@ export interface StryxMergeQueueItem {
   finished_at: number | null;
   position?: number | null;
   approvals?: StryxApproval[];
+  diff_summary?: StryxBranchDiffSummary | null;
+  latest_ci_run?: StryxQueueCiRef | null;
+  current_branch_sha?: string | null;
+  stale?: boolean;
 }
 
 export interface StryxBranch {
@@ -296,6 +325,19 @@ export async function enqueueStryxMerge(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxMergeQueueItem;
+}
+
+export async function approveStryxQueueItem(
+  itemId: number,
+  payload?: { delete_branch?: boolean },
+): Promise<StryxMergeQueueItem> {
+  const res = await authenticatedFetch(`/v1/stryx-git/queue/${itemId}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
   });
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as StryxMergeQueueItem;

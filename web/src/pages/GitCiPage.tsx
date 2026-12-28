@@ -26,7 +26,7 @@ import { PageScroll } from "@/components/PageScroll";
 import { CiDagGraph } from "@/components/git/CiDagGraph";
 import { useDocumentTitle } from "@/lib/documentTitle";
 import {
-  approveStryxBranch,
+  approveStryxQueueItem,
   cancelStryxQueueItem,
   createStryxRepo,
   createStryxToken,
@@ -150,11 +150,33 @@ function shortUser(userId: string): string {
 }
 
 function isQueueActiveStatus(status: string): boolean {
+  return (
+    status === "awaiting_approval" ||
+    status === "queued" ||
+    status === "rebasing" ||
+    status === "testing"
+  );
+}
+
+function isQueueRunningStatus(status: string): boolean {
   return status === "queued" || status === "rebasing" || status === "testing";
 }
 
 function QueueStatusBadge({ status, compact = false }: { status: string; compact?: boolean }) {
   const s = status.toLowerCase();
+  if (s === "awaiting_approval") {
+    return (
+      <span
+        className={cn(
+          "inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/40 font-medium",
+          compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-0.5 text-xs",
+        )}
+      >
+        <ShieldCheckIcon className="h-3 w-3 shrink-0" />
+        À approuver
+      </span>
+    );
+  }
   if (s === "merged") {
     return (
       <span
@@ -243,13 +265,14 @@ export function GitCiPage() {
   const [selectedJobsToRun, setSelectedJobsToRun] = useState<string[]>([]);
   const [runAllJobs, setRunAllJobs] = useState(false);
 
-  // Merge Queue enqueue dialog state
+  // Merge Queue enqueue / approval state
   const [queueTarget, setQueueTarget] = useState<{
     repo: StryxRepo;
     branch: StryxBranch;
   } | null>(null);
   const [queueDeleteBranch, setQueueDeleteBranch] = useState(true);
-  const [approvingKey, setApprovingKey] = useState<string | null>(null);
+  const [approvingQueueId, setApprovingQueueId] = useState<number | null>(null);
+  const [expandedDiffIds, setExpandedDiffIds] = useState<Record<number, boolean>>({});
 
   // PAT state
   const [newTokenLabel, setNewTokenLabel] = useState("laptop");
@@ -302,6 +325,14 @@ export function GitCiPage() {
         : allQueueItems,
     [allQueueItems, selectedRepoFilter],
   );
+  const awaitingApprovalItems = useMemo(
+    () => filteredQueueItems.filter((it) => it.status === "awaiting_approval"),
+    [filteredQueueItems],
+  );
+  const runningQueueItems = useMemo(
+    () => filteredQueueItems.filter((it) => isQueueRunningStatus(it.status)),
+    [filteredQueueItems],
+  );
   const activeQueueItems = useMemo(
     () => filteredQueueItems.filter((it) => isQueueActiveStatus(it.status)),
     [filteredQueueItems],
@@ -310,8 +341,12 @@ export function GitCiPage() {
     () => filteredQueueItems.filter((it) => !isQueueActiveStatus(it.status)),
     [filteredQueueItems],
   );
-  const totalActiveQueueCount = useMemo(
-    () => allQueueItems.filter((it) => isQueueActiveStatus(it.status)).length,
+  const totalAwaitingCount = useMemo(
+    () => allQueueItems.filter((it) => it.status === "awaiting_approval").length,
+    [allQueueItems],
+  );
+  const totalRunningQueueCount = useMemo(
+    () => allQueueItems.filter((it) => isQueueRunningStatus(it.status)).length,
     [allQueueItems],
   );
 
@@ -391,18 +426,19 @@ export function GitCiPage() {
     },
   });
 
-  const approveBranchMut = useMutation({
-    mutationFn: ({ repo, branch, sha }: { repo: string; branch: string; sha: string }) =>
-      approveStryxBranch(repo, { branch, sha }),
-    onMutate: ({ repo, branch }) => {
-      setApprovingKey(`${repo}:${branch}`);
+  const approveQueueItemMut = useMutation({
+    mutationFn: ({ itemId, delete_branch }: { itemId: number; delete_branch?: boolean }) =>
+      approveStryxQueueItem(itemId, delete_branch !== undefined ? { delete_branch } : undefined),
+    onMutate: ({ itemId }) => {
+      setApprovingQueueId(itemId);
     },
     onSettled: () => {
-      setApprovingKey(null);
+      setApprovingQueueId(null);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-runs"] });
     },
   });
 
@@ -500,10 +536,22 @@ export function GitCiPage() {
               >
                 <GitMergeIcon className="h-3.5 w-3.5" />
                 Merge Queue
-                {totalActiveQueueCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                {totalAwaitingCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                    title="Branches en attente d'approbation"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                    {totalAwaitingCount}
+                  </span>
+                )}
+                {totalRunningQueueCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                    title="Merges en cours d'exécution"
+                  >
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
-                    {totalActiveQueueCount}
+                    {totalRunningQueueCount}
                   </span>
                 )}
               </button>
@@ -707,11 +755,7 @@ export function GitCiPage() {
                                 );
                                 const isProtected =
                                   br.name === repo.default_branch || protectedSet.has(br.name);
-                                const approvals = br.approvals ?? [];
-                                const isApproved = approvals.length > 0;
                                 const activeQ = br.active_queue_item ?? null;
-                                const isApprovingThis =
-                                  approvingKey === `${repo.name}:${br.name}`;
                                 return (
                                   <div
                                     key={br.name}
@@ -731,15 +775,6 @@ export function GitCiPage() {
                                           <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
                                             .stryx-ci ({br.ci_jobs.length} job
                                             {br.ci_jobs.length > 1 ? "s" : ""})
-                                          </span>
-                                        )}
-                                        {!isProtected && isApproved && (
-                                          <span
-                                            className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
-                                            title={`Approuvé par : ${approvals.map((a) => a.approver).join(", ")}`}
-                                          >
-                                            <ShieldCheckIcon className="h-2.5 w-2.5" />
-                                            {approvals.map((a) => shortUser(a.approver)).join(", ")}
                                           </span>
                                         )}
                                       </div>
@@ -763,80 +798,49 @@ export function GitCiPage() {
                                           CI
                                         </button>
                                       )}
-                                      {!isProtected && (
-                                        <>
+                                      {!isProtected &&
+                                        (activeQ ? (
                                           <button
                                             type="button"
-                                            disabled={isApprovingThis}
-                                            onClick={() =>
-                                              approveBranchMut.mutate({
-                                                repo: repo.name,
-                                                branch: br.name,
-                                                sha: br.sha,
-                                              })
-                                            }
-                                            title={
-                                              isApproved
-                                                ? "Déjà approuvé sur ce SHA — cliquer pour ajouter ton approbation"
-                                                : "Enregistrer ta validation humaine sur ce SHA"
-                                            }
+                                            onClick={() => {
+                                              if (activeQ.run_id) {
+                                                openRunInDag(repo.name, activeQ.run_id);
+                                              } else {
+                                                setSelectedRepoFilter(repo.name);
+                                                setActiveTab("queue");
+                                              }
+                                            }}
                                             className={cn(
                                               "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
-                                              isApproved
-                                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                                                : "border-border bg-background text-foreground hover:bg-muted",
+                                              activeQ.status === "awaiting_approval"
+                                                ? "border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                                                : "border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25",
                                             )}
                                           >
-                                            {isApprovingThis ? (
-                                              <Loader2Icon className="h-3 w-3 animate-spin" />
-                                            ) : (
+                                            {activeQ.status === "awaiting_approval" ? (
                                               <ShieldCheckIcon className="h-3 w-3" />
-                                            )}
-                                            {isApproved ? "Approuvé" : "Approuver"}
-                                          </button>
-                                          {activeQ ? (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (activeQ.run_id) {
-                                                  openRunInDag(repo.name, activeQ.run_id);
-                                                } else {
-                                                  setSelectedRepoFilter(repo.name);
-                                                  setActiveTab("queue");
-                                                }
-                                              }}
-                                              className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/25"
-                                            >
+                                            ) : (
                                               <Loader2Icon className="h-3 w-3 animate-spin" />
-                                              Queue #{activeQ.id}
-                                            </button>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              disabled={!isApproved}
-                                              onClick={() => {
-                                                setTriggerTarget(null);
-                                                setQueueTarget({ repo, branch: br });
-                                                setQueueDeleteBranch(true);
-                                              }}
-                                              title={
-                                                isApproved
-                                                  ? `Ajouter ${br.name} à la Merge Queue vers ${repo.default_branch}`
-                                                  : "Validation humaine requise avant d'ajouter à la Merge Queue"
-                                              }
-                                              className={cn(
-                                                "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
-                                                isApproved
-                                                  ? "border-primary/50 bg-primary/15 text-primary hover:bg-primary/25"
-                                                  : "border-border/60 bg-muted/20 text-muted-foreground/60 cursor-not-allowed",
-                                              )}
-                                            >
-                                              <GitMergeIcon className="h-3 w-3" />
-                                              Merge Queue
-                                            </button>
-                                          )}
-                                        </>
-                                      )}
+                                            )}
+                                            {activeQ.status === "awaiting_approval"
+                                              ? "À approuver"
+                                              : `Queue #${activeQ.id}`}
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setTriggerTarget(null);
+                                              setQueueTarget({ repo, branch: br });
+                                              setQueueDeleteBranch(true);
+                                            }}
+                                            title={`Soumettre ${br.name} dans la Merge Queue vers ${repo.default_branch}`}
+                                            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors"
+                                          >
+                                            <GitMergeIcon className="h-3 w-3 text-primary" />
+                                            Proposer au merge
+                                          </button>
+                                        ))}
                                     </div>
                                   </div>
                                 );
@@ -857,7 +861,7 @@ export function GitCiPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold flex-wrap">
                     <GitMergeIcon className="h-4 w-4 text-primary" />
-                    <span>Ajouter à la Merge Queue :</span>
+                    <span>Proposer au merge :</span>
                     <code className="text-primary">
                       {queueTarget.repo.name}@{queueTarget.branch.name}
                     </code>
@@ -877,17 +881,16 @@ export function GitCiPage() {
 
                 <div className="text-xs text-muted-foreground space-y-1">
                   <div>
-                    SHA validé :{" "}
-                    <code className="text-foreground">{queueTarget.branch.sha.slice(0, 10)}</code> ·
-                    Approuvé par :{" "}
-                    <span className="text-emerald-300 font-medium">
-                      {(queueTarget.branch.approvals ?? []).map((a) => a.approver).join(", ")}
-                    </span>
+                    Commit :{" "}
+                    <code className="text-foreground">{queueTarget.branch.sha.slice(0, 10)}</code> —{" "}
+                    <span className="text-foreground/90">{queueTarget.branch.subject}</span>
                   </div>
                   <div>
-                    Le worker FIFO du dépôt va rebaser la branche sur{" "}
-                    <code>{queueTarget.repo.default_branch}</code>, exécuter le DAG CI sur le commit
-                    rebasé, puis effectuer un fast-forward atomique si tout est vert.
+                    La branche apparaîtra dans la <strong>Merge Queue</strong> en attente
+                    d&apos;approbation humaine. Dès que tu cliqueras sur{" "}
+                    <strong>Approuver &amp; Merger</strong>, le worker la rebasera sur{" "}
+                    <code>{queueTarget.repo.default_branch}</code>, exécutera le DAG CI et la
+                    mergera si tout est vert.
                   </div>
                 </div>
 
@@ -918,7 +921,7 @@ export function GitCiPage() {
                     ) : (
                       <GitMergeIcon className="h-3.5 w-3.5" />
                     )}
-                    Mettre en file de merge
+                    Soumettre à la Merge Queue
                   </button>
                   {enqueueMergeMut.isError && (
                     <span className="text-xs text-rose-400">{String(enqueueMergeMut.error)}</span>
@@ -927,20 +930,35 @@ export function GitCiPage() {
               </div>
             )}
 
-            {/* Live Active Merge Queue Strip */}
+            {/* Live Active Merge Queue Strip (awaiting approval + running) */}
             {activeQueueItems.length > 0 && (
-              <section className="rounded-xl border border-sky-500/30 bg-sky-500/[0.04] p-3.5 space-y-2.5">
+              <section
+                className={cn(
+                  "rounded-xl border p-3.5 space-y-2.5",
+                  awaitingApprovalItems.length > 0
+                    ? "border-amber-500/40 bg-amber-500/[0.04]"
+                    : "border-sky-500/30 bg-sky-500/[0.04]",
+                )}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold">
-                    <GitMergeIcon className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Merge Queue active ({activeQueueItems.length})</span>
+                    <GitMergeIcon
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        awaitingApprovalItems.length > 0 ? "text-amber-400" : "text-sky-400",
+                      )}
+                    />
+                    <span>
+                      Merge Queue ({awaitingApprovalItems.length} à approuver ·{" "}
+                      {runningQueueItems.length} en cours)
+                    </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab("queue")}
                     className="text-xs text-primary hover:underline"
                   >
-                    Ouvrir la vue complète →
+                    Ouvrir la Merge Queue →
                   </button>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
@@ -960,10 +978,27 @@ export function GitCiPage() {
                           <QueueStatusBadge status={item.status} compact />
                         </div>
                         <div className="truncate text-[11px] text-muted-foreground">
-                          {item.detail || `→ ${item.target_branch} · ${item.source_sha.slice(0, 8)}`}
+                          {item.diff_summary?.subject ||
+                            item.detail ||
+                            `→ ${item.target_branch} · ${item.source_sha.slice(0, 8)}`}
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {item.status === "awaiting_approval" && (
+                          <button
+                            type="button"
+                            disabled={approvingQueueId === item.id || Boolean(item.stale)}
+                            onClick={() => approveQueueItemMut.mutate({ itemId: item.id })}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {approvingQueueId === item.id ? (
+                              <Loader2Icon className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <ShieldCheckIcon className="h-3 w-3" />
+                            )}
+                            Approuver &amp; Merger
+                          </button>
+                        )}
                         {item.run_id && (
                           <button
                             type="button"
@@ -971,16 +1006,6 @@ export function GitCiPage() {
                             className="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
                           >
                             Run #{item.run_id}
-                          </button>
-                        )}
-                        {item.status === "queued" && (
-                          <button
-                            type="button"
-                            disabled={cancelQueueMut.isPending}
-                            onClick={() => cancelQueueMut.mutate(item.id)}
-                            className="rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
-                          >
-                            Annuler
                           </button>
                         )}
                       </div>
@@ -1325,36 +1350,216 @@ export function GitCiPage() {
               </div>
             </div>
 
-            {/* Active Queue */}
-            <div className="rounded-xl border border-border bg-card overflow-hidden">
-              <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-                <span className="text-xs font-semibold">
-                  File active ({activeQueueItems.length})
+            {/* Section 1: Awaiting Human Approval */}
+            <div className="rounded-xl border border-amber-500/40 bg-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-border bg-amber-500/[0.05] px-4 py-2.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                  <ShieldCheckIcon className="h-3.5 w-3.5" />
+                  En attente d&apos;approbation ({awaitingApprovalItems.length})
                 </span>
                 <span className="text-[11px] text-muted-foreground">
-                  Ordre d&apos;exécution FIFO par dépôt
+                  Branches soumises par un agent ou un membre — 1 clic pour approuver et lancer le
+                  merge
                 </span>
               </div>
               {queueQuery.isLoading ? (
                 <div className="p-5 text-xs text-muted-foreground flex items-center gap-2">
                   <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                  Chargement de la Merge Queue...
+                  Chargement...
                 </div>
-              ) : activeQueueItems.length === 0 ? (
+              ) : awaitingApprovalItems.length === 0 ? (
                 <div className="p-6 text-xs text-muted-foreground text-center">
-                  Aucune branche en file d&apos;attente. Approuve une branche dans{" "}
+                  Aucune branche en attente d&apos;approbation. Un agent peut soumettre une branche
+                  directement ou tu peux cliquer <strong>Proposer au merge</strong> dans{" "}
                   <button
                     type="button"
                     onClick={() => setActiveTab("repos")}
                     className="text-primary hover:underline"
                   >
                     Dépôts &amp; CI
-                  </button>{" "}
-                  puis clique sur <strong>Merge Queue</strong>.
+                  </button>
+                  .
                 </div>
               ) : (
                 <div className="divide-y divide-border/70">
-                  {activeQueueItems.map((item: StryxMergeQueueItem) => (
+                  {awaitingApprovalItems.map((item: StryxMergeQueueItem) => {
+                    const diff = item.diff_summary;
+                    const expanded = Boolean(expandedDiffIds[item.id]);
+                    const ciRun = item.latest_ci_run;
+                    const isApproving = approvingQueueId === item.id;
+                    return (
+                      <div key={item.id} className="px-4 py-3.5 text-xs space-y-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                #{item.id}
+                              </span>
+                              <span className="font-semibold text-sm">{item.repo}</span>
+                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                                {item.branch}
+                              </code>
+                              <ArrowRightIcon className="h-3 w-3 text-muted-foreground" />
+                              <code className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px]">
+                                {item.target_branch}
+                              </code>
+                              <QueueStatusBadge status={item.status} compact />
+                              {item.stale && (
+                                <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
+                                  Branche mise à jour — re-soumettre
+                                </span>
+                              )}
+                              {item.source_project && (
+                                <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
+                                  {item.source_project}
+                                </span>
+                              )}
+                              {item.ticket_ref && (
+                                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {item.ticket_ref}
+                                </span>
+                              )}
+                            </div>
+
+                            {diff?.subject && (
+                              <div className="text-xs font-medium text-foreground">
+                                {diff.subject}
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted-foreground">
+                              <span className="font-mono">SHA {item.source_sha.slice(0, 8)}</span>
+                              {diff && (
+                                <>
+                                  <span>
+                                    {diff.ahead} commit{diff.ahead > 1 ? "s" : ""} ·{" "}
+                                    {diff.files_changed} fichier{diff.files_changed > 1 ? "s" : ""}
+                                  </span>
+                                  <span className="font-mono">
+                                    <span className="text-emerald-400">+{diff.insertions}</span>{" "}
+                                    <span className="text-rose-400">-{diff.deletions}</span>
+                                  </span>
+                                  {diff.files.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedDiffIds((prev) => ({
+                                          ...prev,
+                                          [item.id]: !prev[item.id],
+                                        }))
+                                      }
+                                      className="text-primary hover:underline"
+                                    >
+                                      {expanded ? "Masquer fichiers" : "Voir fichiers"}
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              <span>Soumis par {shortUser(item.requested_by)}</span>
+                              <span>{formatDateTime(item.created_at)}</span>
+                            </div>
+
+                            {/* Latest CI status pill for this SHA */}
+                            <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                              {ciRun ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openRunInDag(item.repo, ciRun.id)}
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] hover:bg-muted"
+                                >
+                                  <StatusBadge status={ciRun.status} compact />
+                                  <span className="font-mono">Run #{ciRun.id}</span>
+                                  {ciRun.summary && (
+                                    <span className="text-muted-foreground truncate max-w-[260px]">
+                                      · {ciRun.summary}
+                                    </span>
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground italic">
+                                  La CI sera exécutée automatiquement après rebase sur{" "}
+                                  {item.target_branch}
+                                </span>
+                              )}
+                              {item.delete_branch && (
+                                <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                  suppr. branche auto
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isApproving || Boolean(item.stale)}
+                              onClick={() => approveQueueItemMut.mutate({ itemId: item.id })}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                            >
+                              {isApproving ? (
+                                <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <ShieldCheckIcon className="h-3.5 w-3.5" />
+                              )}
+                              Approuver &amp; Merger
+                            </button>
+                            <button
+                              type="button"
+                              disabled={cancelQueueMut.isPending}
+                              onClick={() => cancelQueueMut.mutate(item.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
+                            >
+                              <BanIcon className="h-3.5 w-3.5" />
+                              Rejeter
+                            </button>
+                          </div>
+                        </div>
+
+                        {expanded && diff && diff.files.length > 0 && (
+                          <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 font-mono text-[11px] space-y-1">
+                            {diff.files.map((f) => (
+                              <div
+                                key={f.path}
+                                className="flex items-center justify-between gap-4"
+                              >
+                                <span className="truncate text-foreground/90">{f.path}</span>
+                                <span className="shrink-0">
+                                  <span className="text-emerald-400">+{f.additions}</span>{" "}
+                                  <span className="text-rose-400">-{f.deletions}</span>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {approveQueueItemMut.isError && (
+                <div className="border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
+                  {String(approveQueueItemMut.error)}
+                </div>
+              )}
+            </div>
+
+            {/* Section 2: Running / Queued FIFO Pipeline */}
+            <div className="rounded-xl border border-border bg-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+                <span className="text-xs font-semibold">
+                  File d&apos;exécution FIFO ({runningQueueItems.length})
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  Rebase → DAG CI → Fast-forward atomique sur la branche cible
+                </span>
+              </div>
+              {runningQueueItems.length === 0 ? (
+                <div className="p-5 text-xs text-muted-foreground text-center">
+                  Aucun merge en cours d&apos;exécution.
+                </div>
+              ) : (
+                <div className="divide-y divide-border/70">
+                  {runningQueueItems.map((item: StryxMergeQueueItem) => (
                     <div
                       key={item.id}
                       className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
