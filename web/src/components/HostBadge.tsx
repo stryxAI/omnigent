@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHosts } from "@/hooks/useHosts";
 import type { Host } from "@/hooks/useHosts";
 import { useSession } from "@/hooks/useSession";
+import { useSessionFamilyRows } from "@/hooks/useSessionFamilyRows";
 import { useSessionActionRestrictions } from "@/hooks/useSessionActionRestrictions";
 import { useSessionHostOnline } from "@/hooks/RunnerHealthProvider";
 import { sandboxOptionLabel } from "@/lib/capabilities";
@@ -119,12 +120,44 @@ export function HostBadge({
   const [menuOpen, setMenuOpen] = useState(false);
   const { session } = useSession(sessionId);
   const hostId = session?.hostId ?? null;
+  const familyRows = useSessionFamilyRows(sessionId);
   // Keep sandbox hosts so managed sessions resolve to a provider label.
-  // Skip the fetch when there's no current host; the picker loads available hosts when opened.
-  const { data: hosts } = useHosts({ includeSandbox: true, enabled: Boolean(hostId) });
+  // Pass sourceHostId so shared colleague sandboxes resolve cleanly too.
+  const { data: hosts } = useHosts({
+    includeSandbox: true,
+    sourceHostId: hostId,
+    enabled: Boolean(hostId),
+  });
   const liveOnline = useSessionHostOnline(sessionId);
 
   const host = hostId ? hosts?.find((h) => h.host_id === hostId) : undefined;
+  const familyHead = familyRows.length > 1 ? familyRows[0] : undefined;
+  const isNestedMember =
+    familyHead !== undefined &&
+    familyHead.id !== sessionId &&
+    familyRows.some((r) => r.id === sessionId);
+  const sharedWithParent =
+    isNestedMember &&
+    hostId !== null &&
+    familyHead?.host_id != null &&
+    familyHead.host_id === hostId;
+  const dedicatedFromParent =
+    isNestedMember &&
+    hostId !== null &&
+    familyHead?.host_id != null &&
+    familyHead.host_id !== hostId;
+  const sharedWithNestedCount =
+    !isNestedMember && familyHead?.id === sessionId && hostId !== null
+      ? familyRows.filter((r) => r.id !== sessionId && !r.archived && r.host_id === hostId).length
+      : 0;
+  const podShortId = hostId && host?.sandbox_provider ? hostId.slice(0, 8) : null;
+  const sandboxSharingLabel = sharedWithParent
+    ? "Shared with parent"
+    : dedicatedFromParent
+      ? "Dedicated pod"
+      : sharedWithNestedCount > 0
+        ? `Shared with ${sharedWithNestedCount} nested`
+        : null;
   // The open session's sandbox launch, which its chat progress banners also show.
   const openLaunch = useChatStore((s) => (s.conversationId === sessionId ? s.sandboxStatus : null));
   const launch = sessionLaunch === undefined ? openLaunch : sessionLaunch;
@@ -200,6 +233,8 @@ export function HostBadge({
           // An Arclet's host takes the Arclet's own name, e.g. "omnigent-arclet-1234",
           // which the provider label hides. Other providers' managed-<hex> names don't help.
           ...(host?.sandbox_provider === "arclet" ? [{ label: "Name", value: host.name }] : []),
+          ...(podShortId ? [{ label: "Pod", value: podShortId }] : []),
+          ...(sandboxSharingLabel ? [{ label: "Sandbox", value: sandboxSharingLabel }] : []),
           { label: "Status", value: connectionWord },
           ...(diskWarning ? [{ label: "Disk", value: diskWarning }] : []),
         ]
@@ -225,10 +260,11 @@ export function HostBadge({
         >
           <DropdownMenuTrigger asChild>
             <ComposerHostTrigger
-              label={label}
+              label={sharedWithParent ? `${label} (shared with parent)` : label}
               appearance={appearance}
               status={launchStatus && !hostStarting ? undefined : dotStatus}
               cloud={!!launchStatus || !!host?.sandbox_provider}
+              sharedPod={sharedWithParent}
               data-testid="composer-host-select"
             />
           </DropdownMenuTrigger>
@@ -248,7 +284,24 @@ export function HostBadge({
               <HostStatusDot status={dotStatus} testId="composer-host-menu-status" />
             )}
             <span>{launchStatus ? launchHost : (badge?.label ?? "No host bound")}</span>
+            {podShortId && (
+              <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+                {podShortId}
+              </span>
+            )}
           </DropdownMenuItem>
+          {sandboxSharingLabel && (
+            <div
+              className={cn(
+                "px-2 py-1 text-xs",
+                sharedWithParent
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-muted-foreground",
+              )}
+            >
+              {sandboxSharingLabel}
+            </div>
+          )}
           {diskWarning && (
             <p role="status" className="px-2 py-1 text-xs text-amber-600 dark:text-amber-500">
               {diskWarning}

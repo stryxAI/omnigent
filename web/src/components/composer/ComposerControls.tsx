@@ -13,6 +13,7 @@ import {
   GitForkIcon,
   HandIcon,
   LaptopIcon,
+  Link2Icon,
   Loader2Icon,
   MonitorCloudIcon,
 } from "lucide-react";
@@ -183,6 +184,7 @@ export const ComposerHostTrigger = forwardRef<
     label: string;
     status?: HostStatusDotStatus;
     cloud?: boolean;
+    sharedPod?: boolean;
     appearance?: "composer" | "header";
     testIdPrefix?: string;
   }
@@ -191,6 +193,7 @@ export const ComposerHostTrigger = forwardRef<
     label,
     status,
     cloud = false,
+    sharedPod = false,
     appearance = "composer",
     testIdPrefix = "composer",
     className,
@@ -207,7 +210,10 @@ export const ComposerHostTrigger = forwardRef<
       type="button"
       aria-label={label}
       className={cn(
-        "flex h-8 mobile-touch-target w-11 shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg bg-transparent pl-1 pr-2 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground dark:hover:bg-muted/50 disabled:cursor-default md:h-7",
+        "flex h-8 mobile-touch-target shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg bg-transparent text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground dark:hover:bg-muted/50 disabled:cursor-default md:h-7",
+        sharedPod
+          ? "w-auto border border-emerald-500/35 bg-emerald-500/10 px-1.5 text-foreground hover:bg-emerald-500/15"
+          : "w-11 pl-1 pr-2",
         appearance === "header" &&
           "max-md:data-[state=open]:bg-transparent max-md:focus:bg-transparent max-md:focus-visible:ring-0",
         className,
@@ -224,6 +230,13 @@ export const ComposerHostTrigger = forwardRef<
           className={cn("size-4 shrink-0", appearance === "header" && "size-5")}
           data-testid={`${testIdPrefix}-host-icon`}
         />
+        {sharedPod && (
+          <Link2Icon
+            aria-hidden
+            className="ml-0.5 size-3 shrink-0 text-emerald-500 dark:text-emerald-400"
+            data-testid={`${testIdPrefix}-host-shared-pod`}
+          />
+        )}
       </span>
     </Trigger>
   );
