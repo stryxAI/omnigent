@@ -33,7 +33,7 @@ export interface FactoryProjectLaunchSettings {
   harness?: string | null;
   model?: string;
   effort?: string;
-  /** One of `identityPermissionModes(harness)`. */
+  /** One of `identityPermissionModes(harness, roleModes)`. */
   permissionMode?: string;
 }
 
@@ -47,6 +47,8 @@ export interface CreateFactoryProjectInput {
   name: string;
   config?: FactoryProjectPlacement;
   launch?: FactoryProjectLaunchSettings;
+  /** Server declarations used to validate harness-specific role modes. */
+  roleModes?: Readonly<Record<string, string>>;
   /** Turn Factory on; false, or Factory unavailable, creates a plain project. Default true. */
   factory?: boolean;
   /** Optional workspace-wide (__public__) share level applied right after enabling Factory. */
@@ -110,6 +112,7 @@ export class FactorySetupError extends Error {
 export function factoryProjectConfig(
   config: FactoryProjectPlacement,
   launch: FactoryProjectLaunchSettings = {},
+  roleModes: Readonly<Record<string, string>> = {},
 ): ProjectConfig {
   const saved: ProjectConfig = { ...config };
   const agentId = launch.agentId?.trim();
@@ -127,9 +130,12 @@ export function factoryProjectConfig(
   }
   // Smart Routing's sentinel offers no modes, so it's never saved as the harness.
   const harness = launch.harness ? canonicalNativeHarness(launch.harness) : null;
-  if (!harness || !identityPermissionModes(harness).some(({ value }) => value === mode)) {
+  if (
+    !harness ||
+    !identityPermissionModes(harness, roleModes).some(({ value }) => value === mode)
+  ) {
     throw new FactoryProjectSettingsError(
-      "Factory roles can't use this permission mode with this agent. Choose another mode.",
+      "Factory roles can’t use this permission mode with this agent. Choose another mode.",
     );
   }
   saved.harness = harness;
@@ -227,10 +233,10 @@ export function useCreateFactoryProject() {
       steps: FactoryProjectSteps = {},
     ): Promise<CreatedFactoryProject | null> => {
       const factory = (input.factory ?? true) && factoryAvailable();
-      const config = factoryProjectConfig(input.config ?? {}, input.launch);
+      const config = factoryProjectConfig(input.config ?? {}, input.launch, input.roleModes);
       if (config.permission_mode && !(factory && projectModesSupported())) {
         throw new FactoryProjectSettingsError(
-          "This server can't save a permission mode for this project. Choose no mode.",
+          "This server can’t save a permission mode for this project. Choose no mode.",
         );
       }
       const issue = factory ? factoryRuntimeConfigIssue(config) : null;

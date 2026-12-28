@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { isIndentedSibling } from "@/lib/sessionFamilies";
 import { isEditorLevel, isOwnerLevel } from "@/lib/permissionsApi";
 import {
@@ -24,6 +24,7 @@ import {
   PencilIcon,
   SearchIcon,
   ShareIcon,
+  SquareKanbanIcon,
   TerminalIcon,
   UserPlusIcon,
   XIcon,
@@ -72,6 +73,7 @@ import type { Conversation } from "@/hooks/useConversations";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import { useOmnigentAnalytics } from "@/lib/analytics";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
+import { useFactoryFeature } from "@/projectHome/useFactoryProject";
 import { activeUiFeatureOverrides } from "@/lib/uiFeatureOverrides";
 import { openFeatureFlagsPicker } from "@/store/featureFlagsPicker";
 import { cn } from "@/lib/utils";
@@ -81,7 +83,11 @@ import { TerminalSplitControls } from "./TerminalSplitControls";
 import { ViewModeMenuItems, ViewModeToggle } from "./ViewModeToggle";
 import { useChatPaneViewToggleHost } from "./chatPaneToolbarHost";
 import { SidebarOpenButton } from "./SidebarOpenButton";
-import { MobileHeaderButton, MobileHeaderButtonGroup } from "./MobileHeaderButton";
+import {
+  MobileHeaderButton,
+  MobileHeaderButtonGroup,
+  MobileHeaderLink,
+} from "./MobileHeaderButton";
 import { MobileHeaderControlsSlot } from "./MobileHeaderControlsSlot";
 import { SessionMenuHeader } from "./SessionMenuHeader";
 
@@ -225,6 +231,8 @@ interface ChatHeaderProps {
   pageTitle?: ReactNode;
   /** Right-slot actions for a page with no conversation. */
   pageActions?: ReactNode;
+  /** The room the header leaves on its right for the inline workspace panel or tools column. */
+  workspacePanelOffset?: string;
   /** The bound agent (mcp_servers + policies) for the info popover. */
   boundAgent: Agent | undefined;
   /**
@@ -270,8 +278,6 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   /** Toggle the right workspace panel. */
   onToggleRightPanel: () => void;
-  /** The open Workspace sidebar has its own Collapse button, so the header's toggle only opens it. */
-  rightPanelCollapsesItself?: boolean;
   /** Show dependency-free disabled chrome while the server session is pending. */
   pending?: boolean;
   /** Gating + handlers for the mobile session-menu FAB. */
@@ -410,6 +416,7 @@ export function ChatHeader({
   titleLinkTo,
   pageTitle,
   pageActions,
+  workspacePanelOffset,
   boundAgent,
   wrapperLabel,
   canShare,
@@ -428,7 +435,6 @@ export function ChatHeader({
   hasRailContent,
   rightPanelOpen,
   onToggleRightPanel,
-  rightPanelCollapsesItself = false,
   pending = false,
   viewToggleHidden = false,
   mobileMenu,
@@ -439,6 +445,7 @@ export function ChatHeader({
   // A split beside the chat gives the switch to the agent pane's strip.
   const viewToggleHost = useChatPaneViewToggleHost(workspaceConversationId ?? undefined);
   const info = useServerInfo();
+  const factoryEnabled = useFactoryFeature();
   const overrides = activeUiFeatureOverrides(info);
   const overrideNames = overrides.map(({ label, value }) => `${label} ${value ? "On" : "Off"}`);
   const overrideLabel = `UI feature flags overridden: ${overrideNames.join(", ")}`;
@@ -642,7 +649,7 @@ export function ChatHeader({
       !isMobile &&
       !projectReadOnly &&
       actionConversation &&
-      isOwnerLevel(permissionLevel) &&
+      isOwnerLevel(permissionLevel ?? null) &&
       !isChildSession &&
       !isIndentedSibling(actionConversation) ? (
       <HeaderProjectTag
@@ -667,7 +674,7 @@ export function ChatHeader({
         members={familyRows}
         canAddNestedAgent={
           actionConversation != null &&
-          isEditorLevel(permissionLevel) &&
+          isEditorLevel(permissionLevel ?? null) &&
           !actionConversation.archived
         }
       />
@@ -677,7 +684,7 @@ export function ChatHeader({
     !pending &&
     !isChildSession &&
     conversationId != null &&
-    (actionConversation != null || isEditorLevel(permissionLevel));
+    (actionConversation != null || isEditorLevel(permissionLevel ?? null));
   const titleSlot =
     canEditorRename && !isMobile ? (
       <HeaderTitle
@@ -690,6 +697,11 @@ export function ChatHeader({
     );
   return (
     <header
+      style={
+        workspacePanelOffset === undefined
+          ? undefined
+          : ({ "--workspace-panel-offset": workspacePanelOffset } as CSSProperties)
+      }
       className={cn(
         // Desktop sessions fade scrolling content behind the header.
         // Mobile keeps only the individual glass button surfaces.
@@ -700,6 +712,7 @@ export function ChatHeader({
           "md:h-26 md:translate-y-[var(--project-board-header-offset,0px)] md:pt-8 md:pb-0",
         "md:has-[[data-factory-project-header]]:h-16 md:has-[[data-factory-project-header]]:translate-y-0 md:has-[[data-factory-project-header]]:py-3",
         "md:has-[[data-factory-project-header]]:gap-3",
+        "md:has-[[data-factory-project-header]]:@container/project-header",
         // Pages scroll under the header without a background, so only its controls take clicks.
         !conversationId && "pointer-events-none *:pointer-events-auto",
         settingsMode && !sidebarOpen && "settings-mobile-header",
@@ -778,6 +791,19 @@ export function ChatHeader({
       </div>
 
       <MobileHeaderButtonGroup className="flex items-center gap-2 max-md:empty:hidden md:group-has-[[data-factory-project-header]]/project-header:shrink-0">
+        {!pending && conversationId && !isChildSession && factoryEnabled && projectLinkTo && (
+          <MobileHeaderLink
+            to={projectLinkTo}
+            variant="outline"
+            size="sm"
+            aria-label="View board"
+            title="View board"
+            className="shrink-0 gap-1.5 whitespace-nowrap"
+          >
+            <SquareKanbanIcon aria-hidden className="size-4" />
+            {!isMobile && <span>View board</span>}
+          </MobileHeaderLink>
+        )}
         {overrides.length > 0 && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1010,7 +1036,8 @@ export function ChatHeader({
         ) : null}
         {/* Beside the right-panel toggle: both show or hide a panel on the right. */}
         {!pending && conversationId && sessionOverviewControl}
-        {conversationId && hasRailContent && !(rightPanelOpen && rightPanelCollapsesItself) && (
+        {/* Shown open or closed, after Share and the overview control; the panel's X also closes it. */}
+        {conversationId && hasRailContent && (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button

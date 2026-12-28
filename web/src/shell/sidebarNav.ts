@@ -2,7 +2,7 @@ import { arrayMove } from "@dnd-kit/sortable";
 import type { Conversation, SessionSortBy } from "@/hooks/useConversations";
 import { nativeCodingAgentForWrapper, WRAPPER_LABEL_KEY } from "@/lib/nativeCodingAgents";
 import { getOptimisticTitle } from "@/lib/optimisticTitles";
-import { PROJECT_LABEL_KEY, PINNED_LABEL_KEY } from "@/lib/sessionListCache";
+import { PINNED_LABEL_KEY } from "@/lib/sessionListCache";
 import {
   DEFAULT_AUTOMATION_PROJECT,
   SCHEDULED_TASK_INITIAL_RUN_LABEL_KEY,
@@ -187,23 +187,16 @@ export function isOwnedByViewer(
   return owner === viewerId;
 }
 
-/**
- * Dual-read project membership shared by the sidebar folders and the Canvas
- * tabs: the session carries the first-class ``project_id`` OR the legacy
- * ``omni_project`` label of this name, and — filing being owner-only — the
- * viewer owns it.
- */
+/** Project folders and Canvas tabs contain only viewer-owned members. */
 export function sessionBelongsToProject(
   conversation: Pick<Conversation, "owner" | "project_id"> & {
     labels?: Record<string, string> | null;
   },
   project: { id: string | null; name: string },
-  viewerId: string | null,
+  _viewerId: string | null,
 ): boolean {
   return (
-    (project.id !== null && conversation.project_id === project.id) ||
-    (isOwnedByViewer(conversation, viewerId) &&
-      conversation.labels?.[PROJECT_LABEL_KEY] === project.name)
+    project.id !== null && conversation.project_id === project.id
   );
 }
 
@@ -236,7 +229,8 @@ export function sessionInSidebarFolder(
   includeSharedRuns: boolean,
 ): boolean {
   return (
-    sessionBelongsToProject(conversation, project, viewerId) ||
+    (project.id !== null &&
+      sessionBelongsToProject(conversation, { ...project, id: project.id }, viewerId)) ||
     (includeSharedRuns &&
       project.name === DEFAULT_AUTOMATION_PROJECT &&
       isSharedAutomationRun(conversation, viewerId))

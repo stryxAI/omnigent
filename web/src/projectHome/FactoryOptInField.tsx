@@ -10,6 +10,7 @@ import {
   setFactoryEnabled,
   writeErrorMessage,
 } from "@/lib/factoryApi";
+import type { ProjectConfig } from "@/lib/projectsApi";
 import { isFeatureEnabled } from "@/lib/capabilities";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import {
@@ -68,12 +69,14 @@ export function FactoryOptInField({
   projectId,
   onEnabledChange,
   onPendingChange,
+  prepareEnable,
   disabled = false,
 }: {
   projectId: string;
   onEnabledChange?: (enabled: boolean) => void;
   onOpenLead?: () => boolean;
   onPendingChange?: (pending: boolean) => void;
+  prepareEnable?: () => Promise<ProjectConfig | undefined>;
   disabled?: boolean;
 }) {
   const featureOn = isFeatureEnabled(useServerInfo(), "factory");
@@ -85,6 +88,7 @@ export function FactoryOptInField({
       projectId={projectId}
       onEnabledChange={onEnabledChange}
       onPendingChange={onPendingChange}
+      prepareEnable={prepareEnable}
       disabled={disabled}
     />
   ) : null;
@@ -94,11 +98,13 @@ function OwnerFactorySwitch({
   projectId,
   onEnabledChange,
   onPendingChange,
+  prepareEnable,
   disabled,
 }: {
   projectId: string;
   onEnabledChange?: (enabled: boolean) => void;
   onPendingChange?: (pending: boolean) => void;
+  prepareEnable?: () => Promise<ProjectConfig | undefined>;
   disabled: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -111,9 +117,18 @@ function OwnerFactorySwitch({
   });
   const toggle = useMutation({
     mutationFn: async (enabled: boolean) => {
+      if (enabled && prepareEnable) {
+        const config = await prepareEnable();
+        if (!config) return null;
+        const issue = factoryRuntimeConfigIssue(config);
+        if (issue) throw new Error(issue.message);
+      }
       const confirmed = await setFactoryEnabled(projectId, enabled);
       queryClient.setQueryData(factoryKeys.optIn(projectId), confirmed);
-      await queryClient.invalidateQueries({ queryKey: ["factory", projectId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["factory", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["projects"], exact: true }),
+      ]);
       return { confirmed };
     },
   });
@@ -131,7 +146,7 @@ function OwnerFactorySwitch({
   );
   const changeEnabled = (next: boolean) => {
     setRuntimeError(null);
-    if (next) {
+    if (next && !prepareEnable) {
       if (projectConfig.isPending) {
         setRuntimeError("Wait for the project's runtime settings to load, then try again.");
         return;
@@ -157,7 +172,13 @@ function OwnerFactorySwitch({
         checked={enabled}
         disabled={disabled || settings.isPending || settings.isError || toggle.isPending}
         onCheckedChange={changeEnabled}
+        saveImmediately={!prepareEnable}
       />
+      {prepareEnable && (
+        <p className="text-muted-foreground">
+          Factory turns on or off right away; turning it on also saves the settings above.
+        </p>
+      )}
       {settings.isError && (
         <Button type="button" size="sm" variant="outline" onClick={() => void settings.refetch()}>
           Try again
