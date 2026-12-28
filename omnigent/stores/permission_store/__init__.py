@@ -396,6 +396,10 @@ class PermissionStore(ABC):
         """
         ...
 
+    def record_login(self, user_id: str, when_epoch_seconds: int) -> None:
+        """Record the timestamp of a user's most recent login (best-effort)."""
+        del user_id, when_epoch_seconds
+
     @abstractmethod
     def is_admin(self, user_id: str) -> bool:
         """Check whether a user has the admin flag set.

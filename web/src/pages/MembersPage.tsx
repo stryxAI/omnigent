@@ -26,8 +26,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { CopyIcon, KeyRoundIcon, RefreshCwIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
 import { PageScroll } from "@/components/PageScroll";
+import { OwnerAvatarBadge } from "@/components/OwnerBadge";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useUserProfiles } from "@/hooks/useUserProfiles";
 import {
   Dialog,
   DialogContent,
@@ -76,6 +78,7 @@ export function MembersPage() {
   // already hide Members here; this placeholder is a fallback for a direct
   // hit before the redirect resolves.
   const isSingleUser = isSingleUserMode(info);
+  const profiles = useUserProfiles();
   const [meIsAdmin, setMeIsAdmin] = useState<boolean | null>(null);
   const [meId, setMeId] = useState<string | null>(null);
   const [users, setUsers] = useState<AccountListEntry[] | null>(null);
@@ -261,57 +264,80 @@ export function MembersPage() {
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
-                  <tr key={u.id} className="border-t border-border">
-                    <td className="px-3 py-2 align-middle">
-                      <span className="font-medium">{u.id}</span>
-                      {u.id === meId && (
-                        <span className="ml-2 text-sm text-muted-foreground">(you)</span>
-                      )}
-                      {!u.has_password && (
-                        <Badge variant="outline" className="ml-2">
-                          External
-                        </Badge>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 align-middle">
-                      {u.is_admin ? (
-                        <Badge>Admin</Badge>
-                      ) : (
-                        <Badge variant="secondary">Member</Badge>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 align-middle text-muted-foreground">
-                      {formatEpoch(u.last_login_at)}
-                    </td>
-                    {manageable && (
-                      <td className="px-3 py-2 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            data-settings-row-action="resetPassword"
-                            variant="ghost"
-                            size="xs"
-                            title="Reset password"
-                            onClick={() => void onResetPassword(u.id)}
-                            disabled={pendingAction || !u.has_password}
-                          >
-                            <KeyRoundIcon /> Reset
-                          </Button>
-                          <Button
-                            data-settings-row-action="remove"
-                            variant="ghost"
-                            size="xs"
-                            title="Remove user"
-                            onClick={() => setDeleteCandidate(u.id)}
-                            disabled={pendingAction || u.id === meId}
-                          >
-                            <Trash2Icon /> Remove
-                          </Button>
+                {users.map((u) => {
+                  const profile = profiles[u.id.toLowerCase()];
+                  return (
+                    <tr key={u.id} className="border-t border-border">
+                      <td className="px-3 py-2 align-middle">
+                        <div className="flex items-center gap-2">
+                          <OwnerAvatarBadge owner={u.id} className="size-6" />
+                          <div className="flex flex-wrap items-center gap-x-2">
+                            {profile?.displayName ? (
+                              <>
+                                <span className="font-medium">{profile.displayName}</span>
+                                <span className="text-sm text-muted-foreground">{u.id}</span>
+                              </>
+                            ) : (
+                              <span className="font-medium">{u.id}</span>
+                            )}
+                            {u.id === meId && (
+                              <span className="text-sm text-muted-foreground">(you)</span>
+                            )}
+                            {profile?.isGuest && (
+                              <Badge
+                                variant="outline"
+                                className="border-amber-500/40 bg-amber-500/10 text-amber-500"
+                              >
+                                Guest
+                              </Badge>
+                            )}
+                            {manageable && !u.has_password && !profile?.isGuest && (
+                              <Badge variant="outline">External</Badge>
+                            )}
+                          </div>
                         </div>
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="px-3 py-2 align-middle">
+                        {u.is_admin ? (
+                          <Badge>Admin</Badge>
+                        ) : profile?.isGuest ? (
+                          <Badge variant="outline">Guest</Badge>
+                        ) : (
+                          <Badge variant="secondary">Member</Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 align-middle text-muted-foreground">
+                        {formatEpoch(u.last_login_at)}
+                      </td>
+                      {manageable && (
+                        <td className="px-3 py-2 text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              data-settings-row-action="resetPassword"
+                              variant="ghost"
+                              size="xs"
+                              title="Reset password"
+                              onClick={() => void onResetPassword(u.id)}
+                              disabled={pendingAction || !u.has_password}
+                            >
+                              <KeyRoundIcon /> Reset
+                            </Button>
+                            <Button
+                              data-settings-row-action="remove"
+                              variant="ghost"
+                              size="xs"
+                              title="Remove user"
+                              onClick={() => setDeleteCandidate(u.id)}
+                              disabled={pendingAction || u.id === meId}
+                            >
+                              <Trash2Icon /> Remove
+                            </Button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </SettingsDataRegion>

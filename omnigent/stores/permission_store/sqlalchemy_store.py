@@ -1254,6 +1254,22 @@ class SqlAlchemyPermissionStore(PermissionStore):
                 if r.id not in _HIDDEN_LIST_USERS and r.deleted_at is None
             ]
 
+    def record_login(self, user_id: str, when_epoch_seconds: int) -> None:
+        """Update ``users.last_login_at`` on a successful OIDC/SSO login."""
+
+        def write(session: Session) -> None:
+            session.execute(
+                update(SqlUser)
+                .where(
+                    SqlUser.workspace_id == current_workspace_id(),
+                    SqlUser.id == user_id,
+                    SqlUser.deleted_at.is_(None),
+                )
+                .values(last_login_at=when_epoch_seconds)
+            )
+
+        run_write_transaction(self._session_immediate, "record_user_login", write)
+
     def is_admin(self, user_id: str) -> bool:
         """Check the admin flag. See base class for contract."""
         with self._session("select_user_admin_status") as session:

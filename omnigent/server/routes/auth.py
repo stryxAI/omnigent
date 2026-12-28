@@ -611,6 +611,7 @@ def create_auth_router(
         # set_admin UPDATE inside promote_if_listed matches a row.
         if permission_store is not None:
             await asyncio.to_thread(permission_store.ensure_user, email)
+            await asyncio.to_thread(permission_store.record_login, email, int(time.time()))
             await asyncio.to_thread(promote_if_listed, admin_list, permission_store, email)
 
         # Persist IdP profile metadata (display name + avatar URL, e.g. Slack
