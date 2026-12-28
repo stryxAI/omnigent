@@ -943,7 +943,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
             }
           `}</style>
           <div
-            className="relative mx-auto"
+            className="relative"
             style={{ width: `${layout.width}px`, height: `${layout.height}px` }}
           >
             {/* Stage headers & subtle column bands */}
@@ -1075,7 +1075,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
               Jobs parallèles indépendants ({layout.standaloneItems.length})
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
             {layout.standaloneItems.map((item) => {
               const selected =
                 props.mode === "run"

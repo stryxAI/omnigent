@@ -283,8 +283,8 @@ export function GitCiPage() {
   const repos = reposQuery.data ?? [];
 
   return (
-    <PageScroll>
-      <div className="mx-auto max-w-6xl px-6 py-6 space-y-6">
+    <PageScroll maxWidthClassName="max-w-[1680px]" contentClassName="px-5 sm:px-8">
+      <div className="py-4 space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
           <div>
@@ -444,7 +444,7 @@ export function GitCiPage() {
                   Aucun dépôt Git créé pour le moment.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
                   {repos.map((repo) => {
                     const isSelected = selectedRepoFilter === repo.name;
                     const branches = repo.branches ?? [];
@@ -678,9 +678,9 @@ export function GitCiPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                 {/* Left: Runs List */}
-                <div className="xl:col-span-4 rounded-xl border border-border bg-card overflow-hidden">
+                <div className="lg:col-span-4 xl:col-span-3 rounded-xl border border-border bg-card overflow-hidden">
                   {runsQuery.isLoading ? (
                     <div className="p-6 text-sm text-muted-foreground flex items-center gap-2">
                       <Loader2Icon className="h-4 w-4 animate-spin" />
@@ -763,7 +763,7 @@ export function GitCiPage() {
                 </div>
 
                 {/* Right: Selected Run Detail + Visual DAG + Logs */}
-                <div className="xl:col-span-8 rounded-xl border border-border bg-card overflow-hidden">
+                <div className="lg:col-span-8 xl:col-span-9 rounded-xl border border-border bg-card overflow-hidden">
                   {!activeRun ? (
                     <div className="p-8 text-sm text-muted-foreground text-center">
                       Sélectionne un run CI pour consulter ses jobs et ses logs.
