@@ -800,6 +800,10 @@ class FactoryRuntime:
             and self.settings.lead_exists(project.id)
         )
 
+    def project_mandate_active(self, project: Project) -> bool:
+        """Whether a project's mandate applies to its sessions (even without a Lead)."""
+        return self._enabled_for(project.user_id) and factory_enabled(project.config)
+
     def session_active(self, conversation: Conversation, owner_id: str | None) -> bool:
         """Whether the session's project has Factory enabled for its project owner.
 

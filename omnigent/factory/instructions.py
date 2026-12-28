@@ -264,11 +264,21 @@ class FactoryInstructionsProvider:
         self, conversation: Conversation, project_id: str
     ) -> tuple[str | None, int | None, bool]:
         project = self._runtime.project(project_id)
-        if project is None or not self._runtime.project_active(project):
+        if project is None:
             return None, None, True
-        blocks = []
         settings = factory_settings(project.config)
         mandate = settings.get("mandate")
+        if not self._runtime.project_active(project):
+            # Projects without a Lead still receive their project mandate as
+            # project-wide instructions (like AGENTS.md), without Factory board/role guidance.
+            if (
+                self._runtime.project_mandate_active(project)
+                and isinstance(mandate, str)
+                and mandate.strip()
+            ):
+                return "\n\n".join((UNTRUSTED_INPUT_NOTICE, mandate_block(mandate))), None, False
+            return None, None, True
+        blocks = []
         if isinstance(mandate, str) and mandate.strip():
             blocks.append(mandate_block(mandate))
         identity_id = (conversation.labels or {}).get(PROJECT_IDENTITY_LABEL_KEY)
