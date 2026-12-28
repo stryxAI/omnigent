@@ -230,29 +230,31 @@ def _session_tokens(usage: dict[str, Any]) -> tuple[int, int, int, int, int]:
     cw = _int_val(usage.get("cache_creation_input_tokens"))
     tot = _int_val(usage.get("total_tokens"))
 
-    # Some harnesses (e.g. Antigravity TUI) populate per-model input_tokens even
-    # when the top-level input_tokens field is 0.
+    # Some harnesses (e.g. Antigravity TUI, Codex) accumulate per-model counters
+    # more completely than the top-level fields; take the greater of each so
+    # historical sessions don't show truncated token totals.
     by_model = usage.get("by_model")
     if isinstance(by_model, dict) and by_model:
-        if inp == 0:
-            inp = sum(_int_val(b.get("input_tokens")) for b in by_model.values() if isinstance(b, dict))
-        if out == 0:
-            out = sum(_int_val(b.get("output_tokens")) for b in by_model.values() if isinstance(b, dict))
-        if cr == 0:
-            cr = sum(
-                (_int_val(b.get("cache_read_input_tokens")) or _int_val(b.get("cached_input_tokens")))
-                for b in by_model.values()
-                if isinstance(b, dict)
-            )
-        if cw == 0:
-            cw = sum(
-                _int_val(b.get("cache_creation_input_tokens"))
-                for b in by_model.values()
-                if isinstance(b, dict)
-            )
+        bm_in = sum(_int_val(b.get("input_tokens")) for b in by_model.values() if isinstance(b, dict))
+        bm_out = sum(
+            _int_val(b.get("output_tokens")) for b in by_model.values() if isinstance(b, dict)
+        )
+        bm_cr = sum(
+            (_int_val(b.get("cache_read_input_tokens")) or _int_val(b.get("cached_input_tokens")))
+            for b in by_model.values()
+            if isinstance(b, dict)
+        )
+        bm_cw = sum(
+            _int_val(b.get("cache_creation_input_tokens"))
+            for b in by_model.values()
+            if isinstance(b, dict)
+        )
+        inp = max(inp, bm_in)
+        out = max(out, bm_out)
+        cr = max(cr, bm_cr)
+        cw = max(cw, bm_cw)
 
-    if tot == 0:
-        tot = inp + out + cr + cw
+    tot = max(tot, inp + out + cr + cw)
     return inp, out, cr, cw, tot
 
 
