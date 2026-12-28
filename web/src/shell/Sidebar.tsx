@@ -416,7 +416,6 @@ import {
   SPACES_ICON,
   SPACES_PATH,
   SpaceSidebarNav,
-  useFullScreenSpaceId,
 } from "@/spaces/ui/SpaceSidebarNav";
 import { useSpacesEnabled, useSpaceSessionLinks } from "@/spaces/ui/spaceQueries";
 import {
@@ -531,7 +530,6 @@ import {
   ARCHIVE_SESSION_KEYS,
   CompactShortcutKeys,
   FORK_SESSION_KEYS,
-  newSessionAriaShortcut,
   newSessionShortcutKeys,
   PIN_SESSION_KEYS,
   sessionNumberAriaShortcut,
@@ -1321,7 +1319,6 @@ function SidebarImpl({
 
   // Which top-level nav button to highlight for the current route.
   const {
-    isNewChatPage: isNewChatRoute,
     isInboxPage,
     isCanvasPage,
     isTasksPage,
@@ -1333,9 +1330,6 @@ function SidebarImpl({
     newSessionProjectName,
     projectHomeName,
   } = useActiveNavItem();
-  // A space filling the screen beside New session is what the sidebar marks, not New session.
-  const fullScreenSpaceId = useFullScreenSpaceId();
-  const isNewChatPage = isNewChatRoute && fullScreenSpaceId === null;
   const navigate = useNavigate();
   const projectKanban = useProjectKanbanEnabled();
   const location = useLocation();
@@ -1416,13 +1410,6 @@ function SidebarImpl({
   const extensionNavEntries = useExtensionPrimaryNavEntries();
   const hiddenNavItems = useHiddenSidebarNavItems();
   const isNavItemShown = (id: string) => !hiddenNavItems.has(id);
-  // New session always creates a session the viewer owns, which lands under "My sessions",
-  // so snap the tab back there on click.
-  const onNewSessionClick = useStableCallback((event: MouseEvent<HTMLAnchorElement>) => {
-    if (activeTab === "shared" || activeTab === "archived") showMine();
-    else exitSelectionMode();
-    onNavClick(event);
-  });
   // Null with nothing waiting, so a hidden Inbox puts a dot on More only when it has news.
   const inboxBadge = (onActiveRow: boolean) =>
     inboxCount > 0 || inboxCountIncomplete ? (
@@ -1435,13 +1422,6 @@ function SidebarImpl({
     ) : null;
   // The promoted rows available to this viewer, in sidebar order, for Edit sidebar and More.
   const promotedNavItems: PromotedNavItem[] = [
-    {
-      id: "new-session",
-      label: "New session",
-      icon: MessageCirclePlusIcon,
-      to: "/",
-      onClick: onNewSessionClick,
-    },
     ...(automationsEnabled
       ? [{ id: "automations", label: "Automations", icon: ClockIcon, to: "/tasks" }]
       : []),
@@ -2069,46 +2049,8 @@ function SidebarImpl({
               )}
               data-testid="sidebar-primary-nav"
             >
-              {/* "New session" routes to the home composer ("/"), which now owns
-            session creation end-to-end (host/workspace/worktree chips +
-            send). Rendered as a Link so cmd/middle-click opens it in a new
-            tab; onNavClick still closes the sidebar on a plain mobile tap. */}
               <PromotedNavCustomization items={promotedNavItems} hidden={hiddenNavItems}>
-                {isNavItemShown("new-session") && (
-                  <PromotedNavItemMenu id="new-session" to="/">
-                    <Button
-                      asChild
-                      className={cn(
-                        // px-2, gap-2 and border-0 align the icon and label with folder rows.
-                        SIDEBAR_ROW,
-                        "group/new-session w-full justify-start border-0 font-normal mobile-touch-target",
-                        SIDEBAR_HOVER_HIGHLIGHT,
-                        isNewChatPage && SIDEBAR_ACTIVE_HIGHLIGHT,
-                      )}
-                      variant="ghost"
-                      data-testid="new-chat-button"
-                    >
-                      <Link
-                        to="/"
-                        componentId="sidebar.new_chat"
-                        aria-keyshortcuts={newSessionAriaShortcut()}
-                        onClick={onNewSessionClick}
-                      >
-                        <MessageCirclePlusIcon
-                          className={cn(
-                            "ui-icon",
-                            isNewChatPage
-                              ? "text-[var(--sidebar-active-foreground)]"
-                              : "text-muted-foreground",
-                          )}
-                        />
-                        New session
-                        <NewSessionShortcutHint />
-                      </Link>
-                    </Button>
-                  </PromotedNavItemMenu>
-                )}
-                {/* Keep Scheduled in the primary nav group with the same row treatment as New session. */}
+                {/* Keep Scheduled in the primary nav group with the same row treatment as Inbox. */}
                 {automationsEnabled && isNavItemShown("automations") && (
                   <PromotedNavItemMenu id="automations" to="/tasks">
                     <Button
@@ -9296,23 +9238,6 @@ const ConversationRow = memo(ConversationRowImpl, (prev, next) => {
     conversationRenderEqual(prev.conversation, next.conversation)
   );
 });
-
-/**
- * The New session row's chord, shown on hover, keyboard focus, or while the command
- * modifier is held (with the numbered rows' chips). Only it subscribes to the hold.
- */
-function NewSessionShortcutHint() {
-  const held = useCommandHoldStore((state) => state.held);
-  return (
-    <CompactShortcutKeys
-      keys={newSessionShortcutKeys()}
-      className={cn(
-        "pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 opacity-0 transition-opacity group-focus-visible/new-session:opacity-100 [&_kbd]:w-auto [&_kbd]:min-w-4 [&_kbd]:px-0.5 [&_kbd]:font-sans [&_kbd]:text-[10px] md:group-hover/new-session:opacity-100",
-        held && "opacity-100",
-      )}
-    />
-  );
-}
 
 /**
  * Jump-number chip for a numbered row, shown only while the command modifier is
