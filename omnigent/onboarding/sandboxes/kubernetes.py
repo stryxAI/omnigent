@@ -596,6 +596,41 @@ def _render_plugins_install_command(plugins: Sequence[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _render_stryx_git_credential_command(stryx_git_url: str) -> str:
+    """Install a scoped git credential helper for self-hosted ``stryx-git``.
+
+    Uses the pod's expiring ``OMNIGENT_HOST_TOKEN`` (read from env in-process,
+    never embedded in the Pod spec) so ``stryx-git`` resolves the exact session
+    owner and Omnigent project ACLs on clone, fetch, and push. Revocation is
+    automatic on session teardown when Omnigent clears ``hosts.token_hash``.
+    """
+    clean_url = stryx_git_url.strip().rstrip("/")
+    helper_path = f"{_HOME_DIR}/.omnigent/stryx-git-credential-helper"
+    cred_key = f"credential.{clean_url}.helper"
+    py_setup = (
+        "import os, pathlib, shlex, subprocess\n"
+        f"tok = (os.environ.get({HOST_TOKEN_ENV_VAR!r}) or '').strip()\n"
+        "if tok:\n"
+        f"    hp = pathlib.Path({helper_path!r})\n"
+        "    hp.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    tmp = hp.with_suffix('.tmp')\n"
+        "    tmp.write_text(\n"
+        "        '#!/bin/sh\\n'\n"
+        "        '[ \"$1\" = \"get\" ] || exit 0\\n'\n"
+        "        f'printf \"username=x-host-token\\\\npassword=%s\\\\n\" {shlex.quote(tok)}\\n',\n"
+        "        encoding='utf-8',\n"
+        "    )\n"
+        "    os.chmod(tmp, 0o700)\n"
+        "    os.replace(tmp, hp)\n"
+        "    for args in (\n"
+        f"        ['git', 'config', '--global', '--replace-all', {cred_key!r}, ''],\n"
+        f"        ['git', 'config', '--global', '--add', {cred_key!r}, '!{helper_path}'],\n"
+        "    ):\n"
+        "        subprocess.run(args, check=False, capture_output=True)\n"
+    )
+    return f"python3 -c {shlex.quote(py_setup)}\n"
+
+
 def _render_workspace_prep_command(
     workspace: str,
     repos: Sequence[RepoWorkspace],
@@ -624,6 +659,9 @@ def _render_workspace_prep_command(
     :returns: The ``["bash", "-lc", script]`` command.
     """
     script = f"set -e\nmkdir -p {shlex.quote(workspace)}\n"
+    stryx_git_url = (os.environ.get("STRYX_GIT_PUBLIC_URL") or "").strip().rstrip("/")
+    if stryx_git_url:
+        script += _render_stryx_git_credential_command(stryx_git_url)
     if repos:
         # Keep the launch token in the init container's environment: the helper
         # reads it in-process instead of persisting it or putting it in argv.
@@ -667,6 +705,18 @@ def _render_workspace_prep_command(
         )
         # One guarded ``python3 -c`` wiring call serves every clone; preserved
         # workspaces never call it.
+        stryx_clone_cfg = ""
+        if stryx_git_url:
+            stryx_cred_key = f"credential.{stryx_git_url}.helper"
+            stryx_helper_cmd = f"!{_HOME_DIR}/.omnigent/stryx-git-credential-helper"
+            stryx_clone_cfg = (
+                f'    if [ -x {shlex.quote(f"{_HOME_DIR}/.omnigent/stryx-git-credential-helper")} ]; then\n'
+                f'      GIT_CONFIG_GLOBAL="$credential_config" git config --global --replace-all '
+                f"{shlex.quote(stryx_cred_key)} ''\n"
+                f'      GIT_CONFIG_GLOBAL="$credential_config" git config --global --add '
+                f"{shlex.quote(stryx_cred_key)} {shlex.quote(stryx_helper_cmd)}\n"
+                "    fi\n"
+            )
         script += (
             "wire_credentials() {\n"
             "  credential_config=$(mktemp)\n"
@@ -674,6 +724,7 @@ def _render_workspace_prep_command(
             f'  GIT_CONFIG_GLOBAL="$credential_config" PYTHONSAFEPATH=1 '
             f"PYTHONNOUSERSITE=1 PYTHONPATH= python3 -c {shlex.quote(wire)} || wire_rc=$?\n"
             '  if [ "$wire_rc" -eq 0 ]; then\n'
+            f"{stryx_clone_cfg}"
             '    export GIT_CONFIG_GLOBAL="$credential_config"\n'
             '  elif [ "$wire_rc" -eq 10 ]; then\n'
             '    rm -f -- "$credential_config"\n'
