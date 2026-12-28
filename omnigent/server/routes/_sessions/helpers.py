@@ -936,6 +936,12 @@ async def _apply_initial_visibility(
                 permission_store.grant, RESERVED_USER_PUBLIC, session_id, LEVEL_EDIT
             )
         return {}
+    if has_project:
+        # Sessions filed in a project inherit the project's own sharing policy
+        # (public / shared / private) unless explicitly overridden above.
+        # Do not stamp the workspace-wide default-public link grant on top of
+        # private or nominatively shared projects.
+        return {}
     await _grant_default_public(
         app_state,
         permission_store,

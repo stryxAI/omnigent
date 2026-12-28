@@ -3392,7 +3392,7 @@ async def _grant_default_public(deps: FireDeps, task: ScheduledTask, conversatio
     this run. Best-effort: default-public access is not required for the run to
     proceed, so the caller isolates any failure here rather than failing the run.
     """
-    if deps.permission_store is None or deps.app_state is None:
+    if deps.permission_store is None or deps.app_state is None or task.project_id:
         return
     from omnigent.server.sharing_settings import new_session_starts_public
 

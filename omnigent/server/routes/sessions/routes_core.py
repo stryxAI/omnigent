@@ -7390,7 +7390,12 @@ def register_core_routes(
         # Default-public grant only after the managed launch was accepted (see
         # the create paths). A side chat is a private scratch fork of the
         # caller's own view; a continuation takes its source's sharing instead.
-        if user_id is not None and not body.side_chat and not continue_source:
+        if (
+            user_id is not None
+            and not body.side_chat
+            and not continue_source
+            and not new_conv.project_id
+        ):
             await _grant_default_public(
                 request.app.state,
                 permission_store,
