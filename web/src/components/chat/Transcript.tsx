@@ -81,6 +81,7 @@ import {
   isSystemBubble,
   reorderCommittedRequestElicitations,
   shouldShowWorkingIndicator,
+  splitTrailingAwaitingBubbles,
   stripGatedSubagentRoutingChips,
   stripPendingElicitations,
   userMessageOrigin,
@@ -484,9 +485,13 @@ function TranscriptImpl({
     rangeNonce: spacerMeasureNonce,
   });
 
-  const lastAssistantIndex = useMemo(
-    () => liveCandidateAssistantIndex(display.streamBubbles),
+  const { activeBubbles, trailingAwaitingBubbles } = useMemo(
+    () => splitTrailingAwaitingBubbles(display.streamBubbles),
     [display.streamBubbles],
+  );
+  const lastAssistantIndex = useMemo(
+    () => liveCandidateAssistantIndex(activeBubbles),
+    [activeBubbles],
   );
 
   // Message steps: the registry's chords with quick_pick_palette, which leave Ctrl+Alt+Shift+↑/↓
@@ -508,7 +513,7 @@ function TranscriptImpl({
   }, [nav, registryMessageSteps]);
 
   const showWorkingIndicator =
-    !sandboxFailed && shouldShowWorkingIndicator(display.showsWorking, display.bubbles);
+    !sandboxFailed && shouldShowWorkingIndicator(display.showsWorking, activeBubbles);
   const hasPinnedBanner = display.hasTasks;
   const empty = display.bubbles.length === 0 && !showWorkingIndicator && !display.mcpStartupActive;
   const emptyState =
@@ -590,7 +595,7 @@ function TranscriptImpl({
                 <FactoryTicketLinksProvider sessionId={display.conversationId}>
                   <FactoryCardPinsProvider pins={factoryPins}>
                     <VirtualBubbleList
-                      bubbles={display.streamBubbles}
+                      bubbles={activeBubbles}
                       scrollEl={scroller?.el ?? null}
                       lastAssistantIndex={lastAssistantIndex}
                       showsWorking={display.showsWorking}
@@ -636,6 +641,26 @@ function TranscriptImpl({
                 {/* MCP-server startup band (codex-native); clears once the
                 round settles (failures stay in host logs, not the chat). */}
                 <McpStartupIndicator />
+                {/* Trailing user messages waiting for the agent's current step/turn render
+                below Working… so it's clear the agent is still working on the prior step. */}
+                {trailingAwaitingBubbles.length > 0 && (
+                  <div
+                    className="flex w-full flex-col"
+                    style={{ rowGap: ROW_GAP_PX }}
+                    data-testid="trailing-awaiting-bubbles"
+                  >
+                    {trailingAwaitingBubbles.map((bubble) => (
+                      <div key={bubbleKey(bubble)} className="relative">
+                        <BubbleView
+                          bubble={bubble}
+                          isLastAssistant={false}
+                          showsWorking={false}
+                          recoveryDisabled={readOnly}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             )}
             {/* Frames the initially loaded turn at the top of the viewport. */}

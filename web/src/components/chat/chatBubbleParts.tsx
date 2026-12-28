@@ -1094,6 +1094,40 @@ export function shouldShowWorkingIndicator(showsWorking: boolean, bubbles: Bubbl
 }
 
 /**
+ * Whether a trailing user bubble is waiting for the agent's current step/turn to finish
+ * before being read — so the active turn's `Working…` indicator belongs above it, not below.
+ */
+export function isAwaitingAgentBubble(bubble: Bubble): boolean {
+  return (
+    bubble.kind === "user" &&
+    bubble.pending === true &&
+    (bubble.awaitingAgent === true || bubble.waiting === true)
+  );
+}
+
+/**
+ * Split trailing awaiting-agent / waiting user bubbles off the end of the bubble stream so
+ * the active turn's `Working…` indicator renders above them (where the agent is still busy)
+ * rather than below messages the agent has not read yet.
+ */
+export function splitTrailingAwaitingBubbles(bubbles: Bubble[]): {
+  activeBubbles: Bubble[];
+  trailingAwaitingBubbles: Bubble[];
+} {
+  let splitIndex = bubbles.length;
+  while (splitIndex > 0 && isAwaitingAgentBubble(bubbles[splitIndex - 1]!)) {
+    splitIndex -= 1;
+  }
+  if (splitIndex === bubbles.length) {
+    return { activeBubbles: bubbles, trailingAwaitingBubbles: [] };
+  }
+  return {
+    activeBubbles: bubbles.slice(0, splitIndex),
+    trailingAwaitingBubbles: bubbles.slice(splitIndex),
+  };
+}
+
+/**
  * Whether a user-role bubble is a runtime-injected `[System: ...]`
  * notification (rendered via SystemMessageView, not as a normal user bubble).
  */

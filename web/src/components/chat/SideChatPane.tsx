@@ -53,6 +53,7 @@ import {
   computeIsTurnActive,
   reorderCommittedRequestElicitations,
   shouldShowWorkingIndicator,
+  splitTrailingAwaitingBubbles,
   stripGatedSubagentRoutingChips,
   buildRateLimitedBubbles,
   withUncommittedUserBubbles,
@@ -620,7 +621,11 @@ export function SideChatPane({
     pending || composerOnly || showsUncommitted ? null : childId,
   );
 
-  const lastAssistantIndex = liveCandidateAssistantIndex(bubbles);
+  const { activeBubbles, trailingAwaitingBubbles } = useMemo(
+    () => splitTrailingAwaitingBubbles(bubbles),
+    [bubbles],
+  );
+  const lastAssistantIndex = liveCandidateAssistantIndex(activeBubbles);
   const sourceChatId = session?.sideChatParentId ?? parentIdFromLabels(session?.labels);
   // The side chat's agent delivers the summary with `sys_session_message`, which the server
   // gates on this flag. The runner and admin switches that can also block it are not visible here.
@@ -645,7 +650,7 @@ export function SideChatPane({
     launch?.stage !== "failed" &&
     shouldShowWorkingIndicator(
       (launchInFlight ? computeIsWorking(sessionStatus) : showsWorking) || showsBackgroundTasks,
-      bubbles,
+      activeBubbles,
     );
   // Native interruption needs an observed turn; local streaming can start before one exists.
   const interruptReady = !isNativeSideChat || activeResponse?.state === "streaming";
@@ -840,7 +845,7 @@ export function SideChatPane({
               >
                 <FactoryTicketLinksProvider sessionId={childId}>
                   <FactoryCardPinsProvider pins={factoryPins}>
-                    {bubbles.map((bubble, index) => (
+                    {activeBubbles.map((bubble, index) => (
                       <BubbleView
                         key={bubbleKey(bubble)}
                         bubble={bubble}
@@ -853,11 +858,20 @@ export function SideChatPane({
                     <PinnedFactoryCards pins={factoryPins} />
                   </FactoryCardPinsProvider>
                 </FactoryTicketLinksProvider>
+                <WorkingIndicatorRow key={childId} show={showsWorkingRow} />
+                {!showsWorkingRow && launch !== null && (
+                  <RunnerStartingIndicator variant="row" status={launch} />
+                )}
+                {trailingAwaitingBubbles.map((bubble) => (
+                  <BubbleView
+                    key={bubbleKey(bubble)}
+                    bubble={bubble}
+                    isLastAssistant={false}
+                    showsWorking={false}
+                    recoveryDisabled={readOnly}
+                  />
+                ))}
               </EditSentMessageContext.Provider>
-              <WorkingIndicatorRow key={childId} show={showsWorkingRow} />
-              {!showsWorkingRow && launch !== null && (
-                <RunnerStartingIndicator variant="row" status={launch} />
-              )}
               <div ref={bottomRef} />
             </div>
           )}
