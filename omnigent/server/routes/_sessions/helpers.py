@@ -818,6 +818,78 @@ async def _grant_default_public(
     await asyncio.to_thread(permission_store.grant, RESERVED_USER_PUBLIC, session_id, LEVEL_READ)
 
 
+_GITHUB_REPO_URL_RE = re.compile(
+    r"https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/|@|$)"
+)
+
+
+def _extract_github_repos_from_value(value: Any, out: list[tuple[str, str]]) -> None:
+    if isinstance(value, str):
+        for match in _GITHUB_REPO_URL_RE.finditer(value):
+            pair = (match.group(1), match.group(2))
+            if pair not in out:
+                out.append(pair)
+    elif isinstance(value, dict):
+        for k in ("url", "repo_url", "git_url", "repository"):
+            v = value.get(k)
+            if isinstance(v, str):
+                _extract_github_repos_from_value(v, out)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _extract_github_repos_from_value(item, out)
+
+
+async def _require_github_for_private_repos(
+    request: Request,
+    *,
+    user_id: str | None,
+    body: Any,
+    project_store: Any,
+) -> None:
+    """Fail fast before spawning a sandbox if *user_id* lacks GitHub on a private repo."""
+    if not user_id:
+        return
+    if getattr(body, "host_type", None) == "external" or getattr(body, "sibling_source_id", None):
+        return
+    gh_store = getattr(request.app.state, "github_store", None)
+    if gh_store is None:
+        return
+
+    repos: list[tuple[str, str]] = []
+    _extract_github_repos_from_value(getattr(body, "workspace", None), repos)
+    _extract_github_repos_from_value(getattr(body, "workspaces", None), repos)
+    project_id = getattr(body, "project_id", None)
+    if project_id and project_store is not None:
+        proj = await asyncio.to_thread(
+            lambda: project_store.get_for_access([project_id]).get(project_id)
+        )
+        if proj is not None and isinstance(proj.config, dict):
+            for key in ("repo", "repos", "repo_url", "git_url", "github_repo", "repository"):
+                _extract_github_repos_from_value(proj.config.get(key), repos)
+    if not repos:
+        return
+
+    connection = await asyncio.to_thread(gh_store.get, user_id)
+    if connection is not None:
+        return
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(2.5)) as client:
+        for owner_slug, repo_slug in repos:
+            try:
+                res = await client.get(
+                    f"https://api.github.com/repos/{owner_slug}/{repo_slug}",
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "stryx-os"},
+                )
+            except Exception:
+                continue
+            if res.status_code in (401, 403, 404):
+                raise OmnigentError(
+                    "Ce projet nécessite un accès GitHub privé. Connectez votre compte GitHub "
+                    "dans Settings → Integrations, ou rejoignez une conversation existante.",
+                    code=ErrorCode.FORBIDDEN,
+                )
+
+
 async def _apply_initial_visibility(
     app_state: Any,
     permission_store: PermissionStore | None,

@@ -2520,6 +2520,15 @@ def register_core_routes(
                     "Editor access on the project is required for guest users to create a conversation",
                     code=ErrorCode.FORBIDDEN,
                 )
+        if user_authored:
+            from omnigent.server.routes._sessions.helpers import _require_github_for_private_repos
+
+            await _require_github_for_private_repos(
+                request,
+                user_id=user_id,
+                body=body,
+                project_store=project_store,
+            )
         # A create that stops before it is seeded leaves no session. Only a child
         # create stops with its request; a cancelled top-level create runs to its end.
         try:
