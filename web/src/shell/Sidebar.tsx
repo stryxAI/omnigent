@@ -561,6 +561,7 @@ const TRAILING_SLOT_LAYOUT = {
   awaiting: { reserve: "pr-29", sharedReserve: "pr-36", sharedIcon: "right-29" },
   marker: { reserve: "pr-8", sharedReserve: "pr-14", sharedIcon: "right-8" },
   updated: { reserve: "pr-11", sharedReserve: "pr-18", sharedIcon: "right-11" },
+  unseenUpdated: { reserve: "pr-14", sharedReserve: "pr-20", sharedIcon: "right-14" },
   none: { reserve: "pr-2", sharedReserve: "pr-8", sharedIcon: "right-1" },
 } as const;
 
@@ -568,8 +569,10 @@ function trailingSlotKind(
   state: SessionState | null,
   hasSessionIndicator: boolean,
   showUpdated: boolean,
+  unseenWithUpdated = false,
 ): keyof typeof TRAILING_SLOT_LAYOUT {
   if (state?.kind === "awaiting") return "awaiting";
+  if (unseenWithUpdated) return "unseenUpdated";
   if (hasSessionIndicator) return "marker";
   if (showUpdated) return "updated";
   return "none";
@@ -6500,6 +6503,7 @@ function ConversationSection({
       familyExpanded={familyExpandedState(conv)}
       familyMenuCount={familyMenuCount(conv) || undefined}
       linkedSpaceTitle={spaceLinks?.[conv.id]?.map((s) => s.name).join(", ") || undefined}
+      parentShareScope={shareScope ?? null}
       alignTitleWithFamilies={!headsOnly}
       onToggleFamily={() => onToggleFamily(conv.family!.id)}
       isActive={isRowActive(conv)}
@@ -7792,6 +7796,7 @@ function ConversationRowImpl({
   nextId,
   reorderIndex,
   placement,
+  parentShareScope,
 }: {
   conversation: Conversation;
   /** Where the row sits in a windowed list; unset when every row is mounted. */
@@ -7832,6 +7837,8 @@ function ConversationRowImpl({
   previousId?: string;
   nextId?: string;
   reorderIndex?: number;
+  /** Enclosing project folder's share scope; hides redundant row badges when equal. */
+  parentShareScope?: ShareScope | null;
 }) {
   const hasFixedFactoryProject = useFactorySessionProjectFixed();
   const roleActionsHidden = useFactoryRoleSessionActionsHidden(conversation);
@@ -8154,11 +8161,17 @@ function ConversationRowImpl({
     );
   }
   const hasSessionIndicator = sessionState !== null || isMuted || showDraftIndicator;
-  // The "Show → Updated" timestamp takes the indicator slot only when it's free.
+  // The "Show → Updated" timestamp takes the indicator slot when it's free, and
+  // also stays visible beside the unread dot so recency is never hidden by unread state.
   const show = useContext(SidebarShowContext);
-  const showUpdated = show.includes("updated") && !hasSessionIndicator;
+  const showUpdatedPref = show.includes("updated");
+  const isUnseenWithUpdated =
+    showUpdatedPref && sessionState?.kind === "unseen" && !isMuted && !showDraftIndicator;
+  const showUpdated = showUpdatedPref && !hasSessionIndicator;
   const trailingLayout =
-    TRAILING_SLOT_LAYOUT[trailingSlotKind(sessionState, hasSessionIndicator, showUpdated)];
+    TRAILING_SLOT_LAYOUT[
+      trailingSlotKind(sessionState, hasSessionIndicator, showUpdated, isUnseenWithUpdated)
+    ];
   const showHarness = show.includes("harness");
   const enclosingFolder = useContext(EnclosingProjectFolderContext);
   const resolvedFactoryRole = useFactorySessionRole({
@@ -8416,24 +8429,27 @@ function ConversationRowImpl({
             <span className="sr-only"> nested {familyMenuCount === 1 ? "agent" : "agents"}</span>
           </span>
         )}
-        {!selectionMode && !isProvisionalRow && conversation.share_scope && (
-          <span
-            className={cn(
-              "ml-auto pl-1.5 shrink-0 flex items-center",
-              hasSessionIndicator ? "mr-6" : showUpdated ? "mr-9" : undefined,
-            )}
-          >
-            <ShareScopeBadge
-              scope={conversation.share_scope}
-              size="xs"
+        {!selectionMode &&
+          !isProvisionalRow &&
+          conversation.share_scope &&
+          !(parentShareScope && conversation.share_scope === parentShareScope) && (
+            <span
               className={cn(
-                "transition-opacity",
-                !narrowActions &&
-                  "md:group-hover:opacity-0 md:group-has-[:focus-visible]:opacity-0 md:group-has-[[data-testid=conversation-actions][aria-expanded=true]]:opacity-0",
+                "ml-auto pl-1.5 shrink-0 flex items-center",
+                (isUnseenWithUpdated || hasSessionIndicator || showUpdated) && "mr-1",
               )}
-            />
-          </span>
-        )}
+            >
+              <ShareScopeBadge
+                scope={conversation.share_scope}
+                size="xs"
+                className={cn(
+                  "transition-opacity",
+                  !narrowActions &&
+                    "md:group-hover:opacity-0 md:group-has-[:focus-visible]:opacity-0 md:group-has-[[data-testid=conversation-actions][aria-expanded=true]]:opacity-0",
+                )}
+              />
+            </span>
+          )}
       </div>
       {/* Row 2: the "Show" metadata, each part omitted when it has no value. */}
       <SessionMetaLine
@@ -8993,6 +9009,19 @@ function ConversationRowImpl({
             <SquareIcon className="size-4 text-muted-foreground" />
           )}
         </span>
+      ) : isUnseenWithUpdated ? (
+        <span
+          data-testid="session-row-updated"
+          className={cn(
+            SESSION_STATE_SLOT_CLASS,
+            !narrowActions && SESSION_STATE_SLOT_WIDE_CLASS,
+            overlayTop,
+            "right-2 gap-1.5 text-sm text-muted-foreground",
+          )}
+        >
+          {renderSessionIndicator()}
+          <SessionUpdatedLabel updatedAt={conversation.updated_at} />
+        </span>
       ) : hasSessionIndicator ? (
         <span
           className={cn(
@@ -9218,6 +9247,7 @@ const ConversationRow = memo(ConversationRowImpl, (prev, next) => {
     prev.familyNestedCount === next.familyNestedCount &&
     prev.familyMenuCount === next.familyMenuCount &&
     prev.linkedSpaceTitle === next.linkedSpaceTitle &&
+    prev.parentShareScope === next.parentShareScope &&
     prev.familyParentTitle === next.familyParentTitle &&
     prev.familyParentId === next.familyParentId &&
     prev.isActive === next.isActive &&
