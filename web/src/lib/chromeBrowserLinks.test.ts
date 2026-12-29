@@ -207,6 +207,22 @@ describe("without the Chrome browser", () => {
     writeOpenLinksInApp(false);
     expect(maybeOpenLinkInApp(CONV, PAGE)).toBe(false);
   });
+
+  it("routes localhost links to the Chrome browser tab even when default browser is system", () => {
+    offerChromeBrowser(true);
+    writeDefaultBrowser("system");
+    const opened: (string | null)[] = [];
+    const unregister = registerChromeBrowserLinkHandler(CONV, (url) => {
+      opened.push(url);
+      return true;
+    });
+
+    expect(maybeOpenLinkInApp(CONV, "http://localhost:3000/system")).toBe(true);
+    expect(maybeOpenLinkInApp(CONV, "http://0.0.0.0:3000/app?dev=1")).toBe(true);
+    expect(maybeOpenLinkInApp(CONV, PAGE)).toBe(false);
+    expect(opened).toEqual(["http://localhost:3000/system", "http://localhost:3000/app?dev=1"]);
+    unregister();
+  });
 });
 
 describe("a page the Chrome browser tab couldn't open", () => {

@@ -43,6 +43,7 @@
 //     deduping by item id.
 
 import { startVisibleInterval } from "@/lib/visibleInterval";
+import { revealChromeBrowser } from "@/lib/chromeBrowserLinks";
 import { isSupersededWrite } from "@/lib/supersededWrite";
 import { getCachedServerInfo, reducedUiPollingEnabled } from "@/lib/capabilities";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
@@ -10029,6 +10030,14 @@ export async function pumpStreamEvents(
       // Only fresh (non-deduped) blocks reach here, so each is observed once;
       // history hydration takes the `reduceSync` path and never runs this loop.
       onLiveBlock(id, block);
+      if (
+        block.type === "tool_group" &&
+        block.executions.some(
+          (ex) => ex.name === "browser_navigate" || ex.name.endsWith("__browser_navigate"),
+        )
+      ) {
+        revealChromeBrowser(id);
+      }
       buffer.push(block);
       if (!paintedFirstContent) {
         // First content of the response — paint it immediately so the

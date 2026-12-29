@@ -171,17 +171,48 @@ export function openLinkWithOutcome(
   }
 }
 
+function isLocalhostHttpUrl(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "[::1]"
+  );
+}
+
+function chromeBrowserTargetHref(url: URL): string {
+  if (url.hostname === "0.0.0.0") {
+    const normalized = new URL(url.href);
+    normalized.hostname = "localhost";
+    return normalized.href;
+  }
+  return url.href;
+}
+
 /**
  * Open an http(s) `href` in the default browser the user chose, when that is in the app: the
- * session's Chrome browser tab, else an in-app browser tab. Returns true when routed (the caller
- * cancels the default click); false leaves it to the system browser.
+ * session's Chrome browser tab, else an in-app browser tab. Localhost URLs written by a session
+ * running inside a remote pod only resolve inside that pod, so when the session offers the
+ * Chrome browser tab they open there automatically even when the default browser is `system`.
+ * Returns true when routed (the caller cancels the default click); false leaves it to the system
+ * browser.
  */
 export function maybeOpenLinkInApp(conversationId: string | undefined, href: string): boolean {
+  const url = parseHttpUrl(href);
   const choice = effectiveDefaultBrowser();
-  if (choice === "system") return false;
   if (choice === "chrome") {
-    const url = parseHttpUrl(href);
-    if (url && openLinkInChromeBrowser(conversationId, url.href)) return true;
+    if (url && openLinkInChromeBrowser(conversationId, chromeBrowserTargetHref(url))) return true;
+  } else if (choice === "system") {
+    if (
+      url &&
+      isLocalhostHttpUrl(url) &&
+      openLinkInChromeBrowser(conversationId, chromeBrowserTargetHref(url))
+    ) {
+      return true;
+    }
+    return false;
   }
   return openLinkInSidebar(conversationId, href);
 }
