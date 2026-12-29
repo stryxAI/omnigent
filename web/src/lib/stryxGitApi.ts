@@ -130,6 +130,39 @@ export interface StryxCiJobRun {
   allow_failure?: boolean;
 }
 
+export interface StryxArtifact {
+  id: number;
+  repo: string;
+  name: string;
+  run_id: number | null;
+  run_status?: string | null;
+  job_name: string | null;
+  branch: string | null;
+  sha: string | null;
+  ref: string | null;
+  s3_key: string;
+  sha256: string;
+  size_bytes: number;
+  content_type: string;
+  pinned: boolean;
+  uploaded_by: string | null;
+  created_at: number;
+  expires_at: number | null;
+  download_url: string;
+  sha256_url: string;
+  stable_url: string;
+}
+
+export interface StryxArtifactsResponse {
+  repo: string;
+  default_branch: string;
+  s3_configured: boolean;
+  bucket: string | null;
+  region: string | null;
+  latest_default_branch: StryxArtifact[];
+  artifacts: StryxArtifact[];
+}
+
 export interface StryxCiRun {
   id: number;
   repo: string;
@@ -147,6 +180,7 @@ export interface StryxCiRun {
   finished_at: number | null;
   jobs?: StryxCiJobRun[];
   dag?: StryxDagNode[];
+  artifacts?: StryxArtifact[];
 }
 
 export interface StryxRepoMember {
@@ -183,6 +217,7 @@ export interface StryxRepo {
   created_at: number;
   branch_count?: number;
   member_count?: number;
+  artifact_count?: number;
   can_manage?: boolean;
   awaiting_approval_count?: number;
   running_queue_count?: number;
@@ -461,4 +496,161 @@ export async function cancelStryxQueueItem(itemId: number): Promise<StryxMergeQu
   });
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as StryxMergeQueueItem;
+}
+
+export async function fetchStryxRepoArtifacts(
+  repo: string,
+  params?: { branch?: string; ref?: string; pinned_only?: boolean; limit?: number },
+): Promise<StryxArtifactsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.branch) qs.set("branch", params.branch);
+  if (params?.ref) qs.set("ref", params.ref);
+  if (params?.pinned_only) qs.set("pinned_only", "true");
+  if (params?.limit) qs.set("limit", String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/artifacts${suffix}`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxArtifactsResponse;
+}
+
+export async function fetchStryxArtifactDownloadUrl(
+  repo: string,
+  artifactId: number,
+): Promise<{ artifact: StryxArtifact; download_url: string; expires_in: number }> {
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/artifacts/${artifactId}/download-url`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as {
+    artifact: StryxArtifact;
+    download_url: string;
+    expires_in: number;
+  };
+}
+
+export async function updateStryxArtifact(
+  repo: string,
+  artifactId: number,
+  payload: { pinned?: boolean; ref?: string },
+): Promise<StryxArtifact> {
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/artifacts/${artifactId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxArtifact;
+}
+
+export async function deleteStryxArtifact(repo: string, artifactId: number): Promise<void> {
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/artifacts/${artifactId}`,
+    { method: "DELETE" },
+  );
+  if (!res.ok) throw new Error(await readError(res));
+}
+
+async function computeFileSha256Hex(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function putFileToPresignedUrl(
+  url: string,
+  file: File,
+  contentType: string,
+  onProgress?: (pct: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url, true);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0 && onProgress) {
+        onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve();
+      } else {
+        reject(new Error(`S3 upload failed (HTTP ${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Erreur réseau / CORS lors de l'upload direct vers OVH S3"));
+    xhr.send(file);
+  });
+}
+
+export async function uploadStryxArtifactFile(params: {
+  repo: string;
+  file: File;
+  name: string;
+  ref?: string;
+  pinned?: boolean;
+  onProgress?: (pct: number, stage: "hashing" | "uploading" | "committing") => void;
+}): Promise<{ artifact: StryxArtifact; deduplicated: boolean }> {
+  const { repo, file, name, ref, pinned, onProgress } = params;
+  onProgress?.(0, "hashing");
+  const sha256 = await computeFileSha256Hex(file);
+  const contentType = file.type || "application/octet-stream";
+
+  const presignRes = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/artifacts/presign-upload`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: name.trim() || file.name,
+        sha256,
+        size_bytes: file.size,
+        content_type: contentType,
+        ref: ref?.trim() || undefined,
+        pinned: Boolean(pinned || ref?.trim()),
+      }),
+    },
+  );
+  if (!presignRes.ok) throw new Error(await readError(presignRes));
+  const presign = (await presignRes.json()) as {
+    already_exists: boolean;
+    s3_key: string;
+    upload_url: string | null;
+  };
+
+  if (!presign.already_exists && presign.upload_url) {
+    onProgress?.(0, "uploading");
+    await putFileToPresignedUrl(presign.upload_url, file, contentType, (pct) =>
+      onProgress?.(pct, "uploading"),
+    );
+  }
+
+  onProgress?.(100, "committing");
+  const commitRes = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/artifacts/commit`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: name.trim() || file.name,
+        sha256,
+        size_bytes: file.size,
+        content_type: contentType,
+        s3_key: presign.s3_key,
+        ref: ref?.trim() || undefined,
+        pinned: Boolean(pinned || ref?.trim()),
+      }),
+    },
+  );
+  if (!commitRes.ok) throw new Error(await readError(commitRes));
+  const artifact = (await commitRes.json()) as StryxArtifact;
+  return { artifact, deduplicated: presign.already_exists };
 }

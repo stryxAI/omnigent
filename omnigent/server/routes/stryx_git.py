@@ -107,6 +107,28 @@ class CreateTokenBody(BaseModel):
     label: str = "laptop"
 
 
+class PresignArtifactBody(BaseModel):
+    name: str
+    sha256: str
+    size_bytes: int
+    content_type: str = "application/octet-stream"
+    run_id: int | None = None
+    job_name: str | None = None
+    branch: str | None = None
+    sha: str | None = None
+    ref: str | None = None
+    pinned: bool = False
+
+
+class CommitArtifactBody(PresignArtifactBody):
+    s3_key: str | None = None
+
+
+class UpdateArtifactBody(BaseModel):
+    pinned: bool | None = None
+    ref: str | None = None
+
+
 def create_stryx_git_router(
     *,
     auth_provider: AuthProvider | None = None,
@@ -390,5 +412,105 @@ def create_stryx_git_router(
     async def revoke_token(request: Request, pat_id: str) -> dict[str, Any]:
         user_id = _require_allowed(request)
         return await _proxy("DELETE", f"/v1/tokens/{quote(pat_id, safe='')}", user_id=user_id)
+
+    @router.get("/repos/{repo}/artifacts")
+    async def list_repo_artifacts(
+        request: Request,
+        repo: str,
+        branch: str | None = None,
+        ref: str | None = None,
+        run_id: int | None = None,
+        name: str | None = None,
+        pinned_only: bool = False,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"limit": limit}
+        if branch:
+            params["branch"] = branch
+        if ref:
+            params["ref"] = ref
+        if run_id is not None:
+            params["run_id"] = run_id
+        if name:
+            params["name"] = name
+        if pinned_only:
+            params["pinned_only"] = "true"
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/artifacts",
+            user_id=user_id,
+            params=params,
+        )
+
+    @router.post("/repos/{repo}/artifacts/presign-upload")
+    async def presign_artifact_upload(
+        request: Request,
+        repo: str,
+        body: PresignArtifactBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/artifacts/presign-upload",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.post("/repos/{repo}/artifacts/commit", status_code=201)
+    async def commit_artifact(
+        request: Request,
+        repo: str,
+        body: CommitArtifactBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/artifacts/commit",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.get("/repos/{repo}/artifacts/{artifact_id}/download-url")
+    async def get_artifact_download_url(
+        request: Request,
+        repo: str,
+        artifact_id: int,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/artifacts/{artifact_id}/download",
+            user_id=user_id,
+            params={"json": "1"},
+        )
+
+    @router.patch("/repos/{repo}/artifacts/{artifact_id}")
+    async def update_artifact(
+        request: Request,
+        repo: str,
+        artifact_id: int,
+        body: UpdateArtifactBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "PATCH",
+            f"/v1/repos/{quote(repo, safe='')}/artifacts/{artifact_id}",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.delete("/repos/{repo}/artifacts/{artifact_id}")
+    async def delete_artifact(
+        request: Request,
+        repo: str,
+        artifact_id: int,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "DELETE",
+            f"/v1/repos/{quote(repo, safe='')}/artifacts/{artifact_id}",
+            user_id=user_id,
+        )
 
     return router

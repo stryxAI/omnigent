@@ -9,6 +9,7 @@ import {
   ChevronRightIcon,
   ClockIcon,
   CopyIcon,
+  DownloadIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
@@ -17,14 +18,18 @@ import {
   LayersIcon,
   Loader2Icon,
   LockIcon,
+  PackageIcon,
+  PinIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  TagIcon,
   TerminalIcon,
   Trash2Icon,
+  UploadIcon,
   UsersIcon,
   XCircleIcon,
 } from "lucide-react";
@@ -36,10 +41,13 @@ import {
   cancelStryxQueueItem,
   createStryxRepo,
   createStryxToken,
+  deleteStryxArtifact,
   deleteStryxBranch,
   enqueueStryxMerge,
+  fetchStryxArtifactDownloadUrl,
   fetchStryxQueue,
   fetchStryxRepoAccess,
+  fetchStryxRepoArtifacts,
   fetchStryxRepoBranches,
   fetchStryxRepos,
   fetchStryxRunLogs,
@@ -48,9 +56,12 @@ import {
   removeStryxRepoMember,
   revokeStryxToken,
   triggerStryxRun,
+  updateStryxArtifact,
   updateStryxRepo,
+  uploadStryxArtifactFile,
   upsertStryxRepoMember,
   useStryxGitAccess,
+  type StryxArtifact,
   type StryxBranch,
   type StryxCiRun,
   type StryxMergeQueueItem,
@@ -58,9 +69,10 @@ import {
 } from "@/lib/stryxGitApi";
 import { cn } from "@/lib/utils";
 
-type ActiveTab = "queue" | "ci" | "branches" | "tokens";
+type ActiveTab = "queue" | "ci" | "branches" | "artifacts" | "tokens";
 type RunStatusFilter = "all" | "active" | "failed" | "passed";
 type BranchFilterKind = "all" | "ci" | "queued";
+type ArtifactFilterKind = "all" | "pinned" | "main";
 
 const BRANCHES_PAGE_SIZE = 50;
 
@@ -87,6 +99,18 @@ function formatDateTime(ts: number | null | undefined): string {
 function shortUser(userId: string): string {
   const at = userId.indexOf("@");
   return at > 0 ? userId.slice(0, at) : userId;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`;
+  const units = ["Ko", "Mo", "Go", "To"];
+  let val = bytes / 1024;
+  let u = 0;
+  while (val >= 1024 && u < units.length - 1) {
+    val /= 1024;
+    u += 1;
+  }
+  return `${val >= 100 ? val.toFixed(0) : val.toFixed(1)} ${units[u]}`;
 }
 
 function isQueueActiveStatus(status: string): boolean {
@@ -328,6 +352,21 @@ export function GitCiPage() {
   const [newTokenLabel, setNewTokenLabel] = useState("laptop");
   const [createdTokenSecret, setCreatedTokenSecret] = useState<string | null>(null);
 
+  // Artifacts tab state
+  const [artifactSearch, setArtifactSearch] = useState("");
+  const [artifactFilter, setArtifactFilter] = useState<ArtifactFilterKind>("all");
+  const [showUploadArtifact, setShowUploadArtifact] = useState(false);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadName, setUploadName] = useState("");
+  const [uploadRef, setUploadRef] = useState("");
+  const [uploadPinned, setUploadPinned] = useState(true);
+  const [uploadProgress, setUploadProgress] = useState<{
+    pct: number;
+    stage: "hashing" | "uploading" | "committing";
+  } | null>(null);
+  const [uploadStatusMsg, setUploadStatusMsg] = useState<string | null>(null);
+  const [downloadingArtifactId, setDownloadingArtifactId] = useState<number | null>(null);
+
   const reposQuery = useQuery({
     queryKey: ["stryx-git-repos"],
     enabled: hasAccess,
@@ -347,7 +386,10 @@ export function GitCiPage() {
   }, [selectedRepoName, repos]);
 
   const selectedRepoObj: StryxRepo | null = useMemo(() => {
-    const targetName = activeTab === "branches" ? effectiveBranchesRepoName : selectedRepoName;
+    const targetName =
+      activeTab === "branches" || activeTab === "artifacts"
+        ? effectiveBranchesRepoName
+        : selectedRepoName;
     if (!targetName) return null;
     return repos.find((r) => r.name === targetName) ?? null;
   }, [activeTab, effectiveBranchesRepoName, selectedRepoName, repos]);
@@ -413,6 +455,13 @@ export function GitCiPage() {
     queryKey: ["stryx-git-repo-access", selectedRepoObj?.name ?? "__none__"],
     enabled: hasAccess && showRepoAccess && selectedRepoObj != null,
     queryFn: () => fetchStryxRepoAccess(selectedRepoObj!.name),
+  });
+
+  const artifactsQuery = useQuery({
+    queryKey: ["stryx-git-artifacts", effectiveBranchesRepoName ?? "__none__"],
+    enabled: hasAccess && activeTab === "artifacts" && effectiveBranchesRepoName != null,
+    queryFn: () => fetchStryxRepoArtifacts(effectiveBranchesRepoName!, { limit: 150 }),
+    staleTime: 10_000,
   });
 
   const allQueueItems = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
@@ -642,6 +691,109 @@ export function GitCiPage() {
     },
   });
 
+  const filteredArtifacts = useMemo(() => {
+    const all = artifactsQuery.data?.artifacts ?? [];
+    const defBranch = selectedRepoObj?.default_branch ?? "main";
+    const q = artifactSearch.trim().toLowerCase();
+    return all.filter((a) => {
+      if (artifactFilter === "pinned" && !a.pinned && !a.ref) return false;
+      if (artifactFilter === "main" && a.branch !== defBranch) return false;
+      if (!q) return true;
+      return (
+        a.name.toLowerCase().includes(q) ||
+        (a.ref ?? "").toLowerCase().includes(q) ||
+        (a.branch ?? "").toLowerCase().includes(q) ||
+        (a.job_name ?? "").toLowerCase().includes(q) ||
+        a.sha256.toLowerCase().includes(q)
+      );
+    });
+  }, [artifactsQuery.data, artifactFilter, artifactSearch, selectedRepoObj]);
+
+  const handleDownloadArtifact = async (art: StryxArtifact) => {
+    setDownloadingArtifactId(art.id);
+    try {
+      const { download_url } = await fetchStryxArtifactDownloadUrl(art.repo, art.id);
+      const a = document.createElement("a");
+      a.href = download_url;
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      setUploadStatusMsg(`Erreur de téléchargement : ${String(err)}`);
+    } finally {
+      setDownloadingArtifactId(null);
+    }
+  };
+
+  const uploadArtifactMut = useMutation({
+    mutationFn: ({
+      repo,
+      file,
+      name,
+      ref,
+      pinned,
+    }: {
+      repo: string;
+      file: File;
+      name: string;
+      ref?: string;
+      pinned?: boolean;
+    }) =>
+      uploadStryxArtifactFile({
+        repo,
+        file,
+        name,
+        ref,
+        pinned,
+        onProgress: (pct, stage) => setUploadProgress({ pct, stage }),
+      }),
+    onSuccess: ({ artifact, deduplicated }) => {
+      setUploadProgress(null);
+      setUploadFile(null);
+      setUploadName("");
+      setUploadRef("");
+      setShowUploadArtifact(false);
+      setUploadStatusMsg(
+        deduplicated
+          ? `Artefact #${artifact.id} (${artifact.name}) enregistré instantanément (dédupliqué SHA-256 sur S3).`
+          : `Artefact #${artifact.id} (${artifact.name}, ${formatBytes(artifact.size_bytes)}) envoyé vers OVH S3.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-artifacts"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+    },
+    onError: () => {
+      setUploadProgress(null);
+    },
+  });
+
+  const updateArtifactMut = useMutation({
+    mutationFn: ({
+      repo,
+      artifactId,
+      pinned,
+      ref,
+    }: {
+      repo: string;
+      artifactId: number;
+      pinned?: boolean;
+      ref?: string;
+    }) => updateStryxArtifact(repo, artifactId, { pinned, ref }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-artifacts"] });
+    },
+  });
+
+  const deleteArtifactMut = useMutation({
+    mutationFn: ({ repo, artifactId }: { repo: string; artifactId: number }) =>
+      deleteStryxArtifact(repo, artifactId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-artifacts"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-runs"] });
+    },
+  });
+
   const openRunInDag = (repo: string, runId: number) => {
     setSelectedRepoName(repo);
     setSelectedRunId(runId);
@@ -770,6 +922,30 @@ export function GitCiPage() {
 
               <button
                 type="button"
+                onClick={() => {
+                  if (!selectedRepoName && repos[0]) {
+                    setSelectedRepoName(repos[0].name);
+                  }
+                  setActiveTab("artifacts");
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
+                  activeTab === "artifacts"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <PackageIcon className="h-3.5 w-3.5" />
+                Artefacts
+                {(selectedRepoObj?.artifact_count ?? 0) > 0 && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    {selectedRepoObj?.artifact_count}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab("tokens")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
@@ -792,6 +968,7 @@ export function GitCiPage() {
                 void queueQuery.refetch();
                 if (activeTab === "ci") void runsQuery.refetch();
                 if (activeTab === "branches") void branchesQuery.refetch();
+                if (activeTab === "artifacts") void artifactsQuery.refetch();
                 if (activeTab === "tokens") void tokensQuery.refetch();
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted transition-colors"
@@ -802,7 +979,8 @@ export function GitCiPage() {
                   (reposQuery.isFetching ||
                     runsQuery.isFetching ||
                     queueQuery.isFetching ||
-                    branchesQuery.isFetching) &&
+                    branchesQuery.isFetching ||
+                    artifactsQuery.isFetching) &&
                     "animate-spin",
                 )}
               />
@@ -1000,7 +1178,7 @@ export function GitCiPage() {
               </div>
 
               <div className="p-1.5 space-y-0.5 max-h-[calc(100vh-230px)] overflow-y-auto">
-                {activeTab !== "branches" && (
+                {activeTab !== "branches" && activeTab !== "artifacts" && (
                   <button
                     type="button"
                     onClick={() => selectRepoFromRail(null)}
@@ -1027,7 +1205,9 @@ export function GitCiPage() {
                   </button>
                 )}
 
-                {activeTab !== "branches" && <div className="my-1 border-t border-border/60" />}
+                {activeTab !== "branches" && activeTab !== "artifacts" && (
+                  <div className="my-1 border-t border-border/60" />
+                )}
 
                 {reposQuery.isLoading ? (
                   <div className="p-3 text-xs text-muted-foreground flex items-center gap-2">
@@ -1041,7 +1221,7 @@ export function GitCiPage() {
                 ) : (
                   visibleRailRepos.map((repo) => {
                     const isSelected =
-                      activeTab === "branches"
+                      activeTab === "branches" || activeTab === "artifacts"
                         ? effectiveBranchesRepoName === repo.name
                         : selectedRepoName === repo.name;
                     const awaitCnt = repo.awaiting_approval_count ?? 0;
@@ -1932,6 +2112,37 @@ export function GitCiPage() {
                                 />
                               </div>
                             )}
+
+                            {(activeRun.artifacts ?? []).length > 0 && (
+                              <div className="pt-2 space-y-1.5">
+                                <div className="text-[11px] font-semibold text-muted-foreground inline-flex items-center gap-1.5">
+                                  <PackageIcon className="h-3.5 w-3.5" />
+                                  Artefacts produits ({activeRun.artifacts!.length})
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  {activeRun.artifacts!.map((art) => (
+                                    <button
+                                      key={art.id}
+                                      type="button"
+                                      disabled={downloadingArtifactId === art.id}
+                                      onClick={() => void handleDownloadArtifact(art)}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted transition-colors"
+                                      title={`sha256: ${art.sha256}`}
+                                    >
+                                      {downloadingArtifactId === art.id ? (
+                                        <Loader2Icon className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <DownloadIcon className="h-3 w-3 text-primary" />
+                                      )}
+                                      <span className="font-mono">{art.name}</span>
+                                      <span className="text-[10px] text-muted-foreground">
+                                        {formatBytes(art.size_bytes)}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
 
                           <div className="bg-zinc-950 text-zinc-100">
@@ -2388,6 +2599,411 @@ export function GitCiPage() {
                     {deleteBranchMut.isError && (
                       <div className="border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
                         {String(deleteBranchMut.error)}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 4: ARTIFACTS (OVH S3 Presigned Direct Storage) */}
+              {activeTab === "artifacts" && selectedRepoObj && (
+                <section className="space-y-4">
+                  {/* Toolbar & Upload toggle */}
+                  <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 text-sm font-semibold">
+                          <PackageIcon className="h-4 w-4 text-primary" />
+                          Artefacts — {selectedRepoObj.name}
+                          {artifactsQuery.data?.bucket && (
+                            <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] font-normal text-sky-300">
+                              OVH S3 · {artifactsQuery.data.bucket} ({artifactsQuery.data.region})
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Stockage objet S3 présigné (dédupliqué SHA-256). Les derniers artefacts verts de{" "}
+                          <code>{selectedRepoObj.default_branch}</code>, les commits taggés et les éléments épinglés sont conservés indéfiniment ; les autres expirent après 30 jours.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowUploadArtifact((v) => !v);
+                          setUploadStatusMsg(null);
+                        }}
+                        disabled={!artifactsQuery.data?.s3_configured}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      >
+                        <UploadIcon className="h-3.5 w-3.5" />
+                        Uploader un artefact
+                      </button>
+                    </div>
+
+                    {showUploadArtifact && (
+                      <div className="rounded-lg border border-primary/30 bg-background/80 p-3.5 space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                          <div>
+                            <label className="block text-muted-foreground mb-1">
+                              Fichier (upload direct navigateur → OVH S3)
+                            </label>
+                            <input
+                              type="file"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] ?? null;
+                                setUploadFile(f);
+                                if (f && !uploadName.trim()) {
+                                  setUploadName(f.name);
+                                }
+                              }}
+                              className="w-full rounded-lg border border-border bg-card px-2 py-1 text-xs"
+                            />
+                            {uploadFile && (
+                              <div className="mt-1 text-[11px] text-muted-foreground">
+                                {uploadFile.name} · {formatBytes(uploadFile.size)}
+                              </div>
+                            )}
+                          </div>
+                          <div>
+                            <label className="block text-muted-foreground mb-1">Nom logique</label>
+                            <input
+                              type="text"
+                              value={uploadName}
+                              onChange={(e) => setUploadName(e.target.value)}
+                              placeholder="stryx_drone_jetson_build.tar.gz"
+                              className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-muted-foreground mb-1">
+                              Ref / Tag épinglé (optionnel)
+                            </label>
+                            <input
+                              type="text"
+                              value={uploadRef}
+                              onChange={(e) => setUploadRef(e.target.value)}
+                              placeholder="ex: jetson-firmware-r36.4.4-20261204"
+                              className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={uploadPinned || Boolean(uploadRef.trim())}
+                              disabled={Boolean(uploadRef.trim())}
+                              onChange={(e) => setUploadPinned(e.target.checked)}
+                              className="rounded border-border"
+                            />
+                            Épingler (conservation permanente)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowUploadArtifact(false)}
+                              className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+                            >
+                              Annuler
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!uploadFile || uploadArtifactMut.isPending}
+                              onClick={() => {
+                                if (!uploadFile) return;
+                                setUploadStatusMsg(null);
+                                uploadArtifactMut.mutate({
+                                  repo: selectedRepoObj.name,
+                                  file: uploadFile,
+                                  name: uploadName.trim() || uploadFile.name,
+                                  ref: uploadRef.trim() || undefined,
+                                  pinned: uploadPinned || Boolean(uploadRef.trim()),
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                            >
+                              {uploadArtifactMut.isPending ? (
+                                <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <UploadIcon className="h-3.5 w-3.5" />
+                              )}
+                              Envoyer vers S3
+                            </button>
+                          </div>
+                        </div>
+
+                        {uploadProgress && (
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[11px] text-muted-foreground">
+                              <span>
+                                {uploadProgress.stage === "hashing"
+                                  ? "Calcul du SHA-256..."
+                                  : uploadProgress.stage === "uploading"
+                                    ? "Upload direct vers OVH S3..."
+                                    : "Validation et enregistrement..."}
+                              </span>
+                              <span className="font-mono">{uploadProgress.pct}%</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                              <div
+                                className="h-full bg-primary transition-all duration-150"
+                                style={{ width: `${uploadProgress.pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {uploadArtifactMut.isError && (
+                          <div className="text-xs text-rose-400">
+                            {String(uploadArtifactMut.error)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {uploadStatusMsg && (
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                        {uploadStatusMsg}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Latest passing artifacts on default branch */}
+                  {(artifactsQuery.data?.latest_default_branch ?? []).length > 0 && (
+                    <div className="rounded-xl border border-emerald-500/30 bg-card overflow-hidden">
+                      <div className="border-b border-border bg-emerald-500/5 px-4 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-emerald-300 inline-flex items-center gap-1.5">
+                          <CheckCircle2Icon className="h-3.5 w-3.5" />
+                          Derniers artefacts verts sur <code>{selectedRepoObj.default_branch}</code>
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          URL stable (remplace les releases glissantes)
+                        </span>
+                      </div>
+                      <div className="divide-y divide-border/70">
+                        {artifactsQuery.data!.latest_default_branch.map((art) => (
+                          <div
+                            key={`latest-${art.id}`}
+                            className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-semibold text-foreground">
+                                  {art.name}
+                                </span>
+                                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {formatBytes(art.size_bytes)}
+                                </span>
+                                {art.run_id && (
+                                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                                    Run #{art.run_id}
+                                  </span>
+                                )}
+                                {art.sha && (
+                                  <code className="text-[10px] text-muted-foreground">
+                                    {art.sha.slice(0, 10)}
+                                  </code>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
+                                <span>sha256: {art.sha256.slice(0, 16)}…</span>
+                                <span>·</span>
+                                <span>{formatDateTime(art.created_at)}</span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <CopyButton
+                                text={`curl -fL -H "Authorization: Bearer $STRYX_GIT_TOKEN" -o "${art.name}" "${art.stable_url}"`}
+                                label="curl"
+                              />
+                              <button
+                                type="button"
+                                disabled={downloadingArtifactId === art.id}
+                                onClick={() => void handleDownloadArtifact(art)}
+                                className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                              >
+                                {downloadingArtifactId === art.id ? (
+                                  <Loader2Icon className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <DownloadIcon className="h-3 w-3" />
+                                )}
+                                Télécharger
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Full artifacts table */}
+                  <div className="rounded-xl border border-border bg-card overflow-hidden">
+                    <div className="border-b border-border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        {(
+                          [
+                            ["all", "Tous"],
+                            ["pinned", "Épinglés & tags"],
+                            ["main", selectedRepoObj.default_branch],
+                          ] as const
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setArtifactFilter(k)}
+                            className={cn(
+                              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                              artifactFilter === k
+                                ? "bg-primary/15 text-foreground"
+                                : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
+                            )}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="relative w-full sm:w-64">
+                        <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <input
+                          type="text"
+                          value={artifactSearch}
+                          onChange={(e) => setArtifactSearch(e.target.value)}
+                          placeholder="Filtrer par nom, ref, branche..."
+                          className="w-full rounded-lg border border-border bg-background pl-8 pr-2.5 py-1 text-xs focus:outline-none focus:border-primary"
+                        />
+                      </div>
+                    </div>
+
+                    {artifactsQuery.isLoading ? (
+                      <div className="p-6 text-xs text-muted-foreground flex items-center gap-2">
+                        <Loader2Icon className="h-4 w-4 animate-spin" />
+                        Chargement des artefacts...
+                      </div>
+                    ) : filteredArtifacts.length === 0 ? (
+                      <div className="p-8 text-center text-xs text-muted-foreground space-y-1">
+                        <div>Aucun artefact enregistré pour ce dépôt.</div>
+                        <div className="text-[11px]">
+                          Ajoute <code>artifacts: [fichier]</code> à un job dans{" "}
+                          <code>.stryx-ci.yaml</code> ou utilise « Uploader un artefact » ci-dessus.
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border/70">
+                        {filteredArtifacts.map((art) => (
+                          <div
+                            key={art.id}
+                            className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-muted/20"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-medium text-foreground">
+                                  {art.name}
+                                </span>
+                                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {formatBytes(art.size_bytes)}
+                                </span>
+                                {art.ref && (
+                                  <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 border border-violet-500/30 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                                    <TagIcon className="h-2.5 w-2.5" />
+                                    {art.ref}
+                                  </span>
+                                )}
+                                {art.branch && (
+                                  <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                    <GitBranchIcon className="h-2.5 w-2.5" />
+                                    {art.branch}
+                                  </span>
+                                )}
+                                {art.run_id && (
+                                  <span className="text-[10px] font-mono text-muted-foreground">
+                                    Run #{art.run_id}
+                                    {art.job_name ? ` (${art.job_name})` : ""}
+                                  </span>
+                                )}
+                                {art.pinned && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                    <PinIcon className="h-2.5 w-2.5" />
+                                    Épinglé
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-2 flex-wrap">
+                                <span title={art.sha256}>sha256: {art.sha256.slice(0, 16)}…</span>
+                                {art.uploaded_by && (
+                                  <>
+                                    <span>·</span>
+                                    <span>par {shortUser(art.uploaded_by)}</span>
+                                  </>
+                                )}
+                                <span>·</span>
+                                <span>{formatDateTime(art.created_at)}</span>
+                                <span>·</span>
+                                <span>
+                                  {art.expires_at
+                                    ? `Expire le ${formatDateTime(art.expires_at)}`
+                                    : "Permanent"}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <CopyButton
+                                text={`curl -fL -H "Authorization: Bearer $STRYX_GIT_TOKEN" -o "${art.name}" "${art.stable_url}"`}
+                                label="curl"
+                              />
+                              <button
+                                type="button"
+                                disabled={downloadingArtifactId === art.id}
+                                onClick={() => void handleDownloadArtifact(art)}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
+                              >
+                                {downloadingArtifactId === art.id ? (
+                                  <Loader2Icon className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <DownloadIcon className="h-3 w-3 text-primary" />
+                                )}
+                                Télécharger
+                              </button>
+                              <button
+                                type="button"
+                                disabled={updateArtifactMut.isPending}
+                                onClick={() =>
+                                  updateArtifactMut.mutate({
+                                    repo: selectedRepoObj.name,
+                                    artifactId: art.id,
+                                    pinned: !art.pinned,
+                                  })
+                                }
+                                title={art.pinned ? "Désépingler" : "Épingler (permanent)"}
+                                className={cn(
+                                  "rounded-md border p-1 transition-colors",
+                                  art.pinned
+                                    ? "border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                                    : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
+                                )}
+                              >
+                                <PinIcon className="h-3.5 w-3.5" />
+                              </button>
+                              {selectedRepoObj.can_manage && (
+                                <button
+                                  type="button"
+                                  disabled={deleteArtifactMut.isPending}
+                                  onClick={() =>
+                                    deleteArtifactMut.mutate({
+                                      repo: selectedRepoObj.name,
+                                      artifactId: art.id,
+                                    })
+                                  }
+                                  title="Supprimer cet artefact"
+                                  className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                                >
+                                  <Trash2Icon className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
