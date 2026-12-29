@@ -3,6 +3,7 @@ import { McpRegistryPicker } from "@/components/McpRegistry";
 // header info-icon popover that displays them.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   CheckIcon,
   CopyIcon,
@@ -36,7 +37,8 @@ import {
 } from "@/hooks/usePolicies";
 import { usePermissions, useSessionOwner } from "@/hooks/usePermissions";
 import { isOwnerLevel, isSessionSharedWithOthers } from "@/lib/permissionsApi";
-import { getCurrentUserId } from "@/lib/identity";
+import { authenticatedFetch, getCurrentUserId } from "@/lib/identity";
+import { isTempConvId } from "@/lib/tempConversationId";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -149,6 +151,41 @@ export function McpServerList({
       )}
     </div>
   );
+}
+
+interface SessionSandboxInfo {
+  managed: boolean;
+  sandbox_provider?: string | null;
+  sandbox_id?: string | null;
+  pod_found?: boolean;
+  pod_name?: string | null;
+  phase?: string | null;
+  full_image?: string | null;
+  image?: string | null;
+  image_digest?: string | null;
+  short_digest?: string | null;
+  started_at?: string | null;
+  latest_digest?: string | null;
+  latest_short_digest?: string | null;
+  latest_created_at?: string | null;
+  dockerfile_url?: string | null;
+  up_to_date?: boolean;
+}
+
+function useSessionSandboxInfo(sessionId: string | null | undefined) {
+  const validId = sessionId && !isTempConvId(sessionId) ? sessionId : null;
+  return useQuery<SessionSandboxInfo | null>({
+    queryKey: ["session-sandbox-info", validId],
+    enabled: Boolean(validId),
+    staleTime: 30_000,
+    retry: false,
+    queryFn: async () => {
+      if (!validId) return null;
+      const res = await authenticatedFetch(`/v1/sessions/${encodeURIComponent(validId)}/sandbox-info`);
+      if (!res.ok) return null;
+      return (await res.json()) as SessionSandboxInfo;
+    },
+  });
 }
 
 /** Small uppercase section label inside the agent-info popover. */
@@ -1403,6 +1440,7 @@ export function AgentInfoContent({
   // undefined when permissions are off (single-user) or still loading, in
   // which case the row is omitted rather than showing a placeholder.
   const { data: owner } = useSessionOwner(sessionId ?? null);
+  const { data: sandboxInfo } = useSessionSandboxInfo(sessionId);
   const viewerId = getCurrentUserId();
   // Only surface the owner once the session is actually shared — a private
   // solo session has no "owner" worth showing. A non-owner viewer already
@@ -1483,6 +1521,58 @@ export function AgentInfoContent({
                 <CopyIcon className="size-3.5" />
               )}
             </Button>
+          </div>
+        </div>
+      )}
+      {sandboxInfo?.image && (
+        <div className="flex flex-col gap-1.5 py-3" data-testid="agent-info-sandbox-image">
+          <div className="flex items-center justify-between gap-2">
+            <SectionLabel>Sandbox image</SectionLabel>
+            {sandboxInfo.up_to_date === true && (
+              <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                Up to date
+              </span>
+            )}
+            {sandboxInfo.up_to_date === false && (
+              <span
+                className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400"
+                title={
+                  sandboxInfo.latest_short_digest
+                    ? `Latest built image: @${sandboxInfo.latest_short_digest}`
+                    : "A newer image build is available"
+                }
+              >
+                Outdated
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <code
+              className="truncate font-mono text-xs text-muted-foreground"
+              title={[
+                sandboxInfo.full_image ?? sandboxInfo.image,
+                sandboxInfo.image_digest ? `Digest: ${sandboxInfo.image_digest}` : null,
+                sandboxInfo.pod_name ? `Pod: ${sandboxInfo.pod_name}` : null,
+              ]
+                .filter(Boolean)
+                .join("\n")}
+            >
+              {sandboxInfo.image}
+              {sandboxInfo.short_digest ? (
+                <span className="text-muted-foreground/70">@{sandboxInfo.short_digest}</span>
+              ) : null}
+            </code>
+            {sandboxInfo.started_at && (
+              <span className="text-[11px] text-muted-foreground/65">
+                Pod started{" "}
+                {new Date(sandboxInfo.started_at).toLocaleString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </span>
+            )}
           </div>
         </div>
       )}

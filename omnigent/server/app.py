@@ -6090,6 +6090,7 @@ def create_app(
         tags=["extensions"],
     )
     from omnigent.server.routes.sandbox_inference import create_sandbox_inference_router
+    from omnigent.server.routes.sandbox_info import create_sandbox_info_router
     from omnigent.server.routes.sandbox_profiles import create_sandbox_profiles_router
     from omnigent.server.routes.stryx_bridge import create_stryx_bridge_router
     from omnigent.server.routes.stryx_git import create_stryx_git_router
@@ -6104,6 +6105,16 @@ def create_app(
         create_sandbox_profiles_router(auth_provider=auth_provider),
         prefix="/v1",
         tags=["sandbox profiles"],
+    )
+    app.include_router(
+        create_sandbox_info_router(
+            auth_provider=auth_provider,
+            host_store=host_store,
+            conversation_store=conversation_store,
+            permission_store=permission_store,
+        ),
+        prefix="/v1",
+        tags=["sandbox info"],
     )
     app.include_router(
         create_stryx_git_router(auth_provider=auth_provider),
