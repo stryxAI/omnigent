@@ -10,6 +10,17 @@ interface DailyCostWire {
   cost_usd: number;
 }
 
+interface SessionDayUsageWire {
+  cost_usd?: number;
+  models?: Record<string, number>;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  total_tokens?: number;
+  model_tokens?: Record<string, number>;
+}
+
 interface SessionUsageWire {
   id: string;
   created_at: number;
@@ -24,6 +35,7 @@ interface SessionUsageWire {
   cache_write_tokens?: number;
   total_tokens?: number;
   model_tokens?: Record<string, number>;
+  daily_usage?: Record<string, SessionDayUsageWire>;
   project_id?: string | null;
   project_name?: string | null;
   component?: string | null;
@@ -70,6 +82,17 @@ export interface DailyCost {
   costUsd: number;
 }
 
+export interface SessionDayUsage {
+  costUsd: number;
+  models: Record<string, number>;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  modelTokens: Record<string, number>;
+}
+
 export interface SessionUsage {
   id: string;
   createdAt: number;
@@ -84,6 +107,7 @@ export interface SessionUsage {
   cacheWriteTokens: number;
   totalTokens: number;
   modelTokens: Record<string, number>;
+  dailyUsage?: Record<string, SessionDayUsage>;
   projectId: string | null;
   projectName: string | null;
   component: string | null;
@@ -163,6 +187,23 @@ export async function fetchUsageReport(scope: UsageScope = "workspace"): Promise
       cacheWriteTokens: s.cache_write_tokens ?? 0,
       totalTokens: s.total_tokens ?? 0,
       modelTokens: s.model_tokens ?? {},
+      dailyUsage: s.daily_usage
+        ? Object.fromEntries(
+            Object.entries(s.daily_usage).map(([day, d]) => [
+              day,
+              {
+                costUsd: d.cost_usd ?? 0,
+                models: d.models ?? {},
+                inputTokens: d.input_tokens ?? 0,
+                outputTokens: d.output_tokens ?? 0,
+                cacheReadTokens: d.cache_read_tokens ?? 0,
+                cacheWriteTokens: d.cache_write_tokens ?? 0,
+                totalTokens: d.total_tokens ?? 0,
+                modelTokens: d.model_tokens ?? {},
+              },
+            ]),
+          )
+        : undefined,
       projectId: s.project_id ?? null,
       projectName: s.project_name ?? null,
       component: s.component ?? null,

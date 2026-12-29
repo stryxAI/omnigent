@@ -32,6 +32,7 @@ from omnigent.server.schemas import (
     DailyCost,
     OpenRouterCredits,
     ProviderCreditsResponse,
+    SessionDayUsage,
     SessionUsage,
     UsageReport,
 )
@@ -481,9 +482,39 @@ def _build_usage_report(
             cw=cw,
             fallback_model=resolved_model,
         )
-        if est_delta > 0:
+        daily_usage: dict[str, SessionDayUsage] = {}
+        day_est_total = 0.0
+        raw_by_day = usage.get("by_day")
+        if isinstance(raw_by_day, dict):
+            for day_key, day_bucket in raw_by_day.items():
+                if not isinstance(day_key, str) or not isinstance(day_bucket, dict):
+                    continue
+                d_inp, d_out, d_cr, d_cw, d_tot = _session_tokens(day_bucket)
+                d_cost, d_models, _d_est, d_est_delta = _resolve_session_costs(
+                    day_bucket,
+                    inp=d_inp,
+                    out=d_out,
+                    cr=d_cr,
+                    cw=d_cw,
+                    fallback_model=resolved_model,
+                )
+                if d_est_delta > 0:
+                    daily_map[day_key] = daily_map.get(day_key, 0.0) + d_est_delta
+                    day_est_total += d_est_delta
+                daily_usage[day_key] = SessionDayUsage(
+                    cost_usd=d_cost,
+                    models=d_models,
+                    input_tokens=d_inp,
+                    output_tokens=d_out,
+                    cache_read_tokens=d_cr,
+                    cache_write_tokens=d_cw,
+                    total_tokens=d_tot,
+                    model_tokens=_session_model_tokens(day_bucket),
+                )
+        remaining_est_delta = max(0.0, est_delta - day_est_total)
+        if remaining_est_delta > 0:
             est_day = datetime.fromtimestamp(conv.updated_at, tz=UTC).date().isoformat()
-            daily_map[est_day] = daily_map.get(est_day, 0.0) + est_delta
+            daily_map[est_day] = daily_map.get(est_day, 0.0) + remaining_est_delta
         primary_harness = _resolve_session_harness(conv) if include_page_details else None
         other_harnesses = (
             _collect_other_harnesses(primary_harness, tree, conv.id)
@@ -530,6 +561,7 @@ def _build_usage_report(
                 other_harnesses=other_harnesses,
                 llm_model=resolved_model,
                 agent_name=conv.sub_agent_name if include_page_details else None,
+                daily_usage=daily_usage,
             )
         )
 

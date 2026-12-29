@@ -4566,6 +4566,19 @@ class SideChatList(BaseModel):
     has_more: bool = False
 
 
+class SessionDayUsage(BaseModel):
+    """Per-UTC-day token and cost delta recorded on a session."""
+
+    cost_usd: float = 0.0
+    models: dict[str, float] = Field(default_factory=dict)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    total_tokens: int = 0
+    model_tokens: dict[str, int] = Field(default_factory=dict)
+
+
 class SessionUsage(BaseModel):
     """
     One session's rolled-up LLM spend for the ``GET /v1/usage`` report.
@@ -4618,6 +4631,7 @@ class SessionUsage(BaseModel):
     other_harnesses: list[str] | None = None
     llm_model: str | None = None
     agent_name: str | None = None
+    daily_usage: dict[str, SessionDayUsage] = Field(default_factory=dict)
 
 
 class DailyCost(BaseModel):

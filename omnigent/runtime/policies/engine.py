@@ -1106,6 +1106,22 @@ class PolicyEngine:
             self._subtree_usage["cache_read_input_tokens"] += cache_read_input_tokens
             self._subtree_usage["cache_creation_input_tokens"] += cache_creation_input_tokens
             self._subtree_usage["total_cost_usd"] += delta_cost
+        from datetime import UTC, datetime
+
+        from omnigent.stores.conversation_store import record_session_daily_usage
+
+        record_session_daily_usage(
+            self._usage,
+            day_utc=datetime.now(UTC).date().isoformat(),
+            token_deltas={
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": total_tokens,
+                "cache_read_input_tokens": cache_read_input_tokens,
+                "cache_creation_input_tokens": cache_creation_input_tokens,
+            },
+            cost_delta=delta_cost if self._token_pricing is not None else None,
+        )
         self._store.set_session_usage(self._conversation_id, dict(self._usage))
 
     def _inject_usage(self, ctx: EvaluationContext) -> EvaluationContext:

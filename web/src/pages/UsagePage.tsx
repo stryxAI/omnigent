@@ -79,15 +79,119 @@ function filterDailyCosts(
   });
 }
 
+function projectSessionToWindow(
+  session: SessionUsage,
+  since: string | null,
+  until: string | null,
+): SessionUsage | null {
+  if (!since && !until) return session;
+  const entries = Object.entries(session.dailyUsage ?? {});
+  if (entries.length === 0) {
+    // Legacy session without per-day buckets: fall back to updatedAt filtering.
+    const sinceEpoch = since ? new Date(since + "T00:00:00Z").getTime() / 1000 : 0;
+    const untilEpoch = until ? new Date(until + "T23:59:59Z").getTime() / 1000 : Infinity;
+    return session.updatedAt >= sinceEpoch && session.updatedAt <= untilEpoch ? session : null;
+  }
+
+  let costUsd = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let totalTokens = 0;
+  const models: Record<string, number> = {};
+  const modelTokens: Record<string, number> = {};
+
+  let trackedCost = 0;
+  let trackedInput = 0;
+  let trackedOutput = 0;
+  let trackedCacheRead = 0;
+  let trackedCacheWrite = 0;
+  let trackedTotal = 0;
+  const trackedModels: Record<string, number> = {};
+  const trackedModelTokens: Record<string, number> = {};
+
+  let matchedAnyDay = false;
+  for (const [day, bucket] of entries) {
+    trackedCost += bucket.costUsd;
+    trackedInput += bucket.inputTokens;
+    trackedOutput += bucket.outputTokens;
+    trackedCacheRead += bucket.cacheReadTokens;
+    trackedCacheWrite += bucket.cacheWriteTokens;
+    trackedTotal += bucket.totalTokens;
+    for (const [m, c] of Object.entries(bucket.models)) {
+      trackedModels[m] = (trackedModels[m] ?? 0) + c;
+    }
+    for (const [m, t] of Object.entries(bucket.modelTokens)) {
+      trackedModelTokens[m] = (trackedModelTokens[m] ?? 0) + t;
+    }
+    if ((since && day < since) || (until && day > until)) continue;
+    matchedAnyDay = true;
+    costUsd += bucket.costUsd;
+    inputTokens += bucket.inputTokens;
+    outputTokens += bucket.outputTokens;
+    cacheReadTokens += bucket.cacheReadTokens;
+    cacheWriteTokens += bucket.cacheWriteTokens;
+    totalTokens += bucket.totalTokens;
+    for (const [m, c] of Object.entries(bucket.models)) {
+      models[m] = (models[m] ?? 0) + c;
+    }
+    for (const [m, t] of Object.entries(bucket.modelTokens)) {
+      modelTokens[m] = (modelTokens[m] ?? 0) + t;
+    }
+  }
+
+  // Attribute any pre-tracking legacy remainder (from before `by_day` existed)
+  // to the session's creation day so wider windows (7d/30d) include it while
+  // short windows (24h) only report the actual delta incurred in the window.
+  const createdDay = new Date(session.createdAt * 1000).toISOString().slice(0, 10);
+  const createdInWindow = (!since || createdDay >= since) && (!until || createdDay <= until);
+  const legacyCost = Math.max(0, session.costUsd - trackedCost);
+  const legacyTotal = Math.max(0, session.totalTokens - trackedTotal);
+  if (createdInWindow && (legacyCost > 1e-6 || legacyTotal > 0)) {
+    matchedAnyDay = true;
+    costUsd += legacyCost;
+    inputTokens += Math.max(0, session.inputTokens - trackedInput);
+    outputTokens += Math.max(0, session.outputTokens - trackedOutput);
+    cacheReadTokens += Math.max(0, session.cacheReadTokens - trackedCacheRead);
+    cacheWriteTokens += Math.max(0, session.cacheWriteTokens - trackedCacheWrite);
+    totalTokens += legacyTotal;
+    for (const [m, c] of Object.entries(session.models)) {
+      const rem = Math.max(0, c - (trackedModels[m] ?? 0));
+      if (rem > 1e-6) models[m] = (models[m] ?? 0) + rem;
+    }
+    for (const [m, t] of Object.entries(session.modelTokens)) {
+      const rem = Math.max(0, t - (trackedModelTokens[m] ?? 0));
+      if (rem > 0) modelTokens[m] = (modelTokens[m] ?? 0) + rem;
+    }
+  }
+
+  if (!matchedAnyDay) return null;
+  return {
+    ...session,
+    costUsd,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    totalTokens,
+    models,
+    modelTokens,
+  };
+}
+
 function filterSessions(
   sessions: SessionUsage[],
   since: string | null,
   until: string | null,
 ): SessionUsage[] {
   if (!since && !until) return sessions;
-  const sinceEpoch = since ? new Date(since + "T00:00:00Z").getTime() / 1000 : 0;
-  const untilEpoch = until ? new Date(until + "T23:59:59Z").getTime() / 1000 : Infinity;
-  return sessions.filter((s) => s.updatedAt >= sinceEpoch && s.updatedAt <= untilEpoch);
+  const projected: SessionUsage[] = [];
+  for (const s of sessions) {
+    const p = projectSessionToWindow(s, since, until);
+    if (p !== null) projected.push(p);
+  }
+  return projected;
 }
 
 export function UsagePage() {

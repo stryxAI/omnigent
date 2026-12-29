@@ -1682,6 +1682,24 @@ def _merge_by_model(
                 agg_bucket[key] = agg_bucket.get(key, 0.0) + value
 
 
+def _merge_by_day(
+    aggregate: dict[str, dict[str, Any]],
+    per_conv: dict[str, Any],
+) -> None:
+    """Deep-merge one conversation's ``by_day`` sub-dict into the subtree aggregate."""
+    for day, bucket in per_conv.items():
+        if not isinstance(day, str) or not isinstance(bucket, dict):
+            continue
+        agg_day = aggregate.setdefault(day, {})
+        for key, value in bucket.items():
+            if key == "by_model" and isinstance(value, dict):
+                agg_models = agg_day.setdefault("by_model", {})
+                if isinstance(agg_models, dict):
+                    _merge_by_model(agg_models, value)
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                agg_day[key] = agg_day.get(key, 0.0) + value
+
+
 def load_session_usage(
     conversation_id: str,
     conversation_store: ConversationStore,
@@ -1940,8 +1958,9 @@ def _sum_subtree_usage(
     """
     subtree_ids = _subtree_conversation_ids(tree, conversation_id)
     totals: dict[str, Any] = {}
-    # Per-model breakdown summed across the subtree, parallel to the flat sums.
+    # Per-model and per-day breakdowns summed across the subtree, parallel to the flat sums.
     by_model_totals: dict[str, dict[str, float]] = {}
+    by_day_totals: dict[str, dict[str, Any]] = {}
     # Enforcement cost total, accumulated alongside the display sums so the
     # policy seed can pick it without a second tree pass.
     policy_cost_total = 0.0
@@ -1960,6 +1979,9 @@ def _sum_subtree_usage(
         per_conv_by_model = session_usage.get("by_model")
         if isinstance(per_conv_by_model, dict):
             _merge_by_model(by_model_totals, per_conv_by_model)
+        per_conv_by_day = session_usage.get("by_day")
+        if isinstance(per_conv_by_day, dict):
+            _merge_by_day(by_day_totals, per_conv_by_day)
         # Enforcement cost: prefer this conversation's ``policy_cost_usd``
         # (claude-native's real-time figure incl. in-flight sub-agent spend),
         # else its displayed ``total_cost_usd`` (codex-native / relay don't
@@ -1975,6 +1997,8 @@ def _sum_subtree_usage(
         totals["policy_cost_usd"] = policy_cost_total
     if by_model_totals:
         totals["by_model"] = by_model_totals
+    if by_day_totals:
+        totals["by_day"] = by_day_totals
     return totals
 
 

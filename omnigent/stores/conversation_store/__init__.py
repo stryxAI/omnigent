@@ -903,12 +903,70 @@ def _add_usage_increment(bucket: dict[str, Any], key: str, value: Any) -> None:
     bucket[key] = total
 
 
+def record_session_daily_usage(
+    usage: dict[str, Any],
+    *,
+    day_utc: str,
+    token_deltas: Mapping[str, int | float],
+    cost_delta: float | None = None,
+    model_name: str | None = None,
+) -> None:
+    """
+    Record a positive usage increment into ``usage["by_day"][day_utc]`` in place.
+
+    Mirrors the flat + ``by_model`` shape inside each UTC calendar day so the
+    Usage page can compute exact per-session spend and token deltas inside
+    arbitrary time windows (``24h``, ``7d``, ``30d``, custom) even for
+    long-lived multi-day sessions.
+    """
+    has_tokens = any(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+        for v in token_deltas.values()
+    )
+    has_cost = (
+        cost_delta is not None
+        and isinstance(cost_delta, (int, float))
+        and not isinstance(cost_delta, bool)
+        and cost_delta > 0
+    )
+    if not has_tokens and not has_cost:
+        return
+    raw_by_day = usage.get("by_day")
+    if not isinstance(raw_by_day, dict):
+        raw_by_day = {}
+        usage["by_day"] = raw_by_day
+    day_bucket = raw_by_day.get(day_utc)
+    if not isinstance(day_bucket, dict):
+        day_bucket = {}
+        raw_by_day[day_utc] = day_bucket
+    for key, val in token_deltas.items():
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+            _add_usage_increment(day_bucket, key, val)
+    if has_cost and cost_delta is not None:
+        _add_usage_increment(day_bucket, "total_cost_usd", float(cost_delta))
+    if isinstance(model_name, str) and model_name:
+        raw_day_models = day_bucket.get("by_model")
+        if not isinstance(raw_day_models, dict):
+            raw_day_models = {}
+            day_bucket["by_model"] = raw_day_models
+        model_bucket = raw_day_models.get(model_name)
+        if not isinstance(model_bucket, dict):
+            model_bucket = {}
+            raw_day_models[model_name] = model_bucket
+        for key, val in token_deltas.items():
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0:
+                _add_usage_increment(model_bucket, key, val)
+        if has_cost and cost_delta is not None:
+            _add_usage_increment(model_bucket, "total_cost_usd", float(cost_delta))
+
+
 def apply_session_usage_delta(current: dict[str, Any], delta: dict[str, Any]) -> None:
     """
     Apply a usage *delta* to *current* in place (add semantics, nested-aware).
 
     Flat numeric keys are summed; ``"by_model"`` sub-dicts are merged by
-    model id, summing each model's sub-keys independently. Used by
+    model id, summing each model's sub-keys independently; ``"by_day"``
+    sub-dicts are merged by UTC day (including nested ``"by_model"``). Used by
     :meth:`ConversationStore.increment_session_usage` implementations to
     keep the merge logic in one place.
 
@@ -928,6 +986,32 @@ def apply_session_usage_delta(current: dict[str, Any], delta: dict[str, Any]) ->
                 bucket = by_model.setdefault(model_id, {})
                 for sub_key, sub_value in model_delta.items():
                     _add_usage_increment(bucket, sub_key, sub_value)
+        elif key == "by_day" and isinstance(value, dict):
+            raw_by_day = current.get("by_day")
+            if not isinstance(raw_by_day, dict):
+                raw_by_day = {}
+                current["by_day"] = raw_by_day
+            for day_key, day_delta in value.items():
+                if not isinstance(day_delta, dict):
+                    continue
+                day_bucket = raw_by_day.get(day_key)
+                if not isinstance(day_bucket, dict):
+                    day_bucket = {}
+                    raw_by_day[day_key] = day_bucket
+                for d_key, d_val in day_delta.items():
+                    if d_key == "by_model" and isinstance(d_val, dict):
+                        day_models = day_bucket.setdefault("by_model", {})
+                        if not isinstance(day_models, dict):
+                            day_models = {}
+                            day_bucket["by_model"] = day_models
+                        for model_id, model_delta in d_val.items():
+                            if not isinstance(model_delta, dict):
+                                continue
+                            m_bucket = day_models.setdefault(model_id, {})
+                            for sub_key, sub_value in model_delta.items():
+                                _add_usage_increment(m_bucket, sub_key, sub_value)
+                    else:
+                        _add_usage_increment(day_bucket, d_key, d_val)
         else:
             _add_usage_increment(current, key, value)
 

@@ -2642,6 +2642,21 @@ def _accumulate_session_usage(
             model_delta["total_cost_usd"] = cost_delta
         delta["by_model"] = {llm_model: model_delta}
 
+    from omnigent.db.utils import now_epoch
+
+    day_delta: dict[str, Any] = {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "cache_read_input_tokens": cache_read_input_tokens,
+        "cache_creation_input_tokens": cache_creation_input_tokens,
+    }
+    if priced:
+        day_delta["total_cost_usd"] = cost_delta
+    if llm_model:
+        day_delta["by_model"] = {llm_model: dict(delta["by_model"][llm_model])}
+    delta["by_day"] = {_utc_day(now_epoch()): day_delta}
+
     new_current = conversation_store.increment_session_usage(session_id, delta)
     # Per-user daily rollup (policy-gated; this is the per-turn delta).
     _record_daily_cost(conv, cost_delta, conversation_store)
@@ -2988,6 +3003,27 @@ def _persist_native_cumulative_usage(
             bucket["total_cost_usd"] = float(bucket.get("total_cost_usd", 0.0)) + max(
                 0.0, float(current["total_cost_usd"]) - old_cost
             )
+
+    from omnigent.db.utils import now_epoch
+    from omnigent.stores.conversation_store import record_session_daily_usage
+
+    day_token_deltas = {
+        key: max(0, int(current[key]) - old_tokens[key])
+        for key in _MODEL_TOKEN_KEYS
+        if key in current
+    }
+    day_cost_delta = (
+        max(0.0, float(current["total_cost_usd"]) - old_cost)
+        if "total_cost_usd" in current
+        else None
+    )
+    record_session_daily_usage(
+        current,
+        day_utc=_utc_day(now_epoch()),
+        token_deltas=day_token_deltas,
+        cost_delta=day_cost_delta,
+        model_name=model_name if isinstance(model_name, str) and model_name else None,
+    )
 
     # Enforcement value read by the cost gate; never lowered, so a forged report
     # can't reset it. While the reporter's own figure lags it (e.g. after a Claude
