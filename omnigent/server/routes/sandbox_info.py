@@ -172,11 +172,11 @@ def create_sandbox_info_router(
             user_id,
             session_id,
             LEVEL_READ,
-            auth_provider=auth_provider,
-            permission_store=permission_store,
-            conversation_store=conversation_store,
+            permission_store,
+            conversation_store,
+            read_conversation=True,
         )
-        if not conv.host_id or host_store is None:
+        if conv is None or not conv.host_id or host_store is None:
             return {"managed": False}
 
         host = await asyncio.to_thread(host_store.get_host, conv.host_id)

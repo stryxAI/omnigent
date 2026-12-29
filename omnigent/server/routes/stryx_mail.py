@@ -331,11 +331,11 @@ def create_stryx_mail_router(
             user_id,
             sid,
             LEVEL_READ,
-            auth_provider=auth_provider,
-            permission_store=permission_store,
-            conversation_store=conversation_store,
+            permission_store,
+            conversation_store,
+            read_conversation=True,
         )
-        if not conv.project_id:
+        if conv is None or not conv.project_id:
             raise HTTPException(
                 status_code=403,
                 detail="Session is not attached to a Stryx OS project",
