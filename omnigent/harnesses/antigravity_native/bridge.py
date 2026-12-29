@@ -40,6 +40,7 @@ ANTIGRAVITY_NATIVE_REQUEST_SESSION_ID_ENV_VAR = "HARNESS_ANTIGRAVITY_NATIVE_REQU
 
 _STATE_FILE = "state.json"
 _TURN_COMPLETION_FILE = "turn_completion.json"
+_READER_CHECKPOINT_FILE = "reader_checkpoint.json"
 _INTERRUPT_CONFIRMATION_FILE = "interrupt_confirmation.json"
 _INTERRUPT_PENDING_FILE = "interrupt_pending.json"
 # Advertises the runner-owned tmux pane (socket + target) hosting agy, so the
@@ -1833,6 +1834,82 @@ def read_completed_agy_turn(bridge_dir: Path) -> tuple[str, str] | None:
     if not isinstance(last_user_input_time, str) or not last_user_input_time:
         return None
     return cascade_id, last_user_input_time
+
+
+@dataclass(frozen=True)
+class AntigravityReaderCheckpoint:
+    """Durable per-cascade reader watermark so pod restarts skip already-mirrored steps."""
+
+    session_id: str
+    cascade_id: str
+    max_step_index: int
+    last_user_input_time: str | None = None
+    cumulative_input_tokens: int = 0
+    cumulative_output_tokens: int = 0
+    cumulative_cache_read_input_tokens: int = 0
+
+
+def record_reader_checkpoint(
+    bridge_dir: Path, checkpoint: AntigravityReaderCheckpoint
+) -> None:
+    """Persist the reader's highest mirrored step and cumulative token totals."""
+    if not checkpoint.session_id or not checkpoint.cascade_id or checkpoint.max_step_index < 0:
+        return
+    with _STATE_UPDATE_LOCK:
+        try:
+            _write_private_json(
+                bridge_dir / _READER_CHECKPOINT_FILE,
+                {
+                    "session_id": checkpoint.session_id,
+                    "cascade_id": checkpoint.cascade_id,
+                    "max_step_index": checkpoint.max_step_index,
+                    "last_user_input_time": checkpoint.last_user_input_time,
+                    "cumulative_input_tokens": checkpoint.cumulative_input_tokens,
+                    "cumulative_output_tokens": checkpoint.cumulative_output_tokens,
+                    "cumulative_cache_read_input_tokens": (
+                        checkpoint.cumulative_cache_read_input_tokens
+                    ),
+                },
+            )
+        except OSError:
+            _logger.warning(
+                "Could not record agy reader checkpoint for %s", bridge_dir, exc_info=True
+            )
+
+
+def read_reader_checkpoint(
+    bridge_dir: Path, *, session_id: str, cascade_id: str
+) -> AntigravityReaderCheckpoint | None:
+    """Read the persisted reader checkpoint when it matches ``(session_id, cascade_id)``."""
+    path = bridge_dir / _READER_CHECKPOINT_FILE
+    try:
+        data = _read_owned_json_object(path)
+    except FileNotFoundError:
+        return None
+    if data is None:
+        return None
+    if data.get("session_id") != session_id or data.get("cascade_id") != cascade_id:
+        return None
+    max_step = data.get("max_step_index")
+    if not isinstance(max_step, int) or isinstance(max_step, bool) or max_step < 0:
+        return None
+    last_input = data.get("last_user_input_time")
+    if last_input is not None and (not isinstance(last_input, str) or not last_input):
+        last_input = None
+
+    def _nonneg_int(key: str) -> int:
+        val = data.get(key, 0)
+        return val if isinstance(val, int) and not isinstance(val, bool) and val >= 0 else 0
+
+    return AntigravityReaderCheckpoint(
+        session_id=session_id,
+        cascade_id=cascade_id,
+        max_step_index=max_step,
+        last_user_input_time=last_input,
+        cumulative_input_tokens=_nonneg_int("cumulative_input_tokens"),
+        cumulative_output_tokens=_nonneg_int("cumulative_output_tokens"),
+        cumulative_cache_read_input_tokens=_nonneg_int("cumulative_cache_read_input_tokens"),
+    )
 
 
 def record_confirmed_agy_interrupt(

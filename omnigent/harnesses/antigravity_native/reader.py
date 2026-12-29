@@ -74,13 +74,17 @@ from omnigent.entities.session_resources import terminal_resource_id
 from omnigent.harnesses.antigravity_native.bridge import (
     ANTIGRAVITY_NATIVE_BRIDGE_ID_LABEL_KEY,
     AntigravityNativeBridgeState,
+    AntigravityReaderCheckpoint,
     agy_conversation_db,
     is_placeholder_conversation_id,
     read_bridge_state,
+    read_completed_agy_turn,
     read_confirmed_agy_interrupt,
     read_pending_agy_interrupt,
+    read_reader_checkpoint,
     read_tmux_info,
     record_completed_agy_turn,
+    record_reader_checkpoint,
     update_conversation_id,
     write_bridge_state,
 )
@@ -474,11 +478,42 @@ def _parse_activity_timestamp(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    # agy emits nanosecond timestamps (9 fractional digits), which Python <3.13
+    # ``datetime.fromisoformat`` rejects; truncate fractional digits to microseconds.
+    normalized = re.sub(r"(\.\d{6})\d+", r"\1", normalized)
     try:
         parsed = datetime.fromisoformat(normalized)
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _timestamp_at_or_before(candidate: str | None, watermark: str | None) -> bool:
+    """Return True when *candidate* is equal to or earlier than *watermark*."""
+    if not candidate or not watermark:
+        return False
+    if candidate == watermark:
+        return True
+    cand_dt = _parse_activity_timestamp(candidate)
+    mark_dt = _parse_activity_timestamp(watermark)
+    if cand_dt is None or mark_dt is None:
+        return False
+    return cand_dt <= mark_dt
+
+
+def _accumulate_step_usage_in_memory(step: dict[str, object], state: _ReaderState) -> None:
+    """Advance ``state.cumulative_*`` from one PLANNER_RESPONSE DONE without posting."""
+    per_call = _model_usage_from_step(step)
+    if not per_call:
+        return
+    for attr, key in (
+        ("cumulative_input_tokens", "cumulative_input_tokens"),
+        ("cumulative_output_tokens", "cumulative_output_tokens"),
+        ("cumulative_cache_read_input_tokens", "cumulative_cache_read_input_tokens"),
+    ):
+        val = per_call.get(key, 0)
+        if isinstance(val, int) and val > 0:
+            setattr(state, attr, getattr(state, attr) + val)
 
 
 def _summary_activity(summary: dict[str, object]) -> datetime | None:
@@ -1437,6 +1472,18 @@ async def supervise_reader(
             last_user_input_time=user_input_at,
         )
 
+    checkpoint = await asyncio.to_thread(
+        read_reader_checkpoint,
+        bridge_dir,
+        session_id=session_id,
+        cascade_id=cascade_id,
+    )
+    legacy_completed_at: str | None = None
+    if checkpoint is None:
+        completed = await asyncio.to_thread(read_completed_agy_turn, bridge_dir)
+        if completed is not None and completed[0] == cascade_id:
+            legacy_completed_at = completed[1]
+
     state = _ReaderState(
         seen=set(),
         interacted=set(),
@@ -1445,7 +1492,59 @@ async def supervise_reader(
         active_turn_cascade_id=cascade_id,
         turn_completion_recorder=_record_turn_completion,
         bridge_dir=bridge_dir,
+        replay_watermark_step_index=(
+            checkpoint.max_step_index if checkpoint is not None else None
+        ),
+        replay_watermark_user_input_time=(
+            checkpoint.last_user_input_time if checkpoint is not None else legacy_completed_at
+        ),
+        max_settled_step_index=checkpoint.max_step_index if checkpoint is not None else -1,
+        last_completed_user_input_time=(
+            checkpoint.last_user_input_time if checkpoint is not None else legacy_completed_at
+        ),
+        cumulative_input_tokens=checkpoint.cumulative_input_tokens if checkpoint is not None else 0,
+        cumulative_output_tokens=(
+            checkpoint.cumulative_output_tokens if checkpoint is not None else 0
+        ),
+        cumulative_cache_read_input_tokens=(
+            checkpoint.cumulative_cache_read_input_tokens if checkpoint is not None else 0
+        ),
     )
+
+    def _persist_checkpoint() -> None:
+        if state.max_settled_step_index < 0:
+            return
+        record_reader_checkpoint(
+            bridge_dir,
+            AntigravityReaderCheckpoint(
+                session_id=session_id,
+                cascade_id=cascade_id,
+                max_step_index=state.max_settled_step_index,
+                last_user_input_time=state.last_completed_user_input_time,
+                cumulative_input_tokens=state.cumulative_input_tokens,
+                cumulative_output_tokens=state.cumulative_output_tokens,
+                cumulative_cache_read_input_tokens=state.cumulative_cache_read_input_tokens,
+            ),
+        )
+        state.checkpoint_dirty = False
+
+    state.checkpoint_recorder = _persist_checkpoint
+    if checkpoint is not None:
+        _logger.info(
+            "agy RPC reader resuming from persisted checkpoint: session=%s cascade=%s "
+            "max_step=%d last_input=%s",
+            session_id,
+            cascade_id,
+            checkpoint.max_step_index,
+            checkpoint.last_user_input_time,
+        )
+    elif legacy_completed_at is not None:
+        _logger.info(
+            "agy RPC reader silently skipping historical turns through %s: session=%s cascade=%s",
+            legacy_completed_at,
+            session_id,
+            cascade_id,
+        )
 
     # Task T-G: the rotation detector records the new cascade id here and the
     # ``stop`` predicate the reader body consults flips to True so the body exits
@@ -1527,6 +1626,10 @@ async def supervise_reader(
         state.active_turn_input_at = None
         state.planner_seen_for_turn = False
         state.cancelled_tool_for_turn = False
+        if user_input_at is not None:
+            state.last_completed_user_input_time = user_input_at
+        if state.checkpoint_recorder is not None:
+            await asyncio.to_thread(state.checkpoint_recorder)
         _logger.info(
             "agy reader closing a turn agy reports finished but Omnigent still had "
             "open (step-based close was missed): session=%s cascade=%s",
@@ -1628,6 +1731,10 @@ async def supervise_reader(
         with contextlib.suppress(asyncio.CancelledError):
             await body_task
         # Sub-agent mirrors are drained too: a teardown mid-flight must not leave
+        # Persist the latest settled step watermark so the next pod resume skips replay.
+        if (not state.turn_active or state.in_legacy_replay) and state.checkpoint_dirty:
+            if state.checkpoint_recorder is not None:
+                await asyncio.to_thread(state.checkpoint_recorder)
         # them polling a cascade whose agy is going away.
         await _drain_reader_tasks(state)
 
@@ -1749,6 +1856,13 @@ class _ReaderState:
     interaction_rescans: set[asyncio.Task[None]] = field(default_factory=set)
     subagent_mirrors: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     subagent_interactions: SubagentInteractions | None = None
+    replay_watermark_step_index: int | None = None
+    replay_watermark_user_input_time: str | None = None
+    in_legacy_replay: bool = False
+    max_settled_step_index: int = -1
+    last_completed_user_input_time: str | None = None
+    checkpoint_dirty: bool = False
+    checkpoint_recorder: Callable[[], None] | None = None
 
 
 async def _drain_reader_tasks(state: _ReaderState) -> None:
@@ -1852,6 +1966,8 @@ async def _poll_loop(
                 state=state,
                 on_pending_interaction=on_pending_interaction,
             )
+        if state.checkpoint_dirty and not state.turn_active and state.checkpoint_recorder is not None:
+            await asyncio.to_thread(state.checkpoint_recorder)
 
         await _sleep(poll_interval_s)
 
@@ -1927,6 +2043,12 @@ async def _stream_loop(
                     state=state,
                     on_pending_interaction=on_pending_interaction,
                 )
+            if (
+                state.checkpoint_dirty
+                and not state.turn_active
+                and state.checkpoint_recorder is not None
+            ):
+                await asyncio.to_thread(state.checkpoint_recorder)
         # Backoff before re-opening the stream so an immediate clean trailer
         # (no frames) cannot busy-spin re-POSTing at zero delay. Skipped when
         # asked to stop so a shutdown is not delayed by the settle backoff.
@@ -2015,8 +2137,57 @@ async def _process_committed_step(
     """
     key = _step_key(step)
     if key not in state.seen:
+        step_idx = _step_index(step)
+        is_user_step = _is_user_turn_step(step)
+        settled = _is_settled(step)
+        # Fast-path skip for steps already mirrored in a prior pod/reader run
+        # (persisted checkpoint): zero HTTP POSTs, zero Working/Idle blinking,
+        # and zero duplicate usage attribution.
+        if state.replay_watermark_step_index is not None:
+            effective_idx = (
+                step_idx
+                if step_idx is not None
+                else (0 if not is_user_step and _trajectory_id(step) is not None else None)
+            )
+            if is_user_step:
+                if _timestamp_at_or_before(
+                    _user_input_step_created_at(step), state.replay_watermark_user_input_time
+                ):
+                    state.seen.add(key)
+                    return
+            elif (
+                settled
+                and effective_idx is not None
+                and effective_idx <= state.replay_watermark_step_index
+            ):
+                state.seen.add(key)
+                return
+        elif state.replay_watermark_user_input_time is not None:
+            # Legacy fallback for pods that have ``turn_completion.json`` from an
+            # older image but no ``reader_checkpoint.json`` yet: walk historical
+            # settled steps silently in memory, rebuild the cumulative token totals,
+            # and persist the checkpoint without re-posting status/usage events.
+            if is_user_step:
+                if _timestamp_at_or_before(
+                    _user_input_step_created_at(step), state.replay_watermark_user_input_time
+                ):
+                    state.in_legacy_replay = True
+                    state.seen.add(key)
+                    return
+                if state.in_legacy_replay:
+                    state.in_legacy_replay = False
+                    if state.checkpoint_dirty and state.checkpoint_recorder is not None:
+                        await asyncio.to_thread(state.checkpoint_recorder)
+            elif state.in_legacy_replay and settled:
+                state.seen.add(key)
+                if step_idx is not None and step_idx > state.max_settled_step_index:
+                    state.max_settled_step_index = step_idx
+                    state.checkpoint_dirty = True
+                _accumulate_step_usage_in_memory(step, state)
+                return
+
         was_turn_active = state.turn_active
-        if _is_user_turn_step(step):
+        if is_user_step:
             # Every user input starts its own planner and interrupt state, steers included.
             state.planner_seen_for_turn = False
             state.cancelled_tool_for_turn = False
@@ -2027,8 +2198,11 @@ async def _process_committed_step(
             elif input_at is not None:
                 # A steer into the open turn: the turn now finishes its latest input.
                 state.active_turn_input_at = input_at
-        if _is_settled(step):
+        if settled:
             state.seen.add(key)
+            if step_idx is not None and step_idx > state.max_settled_step_index:
+                state.max_settled_step_index = step_idx
+                state.checkpoint_dirty = True
         # Close any live block for this step BEFORE its committed item. Done
         # here rather than in the stream handler because the poll loop commits
         # through this same function: closing in only one path leaves every
@@ -2089,6 +2263,7 @@ async def _process_committed_step(
                 and not interrupted
                 and state.turn_completion_recorder is not None
             ):
+                state.last_completed_user_input_time = user_input_at
                 await asyncio.to_thread(
                     state.turn_completion_recorder, completion_cascade_id, user_input_at
                 )
@@ -2096,6 +2271,7 @@ async def _process_committed_step(
             state.active_turn_input_at = None
             state.planner_seen_for_turn = False
             state.cancelled_tool_for_turn = False
+            state.checkpoint_dirty = True
         # Telemetry: model-change detection on USER_INPUT (design §10.4).
         await _maybe_emit_model_change(
             step,
@@ -2110,6 +2286,8 @@ async def _process_committed_step(
             session_id=session_id,
             state=state,
         )
+        if was_turn_active and not state.turn_active and state.checkpoint_recorder is not None:
+            await asyncio.to_thread(state.checkpoint_recorder)
     _maybe_handle_interaction(
         step,
         key=key,
