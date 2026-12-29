@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   appendReplyDraft,
   authoredReplyText,
+  insertReplyQuote,
   readComposerDraft,
   removeReplyQuote,
   restoreReplyDraft,
@@ -160,5 +161,41 @@ describe("reply drafts", () => {
     expect(authoredReplyText({ quotes: [{ id: "q", before: "", text: "Quoted" }], text: "" })).toBe(
       "\n",
     );
+  });
+
+  it("inserts a quote at the caret inside the tail or between existing quotes", () => {
+    const midTail = insertReplyQuote({ quotes: [], text: "Hello world" }, "Picked", {
+      textId: null,
+      start: 5,
+      end: 5,
+    });
+    expect(midTail.nextTextId).toBeNull();
+    expect(midTail.caret).toBe(0);
+    expect(midTail.draft.quotes.map((q) => ({ before: q.before, text: q.text }))).toEqual([
+      { before: "Hello", text: "Picked" },
+    ]);
+    expect(midTail.draft.text).toBe(" world");
+
+    const betweenLines = insertReplyQuote({ quotes: [], text: "Line 1\nLine 2" }, "Middle", {
+      textId: null,
+      start: 6,
+      end: 6,
+    });
+    expect(betweenLines.draft.quotes[0]?.before).toBe("Line 1");
+    expect(betweenLines.draft.text).toBe("Line 2");
+
+    const existingId = midTail.draft.quotes[0]!.id;
+    const beforeFirst = insertReplyQuote(midTail.draft, "Earlier", {
+      textId: existingId,
+      start: 2,
+      end: 2,
+    });
+    expect(beforeFirst.nextTextId).toBe(existingId);
+    expect(beforeFirst.caret).toBe(0);
+    expect(beforeFirst.draft.quotes.map((q) => ({ before: q.before, text: q.text }))).toEqual([
+      { before: "He", text: "Earlier" },
+      { before: "llo", text: "Picked" },
+    ]);
+    expect(beforeFirst.draft.text).toBe(" world");
   });
 });

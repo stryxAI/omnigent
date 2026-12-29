@@ -1,16 +1,19 @@
-import { useCallback, useMemo, useState, type SetStateAction } from "react";
+import { useCallback, useMemo, useRef, useState, type SetStateAction } from "react";
 import {
   appendReplyQuote,
+  insertReplyQuote,
   restoreReplyDraft,
   removeReplyQuote,
   serializeReplyDraft,
   snapshotReplyDraft,
   withReplyText,
   type ReplyDraft,
+  type ReplyQuoteTarget,
   type StoredReplyDraft,
 } from "@/lib/replyDraft";
 import {
   appendQuoteToDocument,
+  insertQuoteInDocument,
   removeQuoteFromDocument,
   replaceQuoteTail,
   unweaveReplyDraft,
@@ -27,6 +30,8 @@ const EMPTY_DRAFT: ReplyDraft = { quotes: [], text: "" };
 export function useReplyDraft(initialSingleDocument = false) {
   // A string is single-document mode's document; a draft is the textarea's.
   const [state, setState] = useState<ReplyDraft | string>(initialSingleDocument ? "" : EMPTY_DRAFT);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [focusedId, focusText] = useState<string | null>(null);
   const draft = useMemo(
     () => (typeof state === "string" ? unweaveReplyDraft(state) : state),
@@ -73,14 +78,29 @@ export function useReplyDraft(initialSingleDocument = false) {
     setState((current) => (typeof current === "string" ? weaveReplyDraft(restored) : restored));
     focusText(null);
   }, []);
-  const appendQuote = useCallback((text: string) => {
-    setState((current) =>
-      typeof current === "string"
-        ? appendQuoteToDocument(current, text)
-        : appendReplyQuote(current, text),
-    );
-    focusText(null);
-  }, []);
+  const appendQuote = useCallback(
+    (text: string, target?: ReplyQuoteTarget): { nextTextId: string | null; caret: number } => {
+      const current = stateRef.current;
+      if (typeof current === "string") {
+        const inserted = target
+          ? insertQuoteInDocument(current, text, target.start, target.end)
+          : (() => {
+              const next = appendQuoteToDocument(current, text);
+              return { document: next, caret: next.length };
+            })();
+        stateRef.current = inserted.document;
+        setState(inserted.document);
+        focusText(null);
+        return { nextTextId: null, caret: inserted.caret };
+      }
+      const inserted = insertReplyQuote(current, text, target);
+      stateRef.current = inserted.draft;
+      setState(inserted.draft);
+      focusText(inserted.nextTextId);
+      return { nextTextId: inserted.nextTextId, caret: inserted.caret };
+    },
+    [],
+  );
   const removeQuote = useCallback((id: string) => {
     setState((current) =>
       typeof current === "string"

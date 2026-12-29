@@ -151,6 +151,7 @@ import { readOnlyReasonForSessionLabels } from "@/lib/sessionCapabilities";
 import {
   appendReplyDraft,
   appendReplyQuote,
+  insertReplyQuote,
   removeReplyQuote,
   restoreReplyDraft,
   serializeReplyDraft,
@@ -714,6 +715,7 @@ export function SideChatPane({
     }
   };
 
+  const quoteInsertRef = useRef<((text: string) => void) | null>(null);
   const composerBlock = (!fullSession || !readOnly) && (
     <div className={cn("shrink-0 px-3 pt-3", evenComposerPadding ? "pb-3" : "pb-5")}>
       {readOnly ? (
@@ -725,6 +727,7 @@ export function SideChatPane({
       ) : (
         <SideChatComposer
           paneRef={paneRef}
+          quoteInsertRef={quoteInsertRef}
           fullSession={fullSession}
           childId={childId}
           harness={sessionHarness}
@@ -887,10 +890,14 @@ export function SideChatPane({
           <SelectionPopup
             containerRef={transcriptRef}
             onReply={(text) => {
-              useChatStore.getState().updateSideChatComposer(composerKey, (current) => ({
-                ...current,
-                ...appendReplyQuote(current, text),
-              }));
+              if (quoteInsertRef.current) {
+                quoteInsertRef.current(text);
+              } else {
+                useChatStore.getState().updateSideChatComposer(composerKey, (current) => ({
+                  ...current,
+                  ...appendReplyQuote(current, text),
+                }));
+              }
             }}
           />
         )}
@@ -1079,6 +1086,7 @@ function SideChatCommandsPublisher({
  */
 function SideChatComposer({
   paneRef,
+  quoteInsertRef,
   fullSession,
   childId,
   harness,
@@ -1100,6 +1108,8 @@ function SideChatComposer({
 }: {
   /** The side chat around this composer: typing there after a click comes here. */
   paneRef: RefObject<HTMLElement | null>;
+  /** Allows the pane's SelectionPopup to insert a quote at the active caret. */
+  quoteInsertRef?: RefObject<((text: string) => void) | null>;
   fullSession: boolean;
   childId: string;
   harness: string | null | undefined;
@@ -1348,9 +1358,61 @@ function SideChatComposer({
     ...(quote === undefined ? [] : [{ id: "seed", before: "", text: quote }]),
     ...(composer?.quotes ?? []),
   ];
+  const quoteTextareaRefs = useRef(new Map<string, ComposerTextTarget>());
+  const hasUserCaretRef = useRef(false);
+  const pendingQuoteCaretRef = useRef<{ textId: string | null; offset: number } | null>(null);
+  // Register the caret-aware quote inserter for this pane's SelectionPopup.
+  useEffect(() => {
+    if (!quoteInsertRef) return;
+    quoteInsertRef.current = (selectedText: string) => {
+      if (!selectedText.trim()) return;
+      const activeInput = textareaRef.current ?? tailTextareaRef.current;
+      const useCaret =
+        activeInput !== null &&
+        (hasUserCaretRef.current ||
+          (activeInput.selectionStart ?? 0) > 0 ||
+          activeInput.value.length === 0);
+      const targetTextId = activeTextId === "seed" ? null : activeTextId;
+      let nextFocus: string | null = null;
+      let nextOffset = 0;
+      updateComposer(composerKey, (current) => {
+        const inserted = useCaret
+          ? insertReplyQuote(current, selectedText, {
+              textId: targetTextId,
+              start: activeInput.selectionStart ?? activeInput.value.length,
+              end: activeInput.selectionEnd ?? activeInput.selectionStart ?? activeInput.value.length,
+            })
+          : insertReplyQuote(current, selectedText);
+        nextFocus = inserted.nextTextId;
+        nextOffset = inserted.caret;
+        return { ...current, ...inserted.draft };
+      });
+      hasUserCaretRef.current = true;
+      setActiveTextId(nextFocus);
+      pendingQuoteCaretRef.current = { textId: nextFocus, offset: nextOffset };
+    };
+    return () => {
+      quoteInsertRef.current = null;
+    };
+  }, [quoteInsertRef, activeTextId, composerKey, updateComposer]);
+  useLayoutEffect(() => {
+    const pendingCaret = pendingQuoteCaretRef.current;
+    if (!pendingCaret) return;
+    pendingQuoteCaretRef.current = null;
+    const target =
+      pendingCaret.textId === null
+        ? tailTextareaRef.current
+        : (quoteTextareaRefs.current.get(pendingCaret.textId) ?? tailTextareaRef.current);
+    if (!target) return;
+    textareaRef.current = target;
+    const offset = Math.max(0, Math.min(pendingCaret.offset, target.value.length));
+    target.setSelectionRange(offset, offset);
+    target.focus({ preventScroll: true });
+  });
   useAutoGrowTextarea(tailTextareaRef, text, quotes.length ? Infinity : 10);
   const autoSend = pending ? undefined : draft;
   useEffect(() => {
+    if (pendingQuoteCaretRef.current) return;
     setActiveTextId(null);
     textareaRef.current = tailTextareaRef.current;
     if (quote !== undefined || composer?.quotes?.length) tailTextareaRef.current?.focus();
@@ -1859,6 +1921,9 @@ function SideChatComposer({
         activeInputId={activeTextId ?? COMPOSER_TAIL_INPUT_ID}
         onActiveInputChange={rebindActiveInput}
         hasContent={!pending && files.length > 0}
+        onPointerDownCapture={() => {
+          hasUserCaretRef.current = true;
+        }}
         data-side-chat="true"
         keyboard={{ submitWithModEnter: false, preventsKeyboardSubmit: false }}
         className={cn(
@@ -1882,7 +1947,10 @@ function SideChatComposer({
                 ),
               );
           },
-          onSelect: (event) => slashCompletion.onSelectionChange(event.currentTarget),
+          onSelect: (event) => {
+            if ((event.currentTarget.selectionStart ?? 0) > 0) hasUserCaretRef.current = true;
+            slashCompletion.onSelectionChange(event.currentTarget);
+          },
           onFocus: (event) => {
             setInputFocused(true);
             focusText(null, event.currentTarget);
@@ -1936,9 +2004,24 @@ function SideChatComposer({
                 keyboard={{ submitWithModEnter: false, preventsKeyboardSubmit: false }}
                 disabled={!ready}
                 inputFor={(replyQuote) => ({
-                  onChange: (event) => editText(replyQuote.id, event.currentTarget.value),
+                  ref: (el) => {
+                    if (el) quoteTextareaRefs.current.set(replyQuote.id, el);
+                    else quoteTextareaRefs.current.delete(replyQuote.id);
+                  },
+                  onChange: (event) => {
+                    hasUserCaretRef.current = true;
+                    editText(replyQuote.id, event.currentTarget.value);
+                  },
+                  onSelect: (event) => {
+                    if ((event.currentTarget.selectionStart ?? 0) > 0) {
+                      hasUserCaretRef.current = true;
+                    }
+                  },
                   onFocus: (event) => focusText(replyQuote.id, event.currentTarget),
-                  onKeyDown: handleKeyDown,
+                  onKeyDown: (event, intent) => {
+                    hasUserCaretRef.current = true;
+                    handleKeyDown(event, intent);
+                  },
                   onPaste,
                 })}
                 onRemove={(id) => {

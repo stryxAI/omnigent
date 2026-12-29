@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ReplyDraft } from "./replyDraft";
 import {
   appendQuoteToDocument,
+  insertQuoteInDocument,
   parseQuoteLine,
   quoteLine,
   quoteRemovalRange,
@@ -140,5 +141,28 @@ describe("document edits", () => {
 
   it("copies quotes as markdown", () => {
     expect(quotesAsMarkdown(doc("X", b, "Y"))).toBe(doc("X", "> Beta", "> more", "Y"));
+  });
+
+  it("inserts a quote at the caret in single-document mode and returns caret below the card", () => {
+    const mid = insertQuoteInDocument("Hello world", "Picked", 5, 5);
+    const parsedMid = unweaveReplyDraft(mid.document);
+    expect(parsedMid.quotes.map((q) => ({ before: q.before, text: q.text }))).toEqual([
+      { before: "Hello", text: "Picked" },
+    ]);
+    expect(parsedMid.text).toBe(" world");
+    expect(mid.document.slice(mid.caret)).toBe(" world");
+
+    const atStart = insertQuoteInDocument("After", "Top", 0, 0);
+    const parsedStart = unweaveReplyDraft(atStart.document);
+    expect(parsedStart.quotes[0]?.before).toBe("");
+    expect(parsedStart.quotes[0]?.text).toBe("Top");
+    expect(parsedStart.text).toBe("After");
+    expect(atStart.document.slice(atStart.caret)).toBe("After");
+
+    const betweenLines = insertQuoteInDocument("First\nSecond", "Mid", 5, 5);
+    const parsedLines = unweaveReplyDraft(betweenLines.document);
+    expect(parsedLines.quotes[0]?.before).toBe("First");
+    expect(parsedLines.text).toBe("Second");
+    expect(betweenLines.document.slice(betweenLines.caret)).toBe("Second");
   });
 });

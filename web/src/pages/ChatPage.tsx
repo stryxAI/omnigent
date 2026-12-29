@@ -2846,6 +2846,8 @@ function ComposerImpl(
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<ComposerTextTarget | null>(null);
   const tailTextareaRef = useRef<ComposerTextTarget | null>(null);
+  const quoteTextareaRefs = useRef(new Map<string, ComposerTextTarget>());
+  const hasUserCaretRef = useRef(false);
   // Held as state too, so an engine switch that replaces the tail node re-binds its mirror.
   const [tailTextareaNode, setTailTextareaNode] = useState<ComposerTextTarget | null>(null);
   const bindTailTextarea = useCallback((element: ComposerTextTarget | null) => {
@@ -3359,6 +3361,7 @@ function ComposerImpl(
     replaceText(restored?.text ?? "", restored?.replyDraft);
     restoreTaggedMentionsRef.current(restored?.mentions);
     textareaRef.current = tailTextareaRef.current;
+    hasUserCaretRef.current = false;
     attachmentsRef.current.restoreFiles(restored?.files ?? []);
     dirtyRef.current = false;
     // Publish which conversation the composer's text now belongs to. The
@@ -4639,7 +4642,7 @@ function ComposerImpl(
     focusComposer: () => textareaRef.current?.focus(),
   });
 
-  const replyQuoteInsertedRef = useRef(false);
+  const pendingQuoteCaretRef = useRef<{ textId: string | null; offset: number } | null>(null);
   // A quote a space queued while this composer couldn't take one (its draft still
   // restoring, a Quick Answer open, the host unreachable) is tried again once it can.
   const canTakeQuoteNow = settledConversationId === conversationId && !inputDisabled;
@@ -4663,10 +4666,25 @@ function ComposerImpl(
     },
     appendReplyQuote(text) {
       if (inputDisabled || !text.trim()) return false;
-      appendQuote(text);
-      textareaRef.current = tailTextareaRef.current;
+      const activeInput = textareaRef.current ?? tailTextareaRef.current;
+      const useCaret =
+        activeInput !== null &&
+        (hasUserCaretRef.current ||
+          (activeInput.selectionStart ?? 0) > 0 ||
+          activeInput.value.length === 0);
+      const inserted = useCaret
+        ? appendQuote(text, {
+            textId: replyDocument !== null ? null : activeTextId,
+            start: activeInput.selectionStart ?? activeInput.value.length,
+            end: activeInput.selectionEnd ?? activeInput.selectionStart ?? activeInput.value.length,
+          })
+        : appendQuote(text);
+      hasUserCaretRef.current = true;
       dirtyRef.current = true;
-      replyQuoteInsertedRef.current = true;
+      pendingQuoteCaretRef.current = {
+        textId: inserted.nextTextId,
+        offset: inserted.caret,
+      };
       setCommandError(null);
       dismissMention();
       resetCursor();
@@ -4699,16 +4717,24 @@ function ComposerImpl(
 
   // Apply the caret after the updated draft has rendered and auto-grown.
   useLayoutEffect(() => {
-    if (!replyQuoteInsertedRef.current) return;
-    replyQuoteInsertedRef.current = false;
-    const textarea = tailTextareaRef.current;
-    if (!textarea) return;
+    const pendingCaret = pendingQuoteCaretRef.current;
+    if (!pendingCaret) return;
+    pendingQuoteCaretRef.current = null;
+    const target =
+      pendingCaret.textId === null
+        ? tailTextareaRef.current
+        : (quoteTextareaRefs.current.get(pendingCaret.textId) ?? tailTextareaRef.current);
+    if (!target) return;
+    textareaRef.current = target;
+    const offset = Math.max(0, Math.min(pendingCaret.offset, target.value.length));
     // Under the new card, set before focus, or the editor would take focus at its start.
-    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-    if (!isMobileRef.current) textarea.focus({ preventScroll: true });
-    if (!isComposerTextarea(textarea)) textarea.revealCaret();
-    const inputArea = composerTargetElement(textarea).closest("[data-composer-input-area]");
-    if (inputArea) inputArea.scrollTop = inputArea.scrollHeight;
+    target.setSelectionRange(offset, offset);
+    if (!isMobileRef.current) target.focus({ preventScroll: true });
+    if (!isComposerTextarea(target)) target.revealCaret();
+    if (pendingCaret.textId === null && offset === target.value.length) {
+      const inputArea = composerTargetElement(target).closest("[data-composer-input-area]");
+      if (inputArea) inputArea.scrollTop = inputArea.scrollHeight;
+    }
     onGrowthRef.current?.();
   });
 
@@ -4734,6 +4760,7 @@ function ComposerImpl(
     }
     replaceText("");
     textareaRef.current = tailTextareaRef.current;
+    hasUserCaretRef.current = false;
   };
 
   // A side chat ignores a focus request while another text field has focus, so
@@ -5178,6 +5205,7 @@ function ComposerImpl(
       shouldInterruptAndSendFromKeyboard,
     }: ComposerKeyIntent,
   ) => {
+    hasUserCaretRef.current = true;
     // Ctrl+B backgrounds Claude Code's running task, as it does in the terminal view.
     if (runInBackgroundAvailable && composerSessionId !== null && isRunInBackgroundKey(e)) {
       e.preventDefault();
@@ -5313,6 +5341,7 @@ function ComposerImpl(
 
   const handleTextChange = (id: string | null, e: ComposerInputEvent) => {
     const input = e.currentTarget;
+    hasUserCaretRef.current = true;
     noteMentionTextChange(e);
     slashCompletion.onSelectionChange(input);
     modelStage.onSelectionChange(input);
@@ -5613,6 +5642,9 @@ function ComposerImpl(
           openQuestion !== null && COMPOSER_ACCENT_RING_CLASS,
           suggested && COMPOSER_SUGGESTION_TEXT_CLASS,
         )}
+        onPointerDownCapture={() => {
+          hasUserCaretRef.current = true;
+        }}
         data-suggestions-open={
           slashCompletion.open || mentionOpen || modelStage.open ? "true" : undefined
         }
@@ -5633,6 +5665,7 @@ function ComposerImpl(
           mentionTokens: draft.quotes.length === 0 || replyDocument !== null ? mentionTokens : [],
           onChange: (e) => handleTextChange(null, e),
           onSelect: (e) => {
+            if ((e.currentTarget.selectionStart ?? 0) > 0) hasUserCaretRef.current = true;
             slashCompletion.onSelectionChange(e.currentTarget);
             modelStage.onSelectionChange(e.currentTarget);
           },
@@ -5710,7 +5743,14 @@ function ComposerImpl(
                   dismissMention();
                 }}
                 inputFor={(quote) => ({
+                  ref: (el) => {
+                    if (el) quoteTextareaRefs.current.set(quote.id, el);
+                    else quoteTextareaRefs.current.delete(quote.id);
+                  },
                   onChange: (e) => handleTextChange(quote.id, e),
+                  onSelect: (e) => {
+                    if ((e.currentTarget.selectionStart ?? 0) > 0) hasUserCaretRef.current = true;
+                  },
                   onFocus: (e) => handleTextFocus(quote.id, e.currentTarget),
                   onBlur: dismissMention,
                   onKeyDown: handleKeyDown,

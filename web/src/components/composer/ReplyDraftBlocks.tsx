@@ -1,4 +1,4 @@
-import { useRef, type ComponentProps } from "react";
+import { useCallback, useRef, type ComponentProps } from "react";
 import { XIcon } from "lucide-react";
 import { useAutoGrowTextarea } from "@/hooks/useAutoGrowTextarea";
 import type { ReplyQuote } from "@/lib/replyDraft";
@@ -15,13 +15,22 @@ type TextInputProps = ComponentProps<typeof ComposerEngineInput>;
 function ReplyTextInput({ input, keyboard, onGrowth }: TextInputProps & { onGrowth?: () => void }) {
   // The textarea grows by measuring itself; the CodeMirror engine grows on its own.
   const ref = useRef<ComposerTextTarget | null>(null);
+  const forwardedRef = input.ref;
+  const setRef = useCallback(
+    (node: ComposerTextTarget | null) => {
+      ref.current = node;
+      if (typeof forwardedRef === "function") forwardedRef(node);
+      else if (forwardedRef && "current" in forwardedRef) forwardedRef.current = node;
+    },
+    [forwardedRef],
+  );
   useAutoGrowTextarea(ref, String(input.value ?? ""), Infinity, onGrowth);
   return (
     <ComposerEngineInput
       keyboard={keyboard}
       input={{
         ...input,
-        ref,
+        ref: setRef,
         heightMode: "unbounded",
         // One text line on every size, so the text between two quote cards adds no tall gap.
         className: "min-h-[20.8px] md:min-h-[20.8px] max-h-none overflow-y-hidden",

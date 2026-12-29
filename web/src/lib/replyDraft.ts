@@ -89,6 +89,25 @@ export function restoreReplyDraft(text: string, replyDraft?: StoredReplyDraft): 
     : { quotes: [], text };
 }
 
+export interface ReplyQuoteTarget {
+  /** Quote id whose `before` text holds the caret, or `null` for the tail text. */
+  textId: string | null;
+  start: number;
+  end: number;
+}
+
+function splitAtQuoteCaret(source: string, start: number, end: number): [string, string] {
+  const from = Math.max(0, Math.min(start, source.length));
+  const to = Math.max(from, Math.min(end, source.length));
+  let before = source.slice(0, from);
+  let after = source.slice(to);
+  // Drop a single line break right at the split boundary so inserting a quote card
+  // between two lines does not leave an empty line above or below the card.
+  if (before.endsWith("\n")) before = before.slice(0, -1);
+  if (after.startsWith("\n")) after = after.slice(1);
+  return [before, after];
+}
+
 export function appendReplyQuote(
   draft: { quotes?: ReplyQuote[]; text: string },
   text: string,
@@ -99,6 +118,52 @@ export function appendReplyQuote(
       { id: nanoid(), before: draft.text, text: text.replace(/\r\n?/g, "\n") },
     ],
     text: "",
+  };
+}
+
+/**
+ * Insert a quote at `target` (splitting the focused text block at its caret/selection),
+ * or append at the end of the draft when no target is supplied.
+ */
+export function insertReplyQuote(
+  draft: { quotes?: ReplyQuote[]; text: string },
+  text: string,
+  target?: ReplyQuoteTarget,
+): { draft: ReplyDraft; nextTextId: string | null; caret: number } {
+  if (!target) {
+    return { draft: appendReplyQuote(draft, text), nextTextId: null, caret: 0 };
+  }
+  const quotes = draft.quotes ?? [];
+  const normalized = text.replace(/\r\n?/g, "\n");
+  if (target.textId === null) {
+    const [before, after] = splitAtQuoteCaret(draft.text, target.start, target.end);
+    return {
+      draft: {
+        quotes: [...quotes, { id: nanoid(), before, text: normalized }],
+        text: after,
+      },
+      nextTextId: null,
+      caret: 0,
+    };
+  }
+  const index = quotes.findIndex((quote) => quote.id === target.textId);
+  if (index < 0) {
+    return { draft: appendReplyQuote(draft, text), nextTextId: null, caret: 0 };
+  }
+  const existing = quotes[index]!;
+  const [before, after] = splitAtQuoteCaret(existing.before, target.start, target.end);
+  return {
+    draft: {
+      quotes: [
+        ...quotes.slice(0, index),
+        { id: nanoid(), before, text: normalized },
+        { ...existing, before: after },
+        ...quotes.slice(index + 1),
+      ],
+      text: draft.text,
+    },
+    nextTextId: existing.id,
+    caret: 0,
   };
 }
 

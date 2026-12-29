@@ -133,6 +133,41 @@ export function appendQuoteToDocument(document: string, text: string): string {
   return document === "" ? `${line}\n` : `${document}\n${line}\n`;
 }
 
+/** Snap an offset off a quote token line so an inserted card never splits a token. */
+function snapOffsetOffQuoteLine(document: string, offset: number): number {
+  const clamped = Math.max(0, Math.min(offset, document.length));
+  const lineStart = document.lastIndexOf("\n", Math.max(0, clamped - 1)) + 1;
+  const nextBreak = document.indexOf("\n", clamped);
+  const lineEnd = nextBreak < 0 ? document.length : nextBreak;
+  if (parseQuoteLine(document.slice(lineStart, lineEnd)) === null) return clamped;
+  return nextBreak < 0 ? document.length : nextBreak + 1;
+}
+
+/**
+ * Insert a quote line at `[from, to]` in single-document mode (or append when `from` is omitted),
+ * returning the updated document and the caret offset right below the newly inserted card.
+ */
+export function insertQuoteInDocument(
+  document: string,
+  text: string,
+  from?: number,
+  to?: number,
+): { document: string; caret: number } {
+  if (from === undefined) {
+    const next = appendQuoteToDocument(document, text);
+    return { document: next, caret: next.length };
+  }
+  const line = quoteLine(nanoid(), text.replace(/\r\n?/g, "\n"));
+  const start = snapOffsetOffQuoteLine(document, from);
+  const end = Math.max(start, snapOffsetOffQuoteLine(document, to ?? from));
+  let before = document.slice(0, start);
+  let after = document.slice(end);
+  if (before.endsWith("\n")) before = before.slice(0, -1);
+  if (after.startsWith("\n")) after = after.slice(1);
+  const inserted = before === "" ? `${line}\n` : `${before}\n${line}\n`;
+  return { document: `${inserted}${after}`, caret: inserted.length };
+}
+
 /**
  * What removing quote `id` takes: its line, and a blank line beside it that only separates it
  * from another card or the document's edge. The text around it stays as shown.
