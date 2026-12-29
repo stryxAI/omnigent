@@ -5812,3 +5812,88 @@ def test_framed_composer_with_a_real_draft_keeps_its_text() -> None:
     region = _mod._agy_input_region(f"{sep}\n> hello there\n{sep}\n? for shortcuts")
 
     assert _mod._agy_draft_candidate_lines(region) == ["hello there"]
+
+
+def test_submit_dismisses_at_mention_autocomplete_popup_after_paste(
+    tmp_path: Path, agy_pane: _FakeAgyPane, _fast_tmux_timeouts: None
+) -> None:
+    """An ``@`` token in pasted text opens agy's file picker; one Escape closes it before Enter."""
+    bridge_dir = tmp_path / "bridge"
+    write_tmux_target(bridge_dir, socket_path=Path(_AGY_SOCKET), tmux_target="main")
+    sep = "─" * 60
+    popup_pane = (
+        f"{sep}\n"
+        "> feedback\n"
+        "  mathieu @stryx.ai\n"
+        f"{sep}\n"
+        "> Type to search workspace files...  File  Keep typing to filter files or directories\n"
+        "  ↑/↓ Navigate · enter Select · tab Complete\n"
+        "                                              Gemini 4 Neon · high\n"
+    )
+    clean_draft_pane = (
+        f"{sep}\n"
+        "> feedback\n"
+        "  mathieu @stryx.ai\n"
+        f"{sep}\n"
+        "  ? for shortcuts                             Gemini 4 Neon · high\n"
+    )
+    agy_pane.reactions = {
+        "paste-buffer": popup_pane,
+        "Escape": clean_draft_pane,
+        "Enter": _AGY_RUNNING_PANE,
+    }
+
+    inject_user_message_via_tui(
+        bridge_dir, content="feedback\nmathieu @stryx.ai", timeout_s=0.5
+    )
+
+    escape_calls = [cmd for cmd in agy_pane.typed if cmd[-1] == "Escape"]
+    enter_calls = [cmd for cmd in agy_pane.typed if cmd[-1] == "Enter"]
+    assert len(escape_calls) == 1
+    assert len(enter_calls) == 1
+    assert agy_pane.typed.index(escape_calls[0]) < agy_pane.typed.index(enter_calls[0])
+
+
+def test_submit_sends_at_most_one_escape_when_autocomplete_popup_stays_open(
+    tmp_path: Path, agy_pane: _FakeAgyPane, _fast_tmux_timeouts: None
+) -> None:
+    """If Escape does not close the popup, delivery fails cleanly without looping Escapes."""
+    bridge_dir = tmp_path / "bridge"
+    write_tmux_target(bridge_dir, socket_path=Path(_AGY_SOCKET), tmux_target="main")
+    sep = "─" * 60
+    popup_pane = (
+        f"{sep}\n"
+        "> feedback\n"
+        "  mathieu @stryx.ai\n"
+        f"{sep}\n"
+        "> Type to search workspace files...  File  Keep typing to filter files or directories\n"
+        "  ↑/↓ Navigate · enter Select · tab Complete\n"
+        "                                              Gemini 4 Neon · high\n"
+    )
+    agy_pane.reactions = {
+        "paste-buffer": popup_pane,
+        "Escape": popup_pane,
+    }
+
+    with pytest.raises(RuntimeError, match="input box is not showing after the paste"):
+        inject_user_message_via_tui(
+            bridge_dir, content="feedback\nmathieu @stryx.ai", timeout_s=0.5
+        )
+
+    assert len([cmd for cmd in agy_pane.typed if cmd[-1] == "Escape"]) == 1
+    assert not any(cmd[-1] == "Enter" for cmd in agy_pane.typed)
+
+
+def test_autocomplete_detector_rejects_approval_and_trust_menus() -> None:
+    """Approval choices and trust prompts must never be mistaken for an autocomplete popup."""
+    assert not _mod._agy_autocomplete_popup_on_screen(_AGY_TOOL_APPROVAL_PANE)
+    assert not _mod._agy_autocomplete_popup_on_screen(_AGY_TRUST_MENU_PANE)
+    assert not _mod._agy_autocomplete_popup_on_screen(_AGY_IDLE_COMPOSER_PANE)
+    sep = "─" * 60
+    numbered_menu = (
+        f"{sep}\n> hello\n{sep}\n"
+        "> 1. Run command\n"
+        "  2. Cancel\n"
+        "  ↑/↓ Navigate · enter Select · tab Complete\n"
+    )
+    assert not _mod._agy_autocomplete_popup_on_screen(numbered_menu, pasted="hello")

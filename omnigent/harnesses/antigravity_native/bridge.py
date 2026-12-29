@@ -2260,6 +2260,14 @@ _AGY_TRUST_PROMPT_MARKER = "Do you trust the contents of this project?"
 # agy's key hints under a menu, and a menu's numbered cursor row such as ``> 1. Yes``.
 _AGY_MENU_KEY_HINTS = ("↑/↓ Navigate", "enter Confirm")
 _AGY_MENU_CURSOR_RE = re.compile(r"^>\s*\d+\.\s")
+# agy's composer autocomplete popup (e.g. ``@`` file search or ``/`` command completion)
+# drawn under the composer after a paste. Unlike approval/trust menus, pressing Escape
+# closes only the popup without touching the draft or interrupting a running turn.
+_AGY_AUTOCOMPLETE_POPUP_MARKERS = (
+    "tab Complete",
+    "Type to search workspace files",
+    "Keep typing to filter files or directories",
+)
 # Text under the question on the live menu: its "Yes" choice and agy's menu key hints.
 _AGY_TRUST_MENU_CHOICE_MARKERS = ("Yes, I trust this folder", *_AGY_MENU_KEY_HINTS)
 # Bottom rows that hold the live menu, with room for a description under the question.
@@ -2572,6 +2580,10 @@ _NO_INPUT_BOX_AFTER_SUBMIT = (
 class _AgyInputBoxHiddenError(RuntimeError):
     """agy's pane was read, but showed a menu or another screen instead of its input box."""
 
+    def __init__(self, message: str, *, pane: str = "") -> None:
+        super().__init__(message)
+        self.pane = pane
+
 
 def _pane_before_typing(
     bridge_dir: Path,
@@ -2619,7 +2631,8 @@ def _pane_before_typing(
                 return _pane_after_redraw(bridge_dir, socket_path, tmux_target, pasted=pasted)
             no_input_box = _NO_INPUT_BOX_STALE_SCREEN
         raise _AgyInputBoxHiddenError(
-            f"{no_input_box}; pane_tail:\n{_format_pane_debug_tail(pane)}"
+            f"{no_input_box}; pane_tail:\n{_format_pane_debug_tail(pane)}",
+            pane=pane,
         )
     return pane
 
@@ -2736,6 +2749,7 @@ def _pane_after_paste(
     extra_needles: tuple[str, ...] = (),
     pasted: str = "",
     stop: threading.Event | None = None,
+    fence_budget: AgyFenceWaitBudget | None = None,
 ) -> str:
     """
     Read agy's pane before the first submit key, re-reading a screen without its input box.
@@ -2747,6 +2761,11 @@ def _pane_after_paste(
     the first. With no hidden frame, the first read is returned as is. Every read keeps
     :func:`_pane_before_typing`'s trust-menu, menu and unreadable-pane checks.
 
+    If the pasted text itself opened agy's composer autocomplete popup (e.g. ``@foo``
+    opening the workspace file picker under the input box), one ``Escape`` is sent to
+    dismiss only that popup while the pasted draft is confirmed in the box, then the box
+    is re-checked before submitting.
+
     :param bridge_dir: Native Antigravity bridge directory.
     :param socket_path: tmux server socket path.
     :param tmux_target: tmux pane target.
@@ -2756,6 +2775,7 @@ def _pane_after_paste(
     :param extra_needles: See :func:`_draft_in_input_region`.
     :param pasted: First line of the message Omnigent pasted, see :func:`_agy_prompt_row_at`.
     :param stop: Set when the turn is interrupted; checked between reads.
+    :param fence_budget: Shared allowance for time spent waiting on delivery fences.
     :returns: A pane that shows agy's input box with no menu in or under it. After a hidden
         frame it shows the draft too, unless the draft was still missing at the deadline.
     :raises AgyDeliveryStoppedError: When *stop* is set between reads.
@@ -2765,6 +2785,7 @@ def _pane_after_paste(
     deadline: float | None = None  # set at the first hidden frame
     rereads = 0
     confirming = False  # the last read, after a hidden frame, showed the box with the draft
+    escaped_autocomplete = False
     while True:
         try:
             pane = _pane_before_typing(
@@ -2776,7 +2797,33 @@ def _pane_after_paste(
                 pasted=pasted,
             )
             _raise_if_stopped(stop)
-        except _AgyInputBoxHiddenError:
+        except _AgyInputBoxHiddenError as exc:
+            if (
+                not escaped_autocomplete
+                and exc.pane
+                and _agy_autocomplete_popup_on_screen(exc.pane, pasted=pasted)
+                and _draft_in_input_region(
+                    exc.pane, needle, baseline_region, extra_needles=extra_needles
+                )
+            ):
+                escaped_autocomplete = True
+                _fenced_type_into_agy(
+                    bridge_dir,
+                    socket_path,
+                    "send-keys",
+                    "-t",
+                    tmux_target,
+                    "Escape",
+                    stop=stop,
+                    fence_budget=fence_budget,
+                )
+                if deadline is None:
+                    deadline = time.monotonic() + _DRAFT_RECHECK_TIMEOUT_S
+                confirming = False
+                _raise_if_stopped(stop)
+                time.sleep(_TMUX_POLL_INTERVAL_S)
+                rereads += 1
+                continue
             if not draft_seen:
                 raise
             if deadline is None:
@@ -3254,6 +3301,37 @@ def _agy_menu_on_screen(
     )
 
 
+def _agy_autocomplete_popup_on_screen(pane: str, *, pasted: str = "") -> bool:
+    """Return whether agy shows a composer autocomplete popup (e.g. ``@`` file picker) under the box.
+
+    Strict guard so Escape is never sent to a trust prompt, a tool approval menu, or a
+    bare composer: requires no trust/approval menu, no numbered cursor row below the box,
+    and an explicit autocomplete marker such as ``tab Complete``.
+    """
+    if _agy_trust_prompt_shown(pane):
+        return False
+    lines = pane.splitlines()
+    box = _agy_prompt_box_bounds(lines)
+    bottom = lines[box[0] + 1 :] if box else lines[-_AGY_MENU_ROWS:]
+    choices = [
+        row
+        for row in (line.strip() for line in bottom)
+        if _AGY_APPROVAL_CHOICE_RE.match(row) and not _agy_shows_pasted_line(row, pasted)
+    ]
+    if len(choices) >= 2 and any(choice.startswith(">") for choice in choices):
+        return False
+    if box is not None:
+        below = lines[box[1] + 1 :]
+    else:
+        prompt_rows = _agy_unframed_prompt_rows(lines, pasted=pasted)
+        if not prompt_rows:
+            return False
+        below = lines[prompt_rows[-1] :]
+    if any(_AGY_MENU_CURSOR_RE.match(row.strip()) for row in below):
+        return False
+    return any(marker in row for row in below for marker in _AGY_AUTOCOMPLETE_POPUP_MARKERS)
+
+
 def _agy_input_box_showing(pane: str, *, pasted: str = "") -> bool:
     """Return whether agy's input box is on screen to type into, with no menu in or under it.
 
@@ -3669,6 +3747,7 @@ def _submit_and_verify(
             extra_needles=extra_needles,
             pasted=pasted,
             stop=stop,
+            fence_budget=fence_budget,
         )
         running = _agy_turn_running(pane)
         shown = _draft_in_input_region(pane, needle, baseline_region, extra_needles=extra_needles)
