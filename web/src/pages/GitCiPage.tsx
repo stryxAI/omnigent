@@ -1094,9 +1094,6 @@ export function GitCiPage() {
             <div className="flex items-center gap-2">
               <GitBranchIcon className="h-5 w-5 text-primary" />
               <h1 className="text-lg font-semibold tracking-tight">Git &amp; CI</h1>
-              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
-                Private Preview
-              </span>
             </div>
 
             <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">

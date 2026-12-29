@@ -1,8 +1,7 @@
 """Proxy routes for Stryx Git & K3s/KVM CI (``/v1/stryx-git/*``).
 
-Access is gated by ``STRYX_GIT_UI_ALLOWED_USERS`` (comma-separated emails,
-defaulting to ``henri@stryx.ai`` while iterating on the UI; set ``*`` to open
-to all authenticated workspace members).
+Access is controlled by ``STRYX_GIT_UI_ALLOWED_USERS`` (comma-separated emails
+or ``*`` for all authenticated workspace users, the default).
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 
-DEFAULT_ALLOWED_USERS = "henri@stryx.ai"
+DEFAULT_ALLOWED_USERS = "*"
 DEFAULT_GIT_URL = "http://stryx-git:8790"
 DEFAULT_SECRETS_PATH = "/etc/stryx-git/secrets.json"
 
