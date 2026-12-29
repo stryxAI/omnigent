@@ -19,6 +19,7 @@ import {
   Loader2Icon,
   LockIcon,
   PackageIcon,
+  PencilIcon,
   PinIcon,
   PlayIcon,
   PlusIcon,
@@ -58,6 +59,7 @@ import {
   revokeStryxToken,
   triggerStryxRun,
   updateStryxArtifact,
+  updateStryxQueueItem,
   updateStryxRepo,
   uploadStryxArtifactFile,
   upsertStryxRepoMember,
@@ -530,8 +532,16 @@ export function GitCiPage() {
   const [queueDeleteBranch, setQueueDeleteBranch] = useState(true);
   const [queueParentBranch, setQueueParentBranch] = useState("");
   const [queueTicketRef, setQueueTicketRef] = useState("");
+  const [queueTitle, setQueueTitle] = useState("");
+  const [queueDescription, setQueueDescription] = useState("");
+  const [queueStrategy, setQueueStrategy] = useState<"squash" | "rebase">("squash");
   const [approvingQueueId, setApprovingQueueId] = useState<number | null>(null);
   const [expandedDiffIds, setExpandedDiffIds] = useState<Record<number, boolean>>({});
+  const [expandedCommitIds, setExpandedCommitIds] = useState<Record<number, boolean>>({});
+  const [editingQueueId, setEditingQueueId] = useState<number | null>(null);
+  const [editQueueTitle, setEditQueueTitle] = useState("");
+  const [editQueueDesc, setEditQueueDesc] = useState("");
+  const [editQueueStrategy, setEditQueueStrategy] = useState<"squash" | "rebase">("squash");
 
   // PAT state
   const [newTokenLabel, setNewTokenLabel] = useState("laptop");
@@ -820,28 +830,58 @@ export function GitCiPage() {
       branch,
       delete_branch,
       parent_branch,
+      title,
+      description,
+      merge_strategy,
       ticket_ref,
     }: {
       repo: string;
       branch: string;
       delete_branch: boolean;
       parent_branch?: string;
+      title?: string;
+      description?: string;
+      merge_strategy?: "squash" | "rebase";
       ticket_ref?: string;
     }) =>
       enqueueStryxMerge(repo, {
         branch,
         delete_branch,
         parent_branch: parent_branch?.trim() || undefined,
+        title: title?.trim() || undefined,
+        description: description?.trim() || undefined,
+        merge_strategy: merge_strategy ?? "squash",
         ticket_ref: ticket_ref?.trim() || undefined,
       }),
     onSuccess: () => {
       setQueueTarget(null);
       setQueueParentBranch("");
       setQueueTicketRef("");
+      setQueueTitle("");
+      setQueueDescription("");
+      setQueueStrategy("squash");
       setActiveTab("queue");
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
+    },
+  });
+
+  const updateQueueItemMut = useMutation({
+    mutationFn: ({
+      itemId,
+      title,
+      description,
+      merge_strategy,
+    }: {
+      itemId: number;
+      title: string;
+      description: string;
+      merge_strategy: "squash" | "rebase";
+    }) => updateStryxQueueItem(itemId, { title, description, merge_strategy }),
+    onSuccess: () => {
+      setEditingQueueId(null);
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
     },
   });
 
@@ -1892,9 +1932,15 @@ export function GitCiPage() {
                                     )}
                                   </div>
 
-                                  {diff?.subject && (
+                                  {(item.title || diff?.subject) && (
                                     <div className="text-xs font-medium text-foreground">
-                                      {diff.subject}
+                                      {item.title || diff?.subject}
+                                    </div>
+                                  )}
+
+                                  {item.description && editingQueueId !== item.id && (
+                                    <div className="rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-[11px] leading-relaxed text-foreground/90 whitespace-pre-wrap">
+                                      {item.description}
                                     </div>
                                   )}
 
@@ -1934,8 +1980,47 @@ export function GitCiPage() {
                                             {expanded ? "Masquer fichiers" : "Voir fichiers"}
                                           </button>
                                         )}
+                                        {(diff.commits?.length ?? 0) > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setExpandedCommitIds((prev) => ({
+                                                ...prev,
+                                                [item.id]: !prev[item.id],
+                                              }))
+                                            }
+                                            className="text-primary hover:underline"
+                                          >
+                                            {expandedCommitIds[item.id]
+                                              ? "Masquer commits"
+                                              : `Commits (${diff.commits!.length})`}
+                                          </button>
+                                        )}
                                       </>
                                     )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (editingQueueId === item.id) {
+                                          setEditingQueueId(null);
+                                        } else {
+                                          setEditingQueueId(item.id);
+                                          setEditQueueTitle(item.title ?? diff?.subject ?? "");
+                                          setEditQueueDesc(item.description ?? diff?.body ?? "");
+                                          setEditQueueStrategy(
+                                            item.merge_strategy === "rebase" ? "rebase" : "squash",
+                                          );
+                                        }
+                                      }}
+                                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                                    >
+                                      <PencilIcon className="h-3 w-3" />
+                                      {editingQueueId === item.id
+                                        ? "Fermer éditeur"
+                                        : item.description
+                                          ? "Éditer message"
+                                          : "Ajouter notes"}
+                                    </button>
                                     <span>Soumis par {shortUser(item.requested_by)}</span>
                                     <span>{formatDateTime(item.created_at)}</span>
                                   </div>
@@ -1972,6 +2057,11 @@ export function GitCiPage() {
                                         {item.target_branch}
                                       </span>
                                     )}
+                                    <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                      {item.merge_strategy === "rebase"
+                                        ? "Rebase & FF"
+                                        : "Squash & Merge"}
+                                    </span>
                                     {item.delete_branch && (
                                       <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                         suppr. branche auto
@@ -2005,6 +2095,102 @@ export function GitCiPage() {
                                   </button>
                                 </div>
                               </div>
+
+                              {editingQueueId === item.id && (
+                                <div className="rounded-lg border border-primary/40 bg-background/90 p-3 space-y-2.5 text-xs">
+                                  <div className="text-[11px] font-medium text-muted-foreground">
+                                    Message du commit sur <code>{item.target_branch}</code> (Squash
+                                    &amp; Merge)
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={editQueueTitle}
+                                    onChange={(e) => setEditQueueTitle(e.target.value)}
+                                    placeholder="Titre du commit (1re ligne)"
+                                    className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium"
+                                  />
+                                  <textarea
+                                    rows={5}
+                                    value={editQueueDesc}
+                                    onChange={(e) => setEditQueueDesc(e.target.value)}
+                                    placeholder="Pourquoi, comment, résultats quantitatifs (simu / essais)..."
+                                    className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
+                                  />
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <select
+                                      value={editQueueStrategy}
+                                      onChange={(e) =>
+                                        setEditQueueStrategy(
+                                          e.target.value === "rebase" ? "rebase" : "squash",
+                                        )
+                                      }
+                                      className="rounded-lg border border-border bg-card px-2 py-1 text-xs"
+                                    >
+                                      <option value="squash">
+                                        Squash &amp; Merge (1 commit propre sur {item.target_branch}
+                                        )
+                                      </option>
+                                      <option value="rebase">
+                                        Rebase &amp; Fast-forward (garder chaque commit)
+                                      </option>
+                                    </select>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingQueueId(null)}
+                                        className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+                                      >
+                                        Annuler
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={updateQueueItemMut.isPending}
+                                        onClick={() =>
+                                          updateQueueItemMut.mutate({
+                                            itemId: item.id,
+                                            title: editQueueTitle,
+                                            description: editQueueDesc,
+                                            merge_strategy: editQueueStrategy,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                                      >
+                                        {updateQueueItemMut.isPending && (
+                                          <Loader2Icon className="h-3 w-3 animate-spin" />
+                                        )}
+                                        Enregistrer
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              {expandedCommitIds[item.id] &&
+                                diff?.commits &&
+                                diff.commits.length > 0 && (
+                                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-[11px] space-y-2">
+                                    {diff.commits.map((c) => (
+                                      <div key={c.sha} className="space-y-0.5">
+                                        <div className="flex items-center gap-2">
+                                          <code className="font-mono text-[10px] text-primary">
+                                            {c.sha}
+                                          </code>
+                                          <span className="font-medium text-foreground">
+                                            {c.subject}
+                                          </span>
+                                          <span className="text-[10px] text-muted-foreground">
+                                            ({c.author})
+                                          </span>
+                                        </div>
+                                        {c.body && (
+                                          <div className="pl-14 text-[11px] text-muted-foreground whitespace-pre-wrap">
+                                            {c.body}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
 
                               {expanded && diff && diff.files.length > 0 && (
                                 <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 font-mono text-[11px] space-y-1">
@@ -2626,6 +2812,51 @@ export function GitCiPage() {
                         </div>
                       </div>
 
+                      <div className="space-y-2.5 text-xs">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div className="md:col-span-2">
+                            <label className="block text-muted-foreground mb-1">
+                              Titre du commit sur <code>{queueTarget.repo.default_branch}</code>
+                            </label>
+                            <input
+                              type="text"
+                              value={queueTitle}
+                              onChange={(e) => setQueueTitle(e.target.value)}
+                              placeholder={queueTarget.branch.subject}
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-muted-foreground mb-1">
+                              Stratégie de merge
+                            </label>
+                            <select
+                              value={queueStrategy}
+                              onChange={(e) =>
+                                setQueueStrategy(e.target.value === "rebase" ? "rebase" : "squash")
+                              }
+                              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
+                            >
+                              <option value="squash">Squash &amp; Merge (1 commit)</option>
+                              <option value="rebase">Rebase &amp; FF (garder commits)</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-muted-foreground mb-1">
+                            Description (Pourquoi / Comment / Résultats — devient le corps du commit
+                            Git)
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={queueDescription}
+                            onChange={(e) => setQueueDescription(e.target.value)}
+                            placeholder="Pourquoi : ...&#10;Comment : ...&#10;Résultats simu / tests : ..."
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
+                          />
+                        </div>
+                      </div>
+
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div>
                           <label className="block text-muted-foreground mb-1">
@@ -2722,6 +2953,9 @@ export function GitCiPage() {
                               branch: queueTarget.branch.name,
                               delete_branch: queueDeleteBranch,
                               parent_branch: queueParentBranch || undefined,
+                              title: queueTitle || undefined,
+                              description: queueDescription || undefined,
+                              merge_strategy: queueStrategy,
                               ticket_ref: queueTicketRef || undefined,
                             })
                           }
@@ -2948,6 +3182,9 @@ export function GitCiPage() {
                                         setQueueDeleteBranch(true);
                                         setQueueParentBranch("");
                                         setQueueTicketRef("");
+                                        setQueueTitle(br.subject || "");
+                                        setQueueDescription("");
+                                        setQueueStrategy("squash");
                                       }}
                                       className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
                                     >

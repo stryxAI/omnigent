@@ -96,12 +96,25 @@ class QueueMergeBody(BaseModel):
     branch: str
     delete_branch: bool = True
     parent_branch: str | None = None
+    title: str | None = None
+    description: str | None = None
+    merge_strategy: str = "squash"
     source_project: str | None = None
     ticket_ref: str | None = None
 
 
+class UpdateQueueItemBody(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    merge_strategy: str | None = None
+    delete_branch: bool | None = None
+
+
 class ApproveQueueBody(BaseModel):
     delete_branch: bool | None = None
+    title: str | None = None
+    description: str | None = None
+    merge_strategy: str | None = None
 
 
 class CreateTokenBody(BaseModel):
@@ -364,6 +377,20 @@ def create_stryx_git_router(
         return await _proxy(
             "POST",
             f"/v1/repos/{quote(repo, safe='')}/queue",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.patch("/queue/{item_id}")
+    async def update_queue_item(
+        request: Request,
+        item_id: int,
+        body: UpdateQueueItemBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "PATCH",
+            f"/v1/queue/{item_id}",
             user_id=user_id,
             json_body=body.model_dump(exclude_none=True),
         )

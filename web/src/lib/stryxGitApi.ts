@@ -44,8 +44,16 @@ export interface StryxDiffFileStat {
   deletions: number;
 }
 
+export interface StryxDiffCommit {
+  sha: string;
+  author: string;
+  subject: string;
+  body: string;
+}
+
 export interface StryxBranchDiffSummary {
   subject: string;
+  body?: string;
   author: string;
   diff_base?: string;
   ahead: number;
@@ -53,6 +61,7 @@ export interface StryxBranchDiffSummary {
   insertions: number;
   deletions: number;
   files: StryxDiffFileStat[];
+  commits?: StryxDiffCommit[];
 }
 
 export interface StryxQueueCiRef {
@@ -71,6 +80,9 @@ export interface StryxMergeQueueItem {
   source_sha: string;
   target_branch: string;
   parent_branch?: string | null;
+  title?: string | null;
+  description?: string | null;
+  merge_strategy?: "squash" | "rebase";
   requested_by: string;
   status: string; // awaiting_approval | queued | rebasing | testing | merged | failed | cancelled
   run_id: number | null;
@@ -470,6 +482,9 @@ export async function enqueueStryxMerge(
     branch: string;
     delete_branch?: boolean;
     parent_branch?: string | null;
+    title?: string | null;
+    description?: string | null;
+    merge_strategy?: "squash" | "rebase";
     source_project?: string;
     ticket_ref?: string;
   },
@@ -483,9 +498,32 @@ export async function enqueueStryxMerge(
   return (await res.json()) as StryxMergeQueueItem;
 }
 
+export async function updateStryxQueueItem(
+  itemId: number,
+  payload: {
+    title?: string;
+    description?: string;
+    merge_strategy?: "squash" | "rebase";
+    delete_branch?: boolean;
+  },
+): Promise<StryxMergeQueueItem> {
+  const res = await authenticatedFetch(`/v1/stryx-git/queue/${itemId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxMergeQueueItem;
+}
+
 export async function approveStryxQueueItem(
   itemId: number,
-  payload?: { delete_branch?: boolean },
+  payload?: {
+    delete_branch?: boolean;
+    title?: string;
+    description?: string;
+    merge_strategy?: "squash" | "rebase";
+  },
 ): Promise<StryxMergeQueueItem> {
   const res = await authenticatedFetch(`/v1/stryx-git/queue/${itemId}/approve`, {
     method: "POST",
