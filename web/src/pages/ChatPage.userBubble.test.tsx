@@ -1285,4 +1285,37 @@ describe("UserBubble command tint", () => {
     expect(screen.queryByText("!echo **hi**")).toBeNull();
     expect(screen.getByTestId("message-bubble")).toHaveTextContent("!echo hi");
   });
+
+  it("downloads non-image uploaded attachments when clicked", async () => {
+    const clicked: { href: string; download: string }[] = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push({ href: this.getAttribute("href") ?? "", download: this.download });
+      });
+    try {
+      renderScoped(
+        userBubble("Here is the archive", {
+          content: [
+            { type: "input_file", file_id: "file_zip_1", filename: "IMPACT_V2.5.zip" },
+            { type: "input_text", text: "Here is the archive" },
+          ],
+        }),
+        <PublishCommands />,
+      );
+      const btn = screen.getByTestId("attachment-download");
+      expect(btn).toHaveAttribute("aria-label", "Download IMPACT_V2.5.zip");
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      expect(clicked).toEqual([
+        {
+          href: "/v1/sessions/conv_cmd/resources/files/file_zip_1/content",
+          download: "IMPACT_V2.5.zip",
+        },
+      ]);
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
 });

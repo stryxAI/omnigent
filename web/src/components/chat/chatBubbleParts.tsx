@@ -22,6 +22,7 @@ import {
   ChevronUpIcon,
   CopyIcon,
   CornerDownRightIcon,
+  DownloadIcon,
   FileTextIcon,
   Link2Icon,
   Loader2Icon,
@@ -175,6 +176,8 @@ import { copyText } from "@/lib/clipboard";
 import { copyMarkdown } from "@/lib/copyMarkdown";
 import { codexAsyncQuestionReplyText } from "@/lib/codexAsyncQuestionReply";
 import { showToast } from "@/components/ui/toast";
+import { toast } from "sonner";
+import { downloadApiFile } from "@/hooks/useFileContent";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import { useFoldAssistantNarration } from "@/lib/foldNarrationPreferences";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
@@ -1279,13 +1282,55 @@ function useCopyMessage(
 }
 
 /** Pill for an attachment with no preview of its own: a non-image file, an
- *  upload still in flight, or an image block carrying nothing renderable. */
-function AttachmentChip({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
+ *  upload still in flight, or an image block carrying nothing renderable.
+ *  When `downloadPath` is given, clicking the chip downloads the file. */
+function AttachmentChip({
+  icon: Icon,
+  label,
+  downloadPath,
+}: {
+  icon: LucideIcon;
+  label: string;
+  downloadPath?: string;
+}) {
+  const [downloading, setDownloading] = useState(false);
+  if (!downloadPath) {
+    return (
+      <span className="flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-sm text-muted-foreground">
+        <Icon className="size-3 shrink-0" />
+        <span className="max-w-[180px] truncate">{label}</span>
+      </span>
+    );
+  }
+  const handleDownload = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (downloading) return;
+    setDownloading(true);
+    void downloadApiFile(downloadPath, label)
+      .catch(() => toast.error("Download failed"))
+      .finally(() => setDownloading(false));
+  };
   return (
-    <span className="flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-sm text-muted-foreground">
-      <Icon className="size-3 shrink-0" />
+    <button
+      type="button"
+      onClick={handleDownload}
+      disabled={downloading}
+      title={`Download ${label}`}
+      aria-label={`Download ${label}`}
+      data-testid="attachment-download"
+      className="group/chip flex cursor-pointer items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-sm text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted/80 hover:text-foreground disabled:cursor-wait disabled:opacity-60"
+    >
+      <Icon className="size-3 shrink-0" aria-hidden="true" />
       <span className="max-w-[180px] truncate">{label}</span>
-    </span>
+      {downloading ? (
+        <Loader2Icon className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+      ) : (
+        <DownloadIcon
+          className="size-3 shrink-0 opacity-60 transition-opacity group-hover/chip:opacity-100"
+          aria-hidden="true"
+        />
+      )}
+    </button>
   );
 }
 
@@ -1762,21 +1807,35 @@ function UserBubble({
                   <div className="flex flex-wrap gap-1.5">
                     {keyedAttachments(fileChips, (att) => att.file_id ?? att.filename).map(
                       ({ key, item: att }) => {
+                        const label = attachmentLabel(att);
+                        const pendingFileId =
+                          typeof att.file_id === "string" &&
+                          att.file_id.startsWith(PENDING_FILE_PREFIX)
+                            ? att.file_id
+                            : null;
+                        const downloadPath =
+                          pendingFileId === null &&
+                          typeof att.file_id === "string" &&
+                          att.file_id.length > 0 &&
+                          sessionId
+                            ? `/v1/sessions/${encodeURIComponent(sessionId)}/resources/files/${encodeURIComponent(att.file_id)}/content`
+                            : undefined;
                         const chip = (
-                          <AttachmentChip icon={FileTextIcon} label={attachmentLabel(att)} />
+                          <AttachmentChip
+                            icon={FileTextIcon}
+                            label={label}
+                            downloadPath={downloadPath}
+                          />
                         );
-                        if (
-                          typeof att.file_id !== "string" ||
-                          !att.file_id.startsWith(PENDING_FILE_PREFIX)
-                        ) {
+                        if (pendingFileId === null) {
                           return <Fragment key={key}>{chip}</Fragment>;
                         }
                         return (
                           <PendingAttachment
                             key={key}
                             messageId={bubble.itemId}
-                            fileId={att.file_id}
-                            name={attachmentLabel(att)}
+                            fileId={pendingFileId}
+                            name={label}
                             failure={bubble.uploadFailure}
                             fallback={chip}
                           />
