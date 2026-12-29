@@ -95,6 +95,7 @@ class ApproveBranchBody(BaseModel):
 class QueueMergeBody(BaseModel):
     branch: str
     delete_branch: bool = True
+    parent_branch: str | None = None
     source_project: str | None = None
     ticket_ref: str | None = None
 

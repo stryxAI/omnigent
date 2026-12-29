@@ -168,6 +168,50 @@ function isQueueRunningStatus(status: string): boolean {
   return status === "queued" || status === "rebasing" || status === "testing";
 }
 
+interface StackedQueueRow {
+  item: StryxMergeQueueItem;
+  depth: number;
+}
+
+function orderStackedQueueItems(items: StryxMergeQueueItem[]): StackedQueueRow[] {
+  const byKey = new Map<string, StryxMergeQueueItem>();
+  for (const it of items) {
+    byKey.set(`${it.repo}::${it.branch}`, it);
+  }
+  const childrenMap = new Map<string, StryxMergeQueueItem[]>();
+  const roots: StryxMergeQueueItem[] = [];
+  for (const it of items) {
+    const parentKey = it.parent_branch ? `${it.repo}::${it.parent_branch}` : null;
+    if (parentKey && byKey.has(parentKey)) {
+      const list = childrenMap.get(parentKey) ?? [];
+      list.push(it);
+      childrenMap.set(parentKey, list);
+    } else {
+      roots.push(it);
+    }
+  }
+  const ordered: StackedQueueRow[] = [];
+  const visited = new Set<number>();
+  const walk = (node: StryxMergeQueueItem, depth: number) => {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
+    ordered.push({ item: node, depth });
+    const kids = childrenMap.get(`${node.repo}::${node.branch}`) ?? [];
+    for (const child of kids) {
+      walk(child, Math.min(depth + 1, 5));
+    }
+  };
+  for (const r of roots) {
+    walk(r, 0);
+  }
+  for (const it of items) {
+    if (!visited.has(it.id)) {
+      ordered.push({ item: it, depth: 0 });
+    }
+  }
+  return ordered;
+}
+
 function StatusBadge({ status, compact = false }: { status: string; compact?: boolean }) {
   const s = status.toLowerCase();
   if (s === "passed") {
@@ -484,6 +528,8 @@ export function GitCiPage() {
     branch: StryxBranch;
   } | null>(null);
   const [queueDeleteBranch, setQueueDeleteBranch] = useState(true);
+  const [queueParentBranch, setQueueParentBranch] = useState("");
+  const [queueTicketRef, setQueueTicketRef] = useState("");
   const [approvingQueueId, setApprovingQueueId] = useState<number | null>(null);
   const [expandedDiffIds, setExpandedDiffIds] = useState<Record<number, boolean>>({});
 
@@ -614,9 +660,17 @@ export function GitCiPage() {
     () => filteredQueueItems.filter((it) => it.status === "awaiting_approval"),
     [filteredQueueItems],
   );
+  const orderedAwaitingRows = useMemo(
+    () => orderStackedQueueItems(awaitingApprovalItems),
+    [awaitingApprovalItems],
+  );
   const runningQueueItems = useMemo(
     () => filteredQueueItems.filter((it) => isQueueRunningStatus(it.status)),
     [filteredQueueItems],
+  );
+  const orderedRunningRows = useMemo(
+    () => orderStackedQueueItems(runningQueueItems),
+    [runningQueueItems],
   );
   const historyQueueItems = useMemo(
     () => filteredQueueItems.filter((it) => !isQueueActiveStatus(it.status)),
@@ -765,13 +819,25 @@ export function GitCiPage() {
       repo,
       branch,
       delete_branch,
+      parent_branch,
+      ticket_ref,
     }: {
       repo: string;
       branch: string;
       delete_branch: boolean;
-    }) => enqueueStryxMerge(repo, { branch, delete_branch }),
+      parent_branch?: string;
+      ticket_ref?: string;
+    }) =>
+      enqueueStryxMerge(repo, {
+        branch,
+        delete_branch,
+        parent_branch: parent_branch?.trim() || undefined,
+        ticket_ref: ticket_ref?.trim() || undefined,
+      }),
     onSuccess: () => {
       setQueueTarget(null);
+      setQueueParentBranch("");
+      setQueueTicketRef("");
       setActiveTab("queue");
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
@@ -1750,16 +1816,39 @@ export function GitCiPage() {
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70">
-                        {awaitingApprovalItems.map((item: StryxMergeQueueItem) => {
+                        {orderedAwaitingRows.map(({ item, depth }) => {
                           const diff = item.diff_summary;
                           const expanded = Boolean(expandedDiffIds[item.id]);
                           const ciRun = item.latest_ci_run;
                           const isApproving = approvingQueueId === item.id;
+                          const diffBase = diff?.diff_base ?? item.target_branch;
+                          const isIncrementalDiff = Boolean(
+                            diffBase && diffBase !== item.target_branch,
+                          );
+                          const parentFailed =
+                            item.parent_status === "failed" ||
+                            item.parent_status === "cancelled" ||
+                            item.parent_status === "missing";
                           return (
-                            <div key={item.id} className="px-4 py-3.5 text-xs space-y-2.5">
+                            <div
+                              key={item.id}
+                              className={cn(
+                                "px-4 py-3.5 text-xs space-y-2.5",
+                                depth > 0 && "bg-primary/[0.025]",
+                              )}
+                              style={depth > 0 ? { paddingLeft: `${16 + depth * 22}px` } : undefined}
+                            >
                               <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div className="min-w-0 flex-1 space-y-1.5">
                                   <div className="flex items-center gap-2 flex-wrap">
+                                    {depth > 0 && (
+                                      <span
+                                        className="font-mono text-xs text-primary/70 select-none"
+                                        title={`Empilée sur ${item.parent_branch}`}
+                                      >
+                                        └─
+                                      </span>
+                                    )}
                                     <span className="font-mono text-[11px] text-muted-foreground">
                                       #{item.id}
                                     </span>
@@ -1772,6 +1861,20 @@ export function GitCiPage() {
                                       {item.target_branch}
                                     </code>
                                     <QueueStatusBadge status={item.status} compact />
+                                    {item.parent_branch && (
+                                      <span
+                                        className={cn(
+                                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] border",
+                                          parentFailed
+                                            ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                                            : "border-sky-500/30 bg-sky-500/10 text-sky-300",
+                                        )}
+                                        title={item.blocked_reason ?? `Branche parente : ${item.parent_branch}`}
+                                      >
+                                        <LayersIcon className="h-2.5 w-2.5" />
+                                        sur {item.parent_branch}
+                                      </span>
+                                    )}
                                     {item.stale && (
                                       <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
                                         Branche mise à jour — re-soumettre
@@ -1801,6 +1904,11 @@ export function GitCiPage() {
                                     </span>
                                     {diff && (
                                       <>
+                                        {isIncrementalDiff && (
+                                          <span className="rounded bg-sky-500/10 border border-sky-500/30 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                            diff vs {diffBase}
+                                          </span>
+                                        )}
                                         <span>
                                           {diff.ahead} commit{diff.ahead > 1 ? "s" : ""} ·{" "}
                                           {diff.files_changed} fichier
@@ -1831,6 +1939,17 @@ export function GitCiPage() {
                                     <span>Soumis par {shortUser(item.requested_by)}</span>
                                     <span>{formatDateTime(item.created_at)}</span>
                                   </div>
+
+                                  {item.blocked_by_parent && item.blocked_reason && (
+                                    <div
+                                      className={cn(
+                                        "text-[11px]",
+                                        parentFailed ? "text-rose-300" : "text-amber-300/90",
+                                      )}
+                                    >
+                                      {item.blocked_reason} (peut être pré-approuvée)
+                                    </div>
+                                  )}
 
                                   <div className="flex items-center gap-2 flex-wrap pt-0.5">
                                     {ciRun ? (
@@ -1931,74 +2050,124 @@ export function GitCiPage() {
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70">
-                        {runningQueueItems.map((item: StryxMergeQueueItem) => (
-                          <div
-                            key={item.id}
-                            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                          >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="inline-flex h-5 min-w-[26px] items-center justify-center rounded-md bg-primary/15 px-1.5 font-mono text-[11px] font-semibold text-primary">
-                                  #{item.position ?? item.id}
-                                </span>
-                                <span className="font-semibold">{item.repo}</span>
-                                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                                  {item.branch}
-                                </code>
-                                <ArrowRightIcon className="h-3 w-3 text-muted-foreground" />
-                                <code className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px]">
-                                  {item.target_branch}
-                                </code>
-                                <QueueStatusBadge status={item.status} compact />
-                                {item.delete_branch && (
-                                  <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                    auto-delete
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted-foreground">
-                                <span className="font-mono">SHA {item.source_sha.slice(0, 8)}</span>
-                                <span>Demandé par {shortUser(item.requested_by)}</span>
-                                {(item.approvals ?? []).length > 0 && (
-                                  <span className="inline-flex items-center gap-1 text-emerald-400">
-                                    <ShieldCheckIcon className="h-3 w-3" />
-                                    Approuvé par{" "}
-                                    {(item.approvals ?? [])
-                                      .map((a) => shortUser(a.approver))
-                                      .join(", ")}
-                                  </span>
-                                )}
-                              </div>
-                              {item.detail && (
-                                <div className="text-[11px] text-sky-300/90">{item.detail}</div>
+                        {orderedRunningRows.map(({ item, depth }) => {
+                          const parentFailed =
+                            item.parent_status === "failed" ||
+                            item.parent_status === "cancelled" ||
+                            item.parent_status === "missing";
+                          return (
+                            <div
+                              key={item.id}
+                              className={cn(
+                                "flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs",
+                                depth > 0 && "bg-primary/[0.025]",
                               )}
-                            </div>
+                              style={depth > 0 ? { paddingLeft: `${16 + depth * 22}px` } : undefined}
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  {depth > 0 && (
+                                    <span className="font-mono text-xs text-primary/70 select-none">
+                                      └─
+                                    </span>
+                                  )}
+                                  <span className="inline-flex h-5 min-w-[26px] items-center justify-center rounded-md bg-primary/15 px-1.5 font-mono text-[11px] font-semibold text-primary">
+                                    #{item.position ?? item.id}
+                                  </span>
+                                  <span className="font-semibold">{item.repo}</span>
+                                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                                    {item.branch}
+                                  </code>
+                                  <ArrowRightIcon className="h-3 w-3 text-muted-foreground" />
+                                  <code className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px]">
+                                    {item.target_branch}
+                                  </code>
+                                  <QueueStatusBadge status={item.status} compact />
+                                  {item.parent_branch && (
+                                    <span
+                                      className={cn(
+                                        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] border",
+                                        item.blocked_by_parent
+                                          ? parentFailed
+                                            ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                                            : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                          : "border-sky-500/30 bg-sky-500/10 text-sky-300",
+                                      )}
+                                    >
+                                      <LayersIcon className="h-2.5 w-2.5" />
+                                      {item.blocked_by_parent
+                                        ? parentFailed
+                                          ? `Bloqué (${item.parent_branch})`
+                                          : `En attente de ${item.parent_branch}`
+                                        : `sur ${item.parent_branch}`}
+                                    </span>
+                                  )}
+                                  {item.ticket_ref && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                      {item.ticket_ref}
+                                    </span>
+                                  )}
+                                  {item.delete_branch && (
+                                    <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                      auto-delete
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted-foreground">
+                                  <span className="font-mono">
+                                    SHA {item.source_sha.slice(0, 8)}
+                                  </span>
+                                  <span>Demandé par {shortUser(item.requested_by)}</span>
+                                  {(item.approvals ?? []).length > 0 && (
+                                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                                      <ShieldCheckIcon className="h-3 w-3" />
+                                      Approuvé par{" "}
+                                      {(item.approvals ?? [])
+                                        .map((a) => shortUser(a.approver))
+                                        .join(", ")}
+                                    </span>
+                                  )}
+                                </div>
+                                {item.blocked_by_parent && item.blocked_reason ? (
+                                  <div
+                                    className={cn(
+                                      "text-[11px] font-medium",
+                                      parentFailed ? "text-rose-300" : "text-amber-300",
+                                    )}
+                                  >
+                                    {item.blocked_reason}
+                                  </div>
+                                ) : item.detail ? (
+                                  <div className="text-[11px] text-sky-300/90">{item.detail}</div>
+                                ) : null}
+                              </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              {item.run_id && (
-                                <button
-                                  type="button"
-                                  onClick={() => openRunInDag(item.repo, item.run_id!)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
-                                >
-                                  <TerminalIcon className="h-3 w-3" />
-                                  Voir DAG · Run #{item.run_id}
-                                </button>
-                              )}
-                              {item.status === "queued" && (
-                                <button
-                                  type="button"
-                                  disabled={cancelQueueMut.isPending}
-                                  onClick={() => cancelQueueMut.mutate(item.id)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2.5 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
-                                >
-                                  <BanIcon className="h-3 w-3" />
-                                  Annuler
-                                </button>
-                              )}
+                              <div className="flex items-center gap-2 shrink-0">
+                                {item.run_id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openRunInDag(item.repo, item.run_id!)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
+                                  >
+                                    <TerminalIcon className="h-3 w-3" />
+                                    Voir DAG · Run #{item.run_id}
+                                  </button>
+                                )}
+                                {item.status === "queued" && (
+                                  <button
+                                    type="button"
+                                    disabled={cancelQueueMut.isPending}
+                                    onClick={() => cancelQueueMut.mutate(item.id)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2.5 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
+                                  >
+                                    <BanIcon className="h-3 w-3" />
+                                    Annuler
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -2457,6 +2626,82 @@ export function GitCiPage() {
                         </div>
                       </div>
 
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <label className="block text-muted-foreground mb-1">
+                            Branche parente (optionnel — pour empiler des branches)
+                          </label>
+                          <select
+                            value={queueParentBranch}
+                            onChange={(e) => {
+                              const nextParent = e.target.value;
+                              setQueueParentBranch(nextParent);
+                              if (nextParent && !queueTicketRef.trim()) {
+                                const match = allQueueItems.find(
+                                  (q) =>
+                                    q.repo === queueTarget.repo.name &&
+                                    q.branch === nextParent &&
+                                    q.ticket_ref,
+                                );
+                                if (match?.ticket_ref) {
+                                  setQueueTicketRef(match.ticket_ref);
+                                }
+                              }
+                            }}
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
+                          >
+                            <option value="">
+                              {queueTarget.repo.default_branch} (aucune pile — merge direct)
+                            </option>
+                            {Array.from(
+                              new Set([
+                                ...allQueueItems
+                                  .filter(
+                                    (q) =>
+                                      q.repo === queueTarget.repo.name &&
+                                      isQueueActiveStatus(q.status) &&
+                                      q.branch !== queueTarget.branch.name,
+                                  )
+                                  .map((q) => q.branch),
+                                ...pageBranches
+                                  .filter(
+                                    (b) =>
+                                      !b.is_protected &&
+                                      b.name !== queueTarget.repo.default_branch &&
+                                      b.name !== queueTarget.branch.name,
+                                  )
+                                  .map((b) => b.name),
+                              ]),
+                            ).map((bname) => {
+                              const inQ = allQueueItems.some(
+                                (q) =>
+                                  q.repo === queueTarget.repo.name &&
+                                  isQueueActiveStatus(q.status) &&
+                                  q.branch === bname,
+                              );
+                              return (
+                                <option key={bname} value={bname}>
+                                  {bname}
+                                  {inQ ? " (dans la Merge Queue)" : ""}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-muted-foreground mb-1">
+                            Référence ticket / pile (optionnel)
+                          </label>
+                          <input
+                            type="text"
+                            value={queueTicketRef}
+                            onChange={(e) => setQueueTicketRef(e.target.value)}
+                            placeholder="ex: STRYX-42"
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+
                       <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                         <input
                           type="checkbox"
@@ -2476,6 +2721,8 @@ export function GitCiPage() {
                               repo: queueTarget.repo.name,
                               branch: queueTarget.branch.name,
                               delete_branch: queueDeleteBranch,
+                              parent_branch: queueParentBranch || undefined,
+                              ticket_ref: queueTicketRef || undefined,
                             })
                           }
                           className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
@@ -2699,6 +2946,8 @@ export function GitCiPage() {
                                         setTriggerTarget(null);
                                         setQueueTarget({ repo: selectedRepoObj, branch: br });
                                         setQueueDeleteBranch(true);
+                                        setQueueParentBranch("");
+                                        setQueueTicketRef("");
                                       }}
                                       className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
                                     >

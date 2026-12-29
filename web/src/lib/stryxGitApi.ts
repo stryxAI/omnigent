@@ -47,6 +47,7 @@ export interface StryxDiffFileStat {
 export interface StryxBranchDiffSummary {
   subject: string;
   author: string;
+  diff_base?: string;
   ahead: number;
   files_changed: number;
   insertions: number;
@@ -69,6 +70,7 @@ export interface StryxMergeQueueItem {
   branch: string;
   source_sha: string;
   target_branch: string;
+  parent_branch?: string | null;
   requested_by: string;
   status: string; // awaiting_approval | queued | rebasing | testing | merged | failed | cancelled
   run_id: number | null;
@@ -86,6 +88,9 @@ export interface StryxMergeQueueItem {
   latest_ci_run?: StryxQueueCiRef | null;
   current_branch_sha?: string | null;
   stale?: boolean;
+  blocked_by_parent?: boolean;
+  parent_status?: string | null;
+  blocked_reason?: string | null;
 }
 
 export interface StryxBranch {
@@ -464,6 +469,7 @@ export async function enqueueStryxMerge(
   payload: {
     branch: string;
     delete_branch?: boolean;
+    parent_branch?: string | null;
     source_project?: string;
     ticket_ref?: string;
   },
