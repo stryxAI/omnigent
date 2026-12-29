@@ -255,8 +255,11 @@ async function openSpaceBeside(
     markPending(app.id);
   }
   setSpaceNewSessionTabMaximized(fullScreen);
+  // Opening a space to view it should never prefill New session's composer with the
+  // coordinator boilerplate; explicit space actions, comments, builds and quotes still
+  // send `composeSpaceSessionPrompt(app)` via `openSpaceSession` / `quoteSpaceSelection`.
   navigate(
-    spaceBoardNewSessionUrl(app.id, app.permissions.publish ? composeSpaceSessionPrompt(app) : "", {
+    spaceBoardNewSessionUrl(app.id, "", {
       fullScreen,
     }),
   );

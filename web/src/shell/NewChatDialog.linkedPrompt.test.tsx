@@ -95,10 +95,13 @@ vi.mock("@/store/chatStore", () => ({
   setPendingInitialPrompt: vi.fn(),
   beginLocalConversation: vi.fn(() => null),
 }));
-vi.mock("@/lib/identity", () => ({
+vi.mock("@/lib/identity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/identity")>()),
   authenticatedFetch: vi.fn(),
+  getCurrentIsGuest: vi.fn(() => false),
   getCurrentUserId: vi.fn(() => null),
   resolveIdentity: vi.fn(async () => null),
+  subscribeIdentity: vi.fn(() => () => {}),
 }));
 vi.mock("@/hooks/useHosts", () => ({
   useHostFileMentions: () => null,
@@ -753,5 +756,33 @@ describe("typed draft", () => {
     });
     reloadPage();
     expect(composer()).toHaveValue("Request B");
+  });
+
+  it("drops and purges stale Space coordinator prompts when opening a plain New session or another Space", async () => {
+    const spacePrompt =
+      'Load the space skill and follow it. Without the space skill or sys_space_* tools, say this session\'s host doesn\'t support spaces yet, name what\'s missing, and stop. This is my space session for "Runners" (space_id space-a): I\'ll send its actions and change requests here.';
+    // Even if an older session left the Space prompt in sessionStorage, plain New session purges it.
+    sessionStorage.setItem(
+      `omnigent:new-session-draft:${JSON.stringify(["workspace:1", "alice", null])}`,
+      JSON.stringify({ message: spacePrompt, mentions: { files: [], sessions: [] } }),
+    );
+    searchParams = new URLSearchParams("");
+    renderLanding();
+    expect(composer()).toHaveValue("");
+    expect(
+      sessionStorage.getItem(
+        `omnigent:new-session-draft:${JSON.stringify(["workspace:1", "alice", null])}`,
+      ),
+    ).toBeNull();
+
+    // Navigating from space-a to plain New session (or to space-b) clears the space-a prompt.
+    cleanup();
+    searchParams = new URLSearchParams({ prompt: spacePrompt, space_start: "space-a" });
+    renderLanding();
+    expect(composer()).toHaveValue(spacePrompt);
+    cleanup();
+    searchParams = new URLSearchParams({ space_start: "space-b" });
+    renderLanding();
+    expect(composer()).toHaveValue("");
   });
 });

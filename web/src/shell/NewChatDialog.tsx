@@ -244,7 +244,7 @@ import {
   noteSessionCreationFailed,
   noteFirstInputAccepted,
 } from "@/lib/sessionCreations";
-import { useSpaceRailRequest } from "@/lib/spaceRailTabs";
+import { SPACE_FULL_SCREEN_PARAM, useSpaceRailRequest } from "@/lib/spaceRailTabs";
 import { appendPromptHistoryEntry } from "@/hooks/usePromptHistory";
 import { DesktopWindowContext, useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import { MODEL_PICKER_KEYS, useModelPickerHotkey } from "@/hooks/useModelPickerHotkey";
@@ -2406,8 +2406,14 @@ function parseKeptLinkedPrompt(raw: string | null): (KeptLinkedPrompt & { user?:
     : null;
 }
 
+const SPACE_PROMPT_ID_RE = /\(space_id\s+([^)\s]+)\)/;
+
 function isStaleSpacePromptText(text: string, currentSpaceStart: string | undefined): boolean {
-  return currentSpaceStart === undefined && text.trimStart().startsWith(SPACE_SKILL_INSTRUCTION);
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith(SPACE_SKILL_INSTRUCTION)) return false;
+  if (currentSpaceStart === undefined) return true;
+  const match = SPACE_PROMPT_ID_RE.exec(trimmed);
+  return match !== null && match[1] !== currentSpaceStart;
 }
 
 function readKeptLinkedPrompt(
@@ -2652,7 +2658,7 @@ function NewChatLandingContent({
   const navigate = useNavigate();
   const replaceSearchParams = useReplaceSearchParams();
   const [searchParams] = useSearchParams();
-  const currentSpaceStart = searchParams.get(SPACE_START_PARAM) ?? undefined;
+  const currentSpaceStart = searchParams.get(SPACE_START_PARAM) || undefined;
   // A draft generated for a Space (`spaceId` set) belongs exclusively to that
   // Space's start flow. Opening a plain New Conversation (or a different Space)
   // must never inherit an auto-prefilled Space coordinator prompt.
@@ -3092,9 +3098,8 @@ function NewChatLandingContent({
     }
     linkSpaceRef.current = undefined;
     syncsParkedDraftRef.current = false;
-    const kept = keptLinkedRef.current;
     keptLinkedRef.current = null;
-    if (kept !== null) forgetKeptLinkedPrompt(siblingSourceId, kept);
+    forgetKeptLinkedPrompt(siblingSourceId, null);
     if (
       draftState.draft !== null &&
       (draftState.draft.spaceId !== undefined ||
@@ -6604,10 +6609,10 @@ function NewChatLandingContent({
         forgetKeptLinkedPrompt(siblingSourceId, null);
         linkSpaceRef.current = undefined;
         const rawStored = readStoredLandingDraft(siblingSourceId, cacheUser);
-        const stored =
-          rawStored !== null && isStaleSpacePromptText(rawStored.message, currentSpaceStart)
-            ? null
-            : rawStored;
+        const storedIsStale =
+          rawStored !== null && isStaleSpacePromptText(rawStored.message, currentSpaceStart);
+        if (storedIsStale) storeLandingDraft(siblingSourceId, cacheUser, null);
+        const stored = storedIsStale ? null : rawStored;
         setMessage(stored?.message ?? "");
         resetTaggedMentionsRef.current(stored?.mentions);
         return;
@@ -6619,10 +6624,10 @@ function NewChatLandingContent({
       if (cacheUser === null) return;
       storedDraftPendingRef.current = false;
       const rawStored = readStoredLandingDraft(siblingSourceId, cacheUser);
-      const stored =
-        rawStored !== null && isStaleSpacePromptText(rawStored.message, currentSpaceStart)
-          ? null
-          : rawStored;
+      const storedIsStale =
+        rawStored !== null && isStaleSpacePromptText(rawStored.message, currentSpaceStart);
+      if (storedIsStale) storeLandingDraft(siblingSourceId, cacheUser, null);
+      const stored = storedIsStale ? null : rawStored;
       if (stored !== null) {
         setMessage(stored.message);
         resetTaggedMentionsRef.current(stored.mentions);
@@ -9064,6 +9069,8 @@ function NewChatLandingContent({
                               navigate(projectHomePath(name));
                             } else {
                               const params = new URLSearchParams(searchParams);
+                              params.delete(SPACE_START_PARAM);
+                              params.delete(SPACE_FULL_SCREEN_PARAM);
                               params.set("project", name);
                               navigate(`/?${params.toString()}`);
                             }

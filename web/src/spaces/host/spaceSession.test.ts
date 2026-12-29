@@ -915,11 +915,10 @@ describe("space session", () => {
     expect(opened.pathname).toBe("/");
     expect(opened.searchParams.get("space_start")).toBe("app-1");
     // The link itself names the space filling the screen, so a link with a prompt alone means
-    // the composer should show.
+    // the composer should show. Passively opening a space leaves New session's composer empty
+    // instead of prefilling the coordinator boilerplate.
     expect(opened.searchParams.get("space")).toBe("app-1");
-    expect(opened.searchParams.get("prompt")).toContain(
-      'This is my space session for "Team board"',
-    );
+    expect(opened.searchParams.has("prompt")).toBe(false);
   });
 
   it("opens New session without instructions for a viewer who cannot edit the space", async () => {

@@ -475,6 +475,7 @@ from omnigent.server.routes._sessions.helpers import (
     _stop_session_via_runner,
     _untargeted_elicitation_event,
     _usage_by_model_for_display,
+    _utc_day,
     _validate_session_workspace,
     _validate_terminal_launch_args,
     _validated_cost_control_mode_override,
