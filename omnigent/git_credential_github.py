@@ -159,8 +159,8 @@ def _install_broker_helper(server_url: str, host_id: str, token: str) -> None:
     """
     helper = (
         "!python3 -m omnigent.git_credential_github "
-        f"--server {shlex.quote(server_url)} --host-id {shlex.quote(host_id)} "
-        f"--host-token {shlex.quote(token)}"
+        f"--server={shlex.quote(server_url)} --host-id={shlex.quote(host_id)} "
+        f"--host-token={shlex.quote(token)}"
     )
     _git_config("--replace-all", "credential.https://github.com.helper", "")
     _git_config("--add", "credential.https://github.com.helper", helper)
@@ -441,6 +441,28 @@ def configure_clone_credentials(server_url: str, host_id: str) -> bool:
     return True
 
 
+def _normalize_option_argv(argv: list[str]) -> list[str]:
+    """Attach values to ``--server`` / ``--host-id`` / ``--host-token`` with ``=``.
+
+    ``OMNIGENT_HOST_TOKEN`` is base64url (``secrets.token_urlsafe``), so 1 in 64
+    tokens begins with ``-``. Python's ``argparse`` treats ``--host-token -abc``
+    as a missing argument followed by an unknown flag; rewriting to
+    ``--host-token=-abc`` keeps both legacy and new callers working safely.
+    """
+    value_flags = {"--server", "--host-id", "--host-token"}
+    normalized: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in value_flags and i + 1 < len(argv):
+            normalized.append(f"{arg}={argv[i + 1]}")
+            i += 2
+        else:
+            normalized.append(arg)
+            i += 1
+    return normalized
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--server", required=True)
@@ -448,7 +470,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host-token", required=True)
     # git passes the operation (get/store/erase) as the first positional arg.
     parser.add_argument("operation", nargs="?", default="get")
-    args, _ = parser.parse_known_args(argv)
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    args, _ = parser.parse_known_args(_normalize_option_argv(raw_argv))
 
     # Only ``get`` returns credentials; ``store``/``erase`` are no-ops (nothing
     # is persisted — the token is re-fetched next time).

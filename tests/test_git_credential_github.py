@@ -59,6 +59,43 @@ def test_store_and_erase_are_noops(monkeypatch: pytest.MonkeyPatch) -> None:
         assert h.main(["--server", "http://s", "--host-id", "h", "--host-token", "t", op]) == 0
 
 
+def test_dash_prefixed_host_token_works_in_cli_and_installed_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shlex
+
+    dash_token = "-abcDEF_123-xyz"
+    seen: list[tuple[str, str, str]] = []
+
+    def fake_fetch(server: str, host_id: str, token: str) -> dict[str, object]:
+        seen.append((server, host_id, token))
+        return {"connected": True, "username": "x-access-token", "token": "ghs_ok"}
+
+    monkeypatch.setattr(h, "_fetch", fake_fetch)
+
+    # 1. Legacy 2-arg form (`--host-token -abc...`)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("protocol=https\nhost=github.com\n\n"))
+    out1 = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out1)
+    assert h.main(["--server", "http://s", "--host-id", "hid", "--host-token", dash_token, "get"]) == 0
+    assert "password=ghs_ok" in out1.getvalue()
+    assert seen[-1] == ("http://s", "hid", dash_token)
+
+    # 2. Installed git credential helper uses `--host-token=<quoted>` and round-trips via shlex
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(h, "_git_config", lambda *args: calls.append(args))
+    h._install_broker_helper("http://s", "hid", dash_token)
+    helper_cmd = calls[1][2]
+    assert "--host-token=" in helper_cmd
+    argv = shlex.split(helper_cmd[1:])[3:] + ["get"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("protocol=https\nhost=github.com\n\n"))
+    out2 = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out2)
+    assert h.main(argv) == 0
+    assert "password=ghs_ok" in out2.getvalue()
+    assert seen[-1] == ("http://s", "hid", dash_token)
+
+
 def test_configure_host_git_resets_then_adds_broker_helper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

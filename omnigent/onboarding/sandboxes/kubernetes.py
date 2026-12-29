@@ -667,8 +667,8 @@ def _render_workspace_prep_command(
         # reads it in-process instead of persisting it or putting it in argv.
         helper_source = (
             "import os,sys; from omnigent.git_credential_github import main; "
-            f"sys.exit(main(['--server',{server_url!r},'--host-id',{host_id!r},"
-            f"'--host-token',os.environ[{HOST_TOKEN_ENV_VAR!r}],*sys.argv[1:]]))"
+            f"sys.exit(main(['--server='+{server_url!r},'--host-id='+{host_id!r},"
+            f"'--host-token='+os.environ[{HOST_TOKEN_ENV_VAR!r}],*sys.argv[1:]]))"
         )
         helper = f"!python3 -Ic {shlex.quote(helper_source)}"
         helper_key = "credential.https://github.com.helper"
