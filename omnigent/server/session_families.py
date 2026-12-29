@@ -47,13 +47,66 @@ def _require_editable_sibling_session(
         user_id, conv.id, LEVEL_EDIT, permissions, conversations, conversation=conv
     ):
         raise OmnigentError(f"Session {identifier} not found", code=ErrorCode.NOT_FOUND)
-    if conv.archived or is_session_closed(conv.labels, conv.title):
-        closed = is_session_closed(conv.labels, conv.title)
+    if conv.archived or is_session_closed(conv.labels, conv.title, conversation_id=conv.id):
+        closed = is_session_closed(conv.labels, conv.title, conversation_id=conv.id)
         raise OmnigentError(
             f"Session {identifier} is {'closed' if closed else 'archived'}; use another session",
             code=ErrorCode.FORBIDDEN,
         )
     return conv
+
+
+def resolve_side_chat_sibling_source(
+    source_id: str,
+    user_id: str | None,
+    conversations: ConversationStore,
+    permissions: PermissionStore | None,
+) -> Conversation:
+    """Resolve a side chat's live independent ancestor for nested promotion."""
+
+    def load_live(identifier: str) -> Conversation:
+        if permissions is not None and user_id is not None:
+            return _require_editable_sibling_session(
+                identifier, user_id, conversations, permissions
+            )
+        session_id = normalize_uuid(identifier)
+        conv = conversations.get_conversation(session_id) if session_id else None
+        if conv is None:
+            raise OmnigentError(f"Session {identifier} not found", code=ErrorCode.NOT_FOUND)
+        if conv.archived or is_session_closed(conv.labels, conv.title, conversation_id=conv.id):
+            closed = is_session_closed(conv.labels, conv.title, conversation_id=conv.id)
+            raise OmnigentError(
+                f"Session {identifier} is {'closed' if closed else 'archived'}; use another session",
+                code=ErrorCode.FORBIDDEN,
+            )
+        return conv
+
+    source = load_live(source_id)
+    seen: set[str] = {source.id}
+    while (
+        source.parent_conversation_id is not None
+        or source.side_chat_parent_id is not None
+        or source.labels.get(SIDE_CHAT_LABEL_KEY) == "1"
+    ):
+        next_id = (
+            source.parent_conversation_id
+            or source.side_chat_parent_id
+            or source.labels.get(SIDE_CHAT_SOURCE_LABEL_KEY)
+        )
+        if not next_id or next_id in seen:
+            break
+        source = load_live(next_id)
+        seen.add(source.id)
+    if (
+        source.parent_conversation_id is not None
+        or source.side_chat_parent_id is not None
+        or source.labels.get(SIDE_CHAT_LABEL_KEY) == "1"
+    ):
+        raise OmnigentError(
+            "Side chat has no independent parent session to nest under",
+            code=ErrorCode.INVALID_INPUT,
+        )
+    return source
 
 
 def authorize_sibling_source(

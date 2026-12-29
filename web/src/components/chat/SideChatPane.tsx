@@ -365,6 +365,7 @@ export function SideChatPane({
   emptyStatus,
   onSent,
   onSubmission,
+  onPromoteToNested,
 }: {
   childId: string;
   selectionParentId?: string;
@@ -397,6 +398,8 @@ export function SideChatPane({
   onSent?: () => void;
   /** Told the stable id of each message the composer sends now. */
   onSubmission?: (stableId: string) => void;
+  /** Promotes this side chat into a permanent nested session under its parent. */
+  onPromoteToNested?: () => Promise<void> | void;
 }) {
   const pending = isPendingSideChat(childId);
   // A grid cell edits its own composer entry, apart from a sub-agent tab of the same id.
@@ -633,6 +636,11 @@ export function SideChatPane({
   const serverInfo = useServerInfo();
   const queryClient = useQueryClient();
   const sessionOrchestrationEnabled = isFeatureEnabled(serverInfo, "session_orchestration");
+  const siblingSessionsEnabled = serverInfo !== "loading" && serverInfo.sibling_sessions === true;
+  const [promotingToNested, setPromotingToNested] = useState(false);
+  useEffect(() => {
+    setPromotingToNested(false);
+  }, [childId]);
   const showsWorking =
     (!readOnly || fullSession) &&
     (starting || computeIsTurnActive(sessionStatus, state.status === "streaming"));
@@ -909,29 +917,50 @@ export function SideChatPane({
             fullSession={fullSession}
           />
         )}
-        {!fullSession &&
-          !pending &&
-          !readOnly &&
-          !starting &&
-          !showsWorking &&
-          sourceChatId !== null &&
-          boundAgentId !== null &&
-          sessionOrchestrationEnabled &&
-          sideChatHasAnswer(bubbles) && (
+        {(() => {
+          const canShowSideActions =
+            !fullSession && !pending && !readOnly && !starting && !showsWorking && sourceChatId !== null;
+          const canSendToMain =
+            canShowSideActions &&
+            boundAgentId !== null &&
+            sessionOrchestrationEnabled &&
+            sideChatHasAnswer(bubbles);
+          const canPromoteToNested =
+            canShowSideActions && siblingSessionsEnabled && onPromoteToNested !== undefined;
+          if (!canSendToMain && !canPromoteToNested) return null;
+          return (
             <SideChatSendToMain
-              onClick={() => {
-                followSentMessage();
-                void useChatStore
-                  .getState()
-                  .send(sideChatSendToMainPrompt(sourceChatId), boundAgentId, undefined, {
-                    pinnedConversationId: childId,
-                  })
-                  .finally(
-                    () => void queryClient.invalidateQueries({ queryKey: ["session", childId] }),
-                  );
-              }}
+              promotingToNested={promotingToNested}
+              onPromoteToNested={
+                canPromoteToNested
+                  ? () => {
+                      if (promotingToNested) return;
+                      setPromotingToNested(true);
+                      void Promise.resolve(onPromoteToNested()).finally(() =>
+                        setPromotingToNested(false),
+                      );
+                    }
+                  : undefined
+              }
+              onClick={
+                canSendToMain && boundAgentId !== null && sourceChatId !== null
+                  ? () => {
+                      followSentMessage();
+                      void useChatStore
+                        .getState()
+                        .send(sideChatSendToMainPrompt(sourceChatId), boundAgentId, undefined, {
+                          pinnedConversationId: childId,
+                        })
+                        .finally(
+                          () =>
+                            void queryClient.invalidateQueries({ queryKey: ["session", childId] }),
+                        );
+                    }
+                  : undefined
+              }
             />
-          )}
+          );
+        })()}
         {composerBlock}
       </div>
     </SideChatScopes>

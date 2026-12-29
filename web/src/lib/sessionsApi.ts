@@ -1391,6 +1391,40 @@ export async function forkSession(
   return sessionFromWire(await readJsonOrThrow<SessionResponseWire>(res));
 }
 
+/**
+ * Promote a side chat into a permanent nested session under its parent:
+ * `POST /v1/sessions/{id}/promote-side-chat`.
+ *
+ * Generic forked side chats are promoted in place (preserving their transcript
+ * and native harness session); native Codex side chats are forked into a new
+ * nested session and archived.
+ *
+ * @param sessionId - Side-chat conversation id, e.g. "conv_side".
+ * @param options - Optional title override for the promoted session.
+ * @returns The promoted nested session snapshot.
+ */
+export async function promoteSideChatToNested(
+  sessionId: string,
+  options?: { title?: string },
+): Promise<Session> {
+  const body: Record<string, unknown> = {};
+  if (options?.title?.trim()) {
+    body.title = options.title.trim();
+  }
+  const res = await authenticatedFetch(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/promote-side-chat`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Omnigent-Client": getClientSurface(),
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  return sessionFromWire(await readJsonOrThrow<SessionResponseWire>(res));
+}
+
 /** A user prompt `/rewind` can return to. */
 export interface RewindPrompt {
   /** The prompt's item id, e.g. "msg_abc". */

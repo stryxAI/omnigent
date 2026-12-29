@@ -172,6 +172,8 @@ from omnigent.stores.conversation_store import (
     SCHEDULED_TASK_RUN_LABEL_KEY,
     SIDE_CHAT_COPY_ID_PREFIX_LEN,
     SIDE_CHAT_LABEL_KEY,
+    SIDE_CHAT_SOURCE_LABEL_KEY,
+    SIDE_CHAT_SOURCE_RESPONSE_LABEL_KEY,
     STARTUP_FAILURE_DETAIL_LABEL_KEYS,
     STARTUP_FAILURE_SETTLED_BY_LABEL,
     STARTUP_LABEL,
@@ -4542,6 +4544,37 @@ class SqlAlchemyConversationStore(ConversationStore):
                 )
 
         run_write_transaction(self._session_immediate, "move_session_nest", write)
+
+    def clear_side_chat_state(self, conversation_id: str) -> None:
+        """Remove side-chat markers so *conversation_id* becomes an independent session."""
+
+        def write(session: Session) -> None:
+            meta = session.get(
+                SqlConversationMetadata,
+                (current_workspace_id(), conversation_id),
+                with_for_update=True,
+            )
+            if meta is None:
+                raise ConversationNotFoundError(conversation_id)
+            meta.side_chat_parent_id = None
+            with self._profile_label_session(
+                session, operation="clear_side_chat_state"
+            ) as labels_session:
+                labels_session.execute(
+                    delete(SqlConversationLabel).where(
+                        SqlConversationLabel.workspace_id == current_workspace_id(),
+                        SqlConversationLabel.conversation_id == conversation_id,
+                        SqlConversationLabel.key.in_(
+                            (
+                                SIDE_CHAT_LABEL_KEY,
+                                SIDE_CHAT_SOURCE_LABEL_KEY,
+                                SIDE_CHAT_SOURCE_RESPONSE_LABEL_KEY,
+                            )
+                        ),
+                    )
+                )
+
+        run_write_transaction(self._session_immediate, "clear_side_chat_state", write)
 
     def set_family_pin(self, session_id: str, value: str, *, user_id: str | None) -> None:
         value = _prepare_label_updates({PINNED_LABEL_KEY: value})[PINNED_LABEL_KEY]

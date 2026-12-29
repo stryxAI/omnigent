@@ -2508,6 +2508,10 @@ class ConversationStore(ABC):
         """Move one independent session into a nest, or detach it with ``None``."""
         raise NotImplementedError
 
+    def clear_side_chat_state(self, conversation_id: str) -> None:
+        """Clear side-chat markers so *conversation_id* becomes an independent session."""
+        raise NotImplementedError
+
     def archive_conversation_if_project(
         self,
         conversation_id: str,

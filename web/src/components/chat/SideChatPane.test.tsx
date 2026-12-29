@@ -4117,6 +4117,64 @@ describe("Send to main chat", () => {
   });
 });
 
+describe("Open as nested", () => {
+  function renderSideChat({
+    siblingSessions = true,
+    idle = true,
+    onPromoteToNested = vi.fn(),
+    fullSession = false,
+  }: {
+    siblingSessions?: boolean;
+    idle?: boolean;
+    onPromoteToNested?: () => Promise<void> | void;
+    fullSession?: boolean;
+  } = {}) {
+    mockSession.labels = { "omnigent.side_chat": "1" };
+    mockSession.snapshot = { sideChatParentId: "conv_main" };
+    conversationRegistry.acquire(childId).setState({
+      sessionStatus: idle ? "idle" : "running",
+      blocks: [],
+    });
+    return {
+      onPromoteToNested,
+      ...renderPane(
+        <CapabilitiesProvider
+          info={{
+            ...FALLBACK_SERVER_INFO,
+            sibling_sessions: siblingSessions,
+            features: { session_orchestration: true },
+          }}
+        >
+          <SideChatPane
+            childId={childId}
+            fullSession={fullSession}
+            onPromoteToNested={onPromoteToNested}
+          />
+        </CapabilitiesProvider>,
+      ),
+    };
+  }
+
+  it("calls onPromoteToNested when clicked", () => {
+    const { onPromoteToNested } = renderSideChat();
+    fireEvent.click(screen.getByTestId("side-chat-promote-nested"));
+    expect(onPromoteToNested).toHaveBeenCalledTimes(1);
+  });
+
+  it("is hidden when sibling_sessions is disabled, mid-turn, or fullSession", () => {
+    renderSideChat({ siblingSessions: false });
+    expect(screen.queryByTestId("side-chat-promote-nested")).toBeNull();
+    cleanup();
+
+    renderSideChat({ idle: false });
+    expect(screen.queryByTestId("side-chat-promote-nested")).toBeNull();
+    cleanup();
+
+    renderSideChat({ fullSession: true });
+    expect(screen.queryByTestId("side-chat-promote-nested")).toBeNull();
+  });
+});
+
 it.each([
   ["nothing", ""],
   ["a space", " "],

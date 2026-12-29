@@ -348,6 +348,7 @@ from omnigent.server.schemas import (
     SessionListItem,
     SessionManagedHostRequest,
     SessionProjectSummary,
+    SessionPromoteSideChatRequest,
     SessionResponse,
     SessionRewindAttachment,
     SessionRewindRequest,
@@ -8225,6 +8226,256 @@ def register_core_routes(
             host_store=getattr(request.app.state, "host_store", None),
         )
         response.is_root_owner = await is_root_owner(user_id, new_conv.id, new_conv)
+        return response
+
+    # ── POST /sessions/{session_id}/promote-side-chat ───────────
+
+    @router.post(
+        "/sessions/{session_id}/promote-side-chat",
+        status_code=200,
+        response_model=None,
+        responses={200: {"model": SessionResponse}},
+    )
+    async def promote_side_chat(
+        request: Request,
+        session_id: str,
+        body: SessionPromoteSideChatRequest | None = None,
+    ) -> SessionResponse:
+        """
+        Promote a side chat into a permanent nested session under its parent.
+
+        Generic forked side chats (Antigravity, Claude Code, Pi, non-owner Codex)
+        are promoted in place — preserving their transcript, native harness
+        session, and shared pod placement with zero history copy. Native Codex
+        ephemeral side chats (``kind == "sub_agent"``) are forked into a new
+        independent session nested under the same parent and the old ephemeral
+        side chat is archived.
+        """
+        if not request.app.state.feature_flags.enabled(Feature.SIBLING_SESSIONS):
+            raise OmnigentError("Nested agents are disabled", code=ErrorCode.FORBIDDEN)
+        user_id = _get_user_id(request, auth_provider)
+        await _require_access(
+            user_id, session_id, LEVEL_OWNER, permission_store, conversation_store
+        )
+        conv = await asyncio.to_thread(conversation_store.get_conversation, session_id)
+        if conv is None:
+            raise _session_not_found()
+        if conv.archived:
+            raise OmnigentError(
+                "Cannot promote an archived side chat", code=ErrorCode.INVALID_INPUT
+            )
+
+        is_native_codex_side_chat = (
+            conv.kind == "sub_agent"
+            and conv.parent_conversation_id is not None
+            and _is_codex_native_subagent(conv)
+            and is_side_chat_child(conv.labels)
+        )
+        is_generic_side_chat = (
+            conv.kind == "default"
+            and conv.parent_conversation_id is None
+            and (
+                conv.side_chat_parent_id is not None
+                or conv.labels.get(SIDE_CHAT_LABEL_KEY) == "1"
+            )
+        )
+        if not is_generic_side_chat and not is_native_codex_side_chat:
+            raise OmnigentError("Session is not a side chat", code=ErrorCode.INVALID_INPUT)
+
+        raw_source_id = (
+            conv.parent_conversation_id
+            if is_native_codex_side_chat
+            else (conv.side_chat_parent_id or conv.labels.get(SIDE_CHAT_SOURCE_LABEL_KEY))
+        )
+        if not raw_source_id:
+            raise OmnigentError(
+                "Side chat has no parent session to nest under", code=ErrorCode.INVALID_INPUT
+            )
+
+        from omnigent.server.managed_hosts import MANAGED_SANDBOX_LABEL_NAMESPACE
+        from omnigent.server.session_families import resolve_side_chat_sibling_source
+
+        source = await asyncio.to_thread(
+            resolve_side_chat_sibling_source,
+            raw_source_id,
+            user_id,
+            conversation_store,
+            permission_store,
+        )
+        if source.id == conv.id:
+            raise OmnigentError(
+                "Side chat cannot be nested under itself", code=ErrorCode.INVALID_INPUT
+            )
+
+        factory = getattr(request.app.state, "factory", None)
+        if factory is not None and factory.may_be_enabled():
+            await _require_role_sessions_stay(factory, project_store, [conv], source.project_id)
+
+        # Fail fast if the parent's family has no room before mutating state.
+        await asyncio.to_thread(conversation_store.check_sibling_room, source.id)
+
+        requested_title = (body.title or "").strip() if body is not None else ""
+        existing_title = (conv.title or "").strip()
+        is_generic_title = not existing_title or existing_title.lower() == "side chat"
+        if requested_title:
+            resolved_title: str | None = requested_title[:256]
+        elif is_generic_title:
+            parent_title = (source.title or "").strip()
+            resolved_title = (
+                f"{parent_title} — Side chat"[:256] if parent_title else "Side chat"
+            )
+        else:
+            resolved_title = None
+
+        fence_options = project_fence_options(factory, user_id)
+
+        if is_native_codex_side_chat:
+            fork_title = resolved_title or existing_title or "Side chat"
+            forked = await _fork_session(
+                request,
+                session_id,
+                SessionForkRequest(title=fork_title, side_chat=False),
+                keep_sandbox_labels=True,
+            )
+            assert forked is not None
+            promoted_id = forked.id
+            promoted_conv = await asyncio.to_thread(
+                conversation_store.get_conversation, promoted_id
+            )
+            if (
+                promoted_conv is not None
+                and promoted_conv.host_id is None
+                and source.host_id is not None
+                and source.workspace is not None
+            ):
+                await asyncio.to_thread(
+                    conversation_store.set_host_id,
+                    promoted_id,
+                    source.host_id,
+                    workspace=source.workspace,
+                    git_branch=source.git_branch,
+                )
+            sandbox_labels = {
+                key: value
+                for key, value in (source.labels or {}).items()
+                if key.startswith(MANAGED_SANDBOX_LABEL_NAMESPACE)
+                and key not in ((promoted_conv.labels if promoted_conv else None) or {})
+            }
+            if sandbox_labels:
+                await asyncio.to_thread(
+                    conversation_store.set_labels, promoted_id, sandbox_labels
+                )
+            await asyncio.to_thread(
+                conversation_store.add_new_sibling,
+                source.id,
+                promoted_id,
+                user_id=user_id,
+                move_existing=True,
+                **fence_options,
+            )
+            try:
+                await asyncio.to_thread(
+                    conversation_store.update_conversation_with_changes,
+                    session_id,
+                    archived=True,
+                )
+            except Exception:
+                _logger.warning(
+                    "Failed to archive promoted native side chat %s",
+                    session_id,
+                    exc_info=True,
+                )
+        else:
+            promoted_id = session_id
+            if (
+                conv.host_id is None
+                and source.host_id is not None
+                and source.workspace is not None
+            ):
+                await asyncio.to_thread(
+                    conversation_store.set_host_id,
+                    session_id,
+                    source.host_id,
+                    workspace=source.workspace,
+                    git_branch=source.git_branch,
+                )
+            sandbox_labels = {
+                key: value
+                for key, value in (source.labels or {}).items()
+                if key.startswith(MANAGED_SANDBOX_LABEL_NAMESPACE)
+                and key not in (conv.labels or {})
+            }
+            if sandbox_labels:
+                await asyncio.to_thread(
+                    conversation_store.set_labels, session_id, sandbox_labels
+                )
+            # If the side chat was executing on another user's shared runner,
+            # clear the runner binding once it is no longer a side chat so the
+            # next turn launches a runner under the promoter's own token in the
+            # same sandbox host.
+            if (
+                conv.runner_id is not None
+                and runner_router is not None
+                and user_id is not None
+            ):
+                runner_owner = runner_router.runner_owner(conv.runner_id)
+                if runner_owner is not None and runner_owner != user_id:
+                    with contextlib.suppress(ValueError):
+                        await asyncio.to_thread(
+                            conversation_store.clear_runner_id,
+                            session_id,
+                            expected_runner=conv,
+                        )
+            await asyncio.to_thread(conversation_store.clear_side_chat_state, session_id)
+            await asyncio.to_thread(
+                conversation_store.add_new_sibling,
+                source.id,
+                session_id,
+                user_id=user_id,
+                move_existing=True,
+                **fence_options,
+            )
+            if resolved_title is not None:
+                await asyncio.to_thread(
+                    conversation_store.update_conversation_with_changes,
+                    session_id,
+                    title=resolved_title,
+                )
+            _announce_session_added(user_id, promoted_id)
+
+        promoted = await asyncio.to_thread(conversation_store.get_conversation, promoted_id)
+        if promoted is None:
+            raise _session_not_found()
+        promoted_harness = await asyncio.to_thread(_resolve_harness, promoted)
+        promoted_agent = (
+            await asyncio.to_thread(agent_store.get, promoted.agent_id)
+            if promoted.agent_id is not None
+            else None
+        )
+        promoted_items = await asyncio.to_thread(
+            conversation_store.list_items,
+            promoted.id,
+            limit=100,
+            order="desc",
+        )
+        level = await _get_permission_level(user_id, promoted.id, permission_store)
+        response = _build_session_response(
+            promoted,
+            list(reversed(promoted_items.data)),
+            "idle",
+            permission_level=level,
+            last_task_error=None,
+            agent_name=promoted_agent.name if promoted_agent is not None else None,
+            harness=promoted_harness,
+            owner=user_id,
+        )
+        response.side_chat_allowed = await side_chat_allowed(
+            user_id,
+            promoted.id,
+            promoted,
+            host_store=getattr(request.app.state, "host_store", None),
+        )
+        response.is_root_owner = await is_root_owner(user_id, promoted.id, promoted)
         return response
 
     # ── POST /sessions/{session_id}/managed-host ────────────────

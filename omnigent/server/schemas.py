@@ -3207,6 +3207,16 @@ def _check_managed_sandbox_target(host_id: str | None, workspaces: list[str]) ->
             ) from exc
 
 
+class SessionPromoteSideChatRequest(BaseModel):
+    """Request body for ``POST /v1/sessions/{session_id}/promote-side-chat``."""
+
+    title: str | None = Field(
+        default=None,
+        max_length=256,
+        description="Optional title for the promoted nested session.",
+    )
+
+
 class SessionForkRequest(_SandboxProfileSelection):
     """
     Request body for ``POST /v1/sessions/{source_id}/fork``.

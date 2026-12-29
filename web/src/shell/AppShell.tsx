@@ -4172,6 +4172,7 @@ function AppShellImpl() {
                     onMobileSideChatsOpenChange={setSideChatsPanelOpen}
                     onHasSideChatTabsChange={setHasSideChatTabs}
                     subagentPanelOpener={openSubagentInPanel}
+                    onOpenSession={openSessionPage}
                   />
                 )}
                 {/* The space a New session starts from, beside its composer. */}

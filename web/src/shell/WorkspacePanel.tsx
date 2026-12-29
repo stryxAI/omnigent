@@ -16,6 +16,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
+import { promoteSideChatToNested } from "@/lib/sessionsApi";
 import {
   type ComponentType,
   type CSSProperties,
@@ -1407,6 +1409,8 @@ interface WorkspacePanelProps {
   onHasSideChatTabsChange?: (hasSideChatTabs: boolean) => void;
   /** Opens a sub-agent from the Agents tab as a rail tab; absent where unsupported (Grid panes). */
   subagentPanelOpener?: SubagentPanelOpener;
+  /** Navigates to another session (used after promoting a side chat to a nested session). */
+  onOpenSession?: (sessionId: string) => void;
 }
 
 /** A closed tab that Reopen Closed Tab (⇧⌘T) can bring back. */
@@ -1549,7 +1553,9 @@ function WorkspacePanelImpl({
   onMobileSideChatsOpenChange,
   onHasSideChatTabsChange,
   subagentPanelOpener,
+  onOpenSession,
 }: WorkspacePanelProps) {
+  const queryClient = useQueryClient();
   const canMutateWorkspace = isEditorLevel(permissionLevel);
   const contentSearchInputRef = useRef<HTMLInputElement>(null);
   const [contentSearchFocusSession, setContentSearchFocusSession] = useState<string | null>(null);
@@ -2034,6 +2040,31 @@ function WorkspacePanelImpl({
   const selectedSideChat = sideChats.selected;
   const selectedSubagentId =
     selectedSideChat === null ? null : subagentSessionIdFromTab(selectedSideChat);
+  const promoteSideChat = useCallback(
+    async (childId: string) => {
+      try {
+        const customName = sideChats.names[childId]?.trim();
+        const promoted = await promoteSideChatToNested(
+          childId,
+          customName ? { title: customName } : undefined,
+        );
+        sideChats.close(childId);
+        onMobileSideChatsOpenChange?.(false);
+        void queryClient.invalidateQueries({ queryKey: ["sessions"] });
+        void queryClient.invalidateQueries({ queryKey: ["session", conversationId] });
+        void queryClient.invalidateQueries({ queryKey: ["session", promoted.id] });
+        onOpenSession?.(promoted.id);
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Couldn’t promote this side chat to a nested session.";
+        toast.error(message);
+      }
+    },
+    [conversationId, onMobileSideChatsOpenChange, onOpenSession, queryClient, sideChats],
+  );
+
   const renderSelectedSideChatPane = () => {
     if (selectedSideChat === null) return null;
     if (selectedSubagentId !== null) {
@@ -2057,6 +2088,7 @@ function WorkspacePanelImpl({
             (isMobile ? mobileSideChatsOpen : open && sideChatSelected) ? conversationId : undefined
           }
           onStart={(text) => startPendingSideChat(selectedSideChat, text)}
+          onPromoteToNested={onOpenSession ? () => promoteSideChat(selectedSideChat) : undefined}
           pendingHarness={sideChatHarness}
           parentIsRootOwner={sessionOwner}
           // Editors leave read-only to the pane (closed chats); others can't send.
