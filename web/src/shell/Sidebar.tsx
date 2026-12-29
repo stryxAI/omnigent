@@ -3106,6 +3106,7 @@ function SharedProjectFolder({
         projectId={project.id}
         placeholder
         shared={shared}
+        shareScope={project.share_scope ?? "shared"}
         expanded={expanded}
         homeActive={homeActive}
         onRowClick={onRowClick}
