@@ -6091,8 +6091,14 @@ def create_app(
     )
     from omnigent.server.routes.sandbox_inference import create_sandbox_inference_router
     from omnigent.server.routes.sandbox_profiles import create_sandbox_profiles_router
+    from omnigent.server.routes.stryx_bridge import create_stryx_bridge_router
     from omnigent.server.routes.stryx_git import create_stryx_git_router
     from omnigent.server.routes.stryx_mail import create_stryx_mail_router
+
+    app.include_router(
+        create_stryx_bridge_router(),
+        tags=["stryx-bridge"],
+    )
 
     app.include_router(
         create_sandbox_profiles_router(auth_provider=auth_provider),

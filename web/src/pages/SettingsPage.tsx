@@ -3410,6 +3410,11 @@ function AccountSection() {
   const [qrData, setQrData] = useState<{ url: string; expiresAt: number } | null>(null);
   const [qrNow, setQrNow] = useState(() => Math.floor(Date.now() / 1000));
   const [qrCopied, setQrCopied] = useState(false);
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [bridgeCopied, setBridgeCopied] = useState(false);
+  const bridgeOrigin =
+    typeof window !== "undefined" ? window.location.origin : "https://stryx-os.tail199424.ts.net";
+  const bridgeInstallCmd = `curl -fsSL ${bridgeOrigin}/stryx-bridge/install.sh | bash`;
 
   const mintMobileQr = useCallback(async () => {
     setQrLoading(true);
@@ -3546,6 +3551,17 @@ function AccountSection() {
               <SmartphoneIcon className="size-4" /> Connect mobile device (QR code)
             </Button>
           )}
+          <Button
+            variant="ghost"
+            className="w-full justify-start gap-2"
+            onClick={() => {
+              setBridgeCopied(false);
+              setBridgeOpen(true);
+            }}
+            componentId="settings.account.stryx_bridge"
+          >
+            <TerminalIcon className="size-4" /> Local hardware bridge (Linux)
+          </Button>
           <SettingsItem entry={ACCOUNT_SIGN_OUT_ENTRY}>
             <Button
               {...settingsControlProps(ACCOUNT_SIGN_OUT_ENTRY, "signOut")}
@@ -3642,6 +3658,81 @@ function AccountSection() {
               >
                 <RefreshCwIcon className="size-3.5" /> New QR code
               </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bridgeOpen} onOpenChange={setBridgeOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Local hardware bridge (stryx-bridge)</DialogTitle>
+            <DialogDescription>
+              Standalone static Linux binary (embedded SSH server, zero dependencies). Opens an
+              ephemeral Tailscale SSH tunnel to your PC while running; Ctrl+C cuts all sessions
+              immediately.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1 text-sm">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Quick install (Linux)</p>
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs">
+                <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap">
+                  {bridgeInstallCmd}
+                </code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 gap-1 px-2"
+                  onClick={() => {
+                    void copyText(bridgeInstallCmd).then(() => {
+                      setBridgeCopied(true);
+                      window.setTimeout(() => setBridgeCopied(false), 2000);
+                    });
+                  }}
+                >
+                  {bridgeCopied ? (
+                    <>
+                      <CheckIcon className="size-3.5" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <CopyIcon className="size-3.5" /> Copy
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Direct binary download</p>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="default" size="sm" className="gap-1.5">
+                  <a href="/stryx-bridge/download?arch=amd64" download="stryx-bridge">
+                    <DownloadIcon className="size-3.5" /> Linux x86_64 (amd64)
+                  </a>
+                </Button>
+                <Button asChild variant="outline" size="sm" className="gap-1.5">
+                  <a href="/stryx-bridge/download?arch=arm64" download="stryx-bridge">
+                    <DownloadIcon className="size-3.5" /> Linux ARM64
+                  </a>
+                </Button>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/70 bg-muted/20 p-3 text-xs text-muted-foreground space-y-1">
+              <p className="font-medium text-foreground">Usage</p>
+              <p>
+                1. Run <code className="rounded bg-muted px-1 py-0.5 text-foreground">stryx-bridge up</code> on your Linux PC.
+              </p>
+              <p>
+                2. Paste the one-time <code className="rounded bg-muted px-1 py-0.5 text-foreground">stryx-bridge-connect …</code> line in any Stryx OS session.
+              </p>
+              <p>
+                3. Press <code className="rounded bg-muted px-1 py-0.5 text-foreground">Ctrl+C</code> to disconnect and destroy the ephemeral key.
+              </p>
             </div>
           </div>
         </DialogContent>
