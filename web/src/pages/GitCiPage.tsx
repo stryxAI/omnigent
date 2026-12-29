@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRightIcon,
@@ -36,6 +36,7 @@ import {
 import { PageScroll } from "@/components/PageScroll";
 import { CiDagGraph } from "@/components/git/CiDagGraph";
 import { useDocumentTitle } from "@/lib/documentTitle";
+import { useSearchParams } from "@/lib/routing";
 import {
   approveStryxQueueItem,
   cancelStryxQueueItem,
@@ -73,6 +74,47 @@ type ActiveTab = "queue" | "ci" | "branches" | "artifacts" | "tokens";
 type RunStatusFilter = "all" | "active" | "failed" | "passed";
 type BranchFilterKind = "all" | "ci" | "queued";
 type ArtifactFilterKind = "all" | "pinned" | "main";
+
+const VALID_TABS: readonly ActiveTab[] = ["queue", "ci", "branches", "artifacts", "tokens"];
+const VALID_RUN_FILTERS: readonly RunStatusFilter[] = ["all", "active", "failed", "passed"];
+const VALID_BRANCH_FILTERS: readonly BranchFilterKind[] = ["all", "ci", "queued"];
+const VALID_ARTIFACT_FILTERS: readonly ArtifactFilterKind[] = ["all", "pinned", "main"];
+
+const TAB_LABELS: Record<ActiveTab, string> = {
+  queue: "Merge Queue",
+  ci: "Pipelines CI",
+  branches: "Branches",
+  artifacts: "Artefacts",
+  tokens: "Tokens",
+};
+
+function parseActiveTab(raw: string | null): ActiveTab {
+  if (raw && (VALID_TABS as readonly string[]).includes(raw)) {
+    return raw as ActiveTab;
+  }
+  return "queue";
+}
+
+function parseRunStatusFilter(raw: string | null): RunStatusFilter {
+  if (raw && (VALID_RUN_FILTERS as readonly string[]).includes(raw)) {
+    return raw as RunStatusFilter;
+  }
+  return "all";
+}
+
+function parseBranchFilter(raw: string | null): BranchFilterKind {
+  if (raw && (VALID_BRANCH_FILTERS as readonly string[]).includes(raw)) {
+    return raw as BranchFilterKind;
+  }
+  return "all";
+}
+
+function parseArtifactFilter(raw: string | null): ArtifactFilterKind {
+  if (raw && (VALID_ARTIFACT_FILTERS as readonly string[]).includes(raw)) {
+    return raw as ArtifactFilterKind;
+  }
+  return "all";
+}
 
 const BRANCHES_PAGE_SIZE = 50;
 
@@ -301,23 +343,121 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
 }
 
 export function GitCiPage() {
-  useDocumentTitle("Git & CI");
   const hasAccess = useStryxGitAccess();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>("queue");
-  const [selectedRepoName, setSelectedRepoName] = useState<string | null>(null);
+  // URL-backed navigation & view state (shareable links + browser Back/Forward)
+  const activeTab = parseActiveTab(searchParams.get("tab"));
+  const selectedRepoName = searchParams.get("repo")?.trim() || null;
+  const rawRunParam = searchParams.get("run");
+  const selectedRunId =
+    rawRunParam && /^\d+$/.test(rawRunParam) ? Number.parseInt(rawRunParam, 10) : null;
+  const selectedJobName = searchParams.get("job")?.trim() || null;
+  const showRepoAccess = searchParams.get("access") === "1";
+  const runStatusFilter =
+    activeTab === "ci" ? parseRunStatusFilter(searchParams.get("filter")) : "all";
+  const branchFilter =
+    activeTab === "branches" ? parseBranchFilter(searchParams.get("filter")) : "all";
+  const artifactFilter =
+    activeTab === "artifacts" ? parseArtifactFilter(searchParams.get("filter")) : "all";
+
+  const patchUrl = useCallback(
+    (
+      updates: Record<string, string | number | boolean | null | undefined>,
+      opts?: { replace?: boolean },
+    ) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(updates)) {
+            if (v === null || v === undefined || v === "" || v === false) {
+              next.delete(k);
+            } else {
+              next.set(k, v === true ? "1" : String(v));
+            }
+          }
+          return next;
+        },
+        { replace: opts?.replace ?? false },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const setActiveTab = useCallback(
+    (tab: ActiveTab, extra?: Record<string, string | number | boolean | null | undefined>) => {
+      patchUrl({
+        tab,
+        // Clear tab-specific params when switching tabs
+        run: tab === "ci" ? undefined : null,
+        job: tab === "ci" ? undefined : null,
+        filter: null,
+        ...(tab === "tokens" ? { access: null } : {}),
+        ...extra,
+      });
+    },
+    [patchUrl],
+  );
+
+  const setSelectedRepoName = useCallback(
+    (repo: string | null) => {
+      patchUrl({ repo, run: null, job: null, access: null });
+    },
+    [patchUrl],
+  );
+
+  const setSelectedRunId = useCallback(
+    (runId: number | null) => {
+      patchUrl({ run: runId, job: null });
+    },
+    [patchUrl],
+  );
+
+  const setSelectedJobName = useCallback(
+    (job: string | null) => {
+      patchUrl({ job });
+    },
+    [patchUrl],
+  );
+
+  const setShowRepoAccess = useCallback(
+    (val: boolean | ((prev: boolean) => boolean)) => {
+      const nextVal = typeof val === "function" ? val(showRepoAccess) : val;
+      patchUrl({ access: nextVal ? "1" : null }, { replace: true });
+    },
+    [patchUrl, showRepoAccess],
+  );
+
+  const setRunStatusFilter = useCallback(
+    (f: RunStatusFilter) => {
+      patchUrl({ filter: f === "all" ? null : f }, { replace: true });
+    },
+    [patchUrl],
+  );
+
+  const setBranchFilter = useCallback(
+    (f: BranchFilterKind) => {
+      patchUrl({ filter: f === "all" ? null : f }, { replace: true });
+    },
+    [patchUrl],
+  );
+
+  const setArtifactFilter = useCallback(
+    (f: ArtifactFilterKind) => {
+      patchUrl({ filter: f === "all" ? null : f }, { replace: true });
+    },
+    [patchUrl],
+  );
+
+  const docTitle = selectedRepoName
+    ? `${selectedRepoName} · ${TAB_LABELS[activeTab]} — Git & CI`
+    : `${TAB_LABELS[activeTab]} — Git & CI`;
+  useDocumentTitle(docTitle);
+
   const [repoSearch, setRepoSearch] = useState("");
-
-  // Pipelines CI state
-  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
-  const [selectedJobName, setSelectedJobName] = useState<string | null>(null);
-  const [runStatusFilter, setRunStatusFilter] = useState<RunStatusFilter>("all");
   const [runSearch, setRunSearch] = useState("");
-
-  // Branches table state
   const [branchSearch, setBranchSearch] = useState("");
-  const [branchFilter, setBranchFilter] = useState<BranchFilterKind>("all");
   const [branchOffset, setBranchOffset] = useState(0);
   const [confirmDeleteBranch, setConfirmDeleteBranch] = useState<string | null>(null);
 
@@ -327,7 +467,6 @@ export function GitCiPage() {
   const [newRepoVisibility, setNewRepoVisibility] = useState<"internal" | "private">("internal");
 
   // Repo access drawer state
-  const [showRepoAccess, setShowRepoAccess] = useState(false);
   const [memberUserId, setMemberUserId] = useState("");
   const [memberRole, setMemberRole] = useState<"read" | "write" | "admin">("write");
 
@@ -354,7 +493,6 @@ export function GitCiPage() {
 
   // Artifacts tab state
   const [artifactSearch, setArtifactSearch] = useState("");
-  const [artifactFilter, setArtifactFilter] = useState<ArtifactFilterKind>("all");
   const [showUploadArtifact, setShowUploadArtifact] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadName, setUploadName] = useState("");
@@ -610,10 +748,13 @@ export function GitCiPage() {
       setTriggerTarget(null);
       setSelectedJobsToRun([]);
       setRunAllJobs(false);
-      setSelectedRepoName(created.repo);
-      setSelectedRunId(created.id);
-      setSelectedJobName(null);
-      setActiveTab("ci");
+      patchUrl({
+        repo: created.repo,
+        tab: "ci",
+        run: created.id,
+        job: null,
+        filter: null,
+      });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-runs"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
     },
@@ -795,24 +936,34 @@ export function GitCiPage() {
   });
 
   const openRunInDag = (repo: string, runId: number) => {
-    setSelectedRepoName(repo);
-    setSelectedRunId(runId);
-    setSelectedJobName(null);
-    setRunStatusFilter("all");
     setRunSearch("");
-    setActiveTab("ci");
+    patchUrl({
+      repo,
+      tab: "ci",
+      run: runId,
+      job: null,
+      filter: null,
+      access: null,
+    });
   };
 
   const selectRepoFromRail = (name: string | null) => {
-    setSelectedRepoName(name);
     setBranchOffset(0);
     setConfirmDeleteBranch(null);
     setTriggerTarget(null);
     setQueueTarget(null);
-    setShowRepoAccess(false);
-    if (name === null && activeTab === "branches") {
-      setActiveTab("queue");
-    }
+    const nextTab =
+      name === null && (activeTab === "branches" || activeTab === "artifacts")
+        ? "queue"
+        : activeTab;
+    patchUrl({
+      repo: name,
+      tab: nextTab,
+      run: null,
+      job: null,
+      access: null,
+      filter: nextTab !== activeTab ? null : undefined,
+    });
   };
 
   if (!hasAccess) {
@@ -899,10 +1050,8 @@ export function GitCiPage() {
               <button
                 type="button"
                 onClick={() => {
-                  if (!selectedRepoName && repos[0]) {
-                    setSelectedRepoName(repos[0].name);
-                  }
-                  setActiveTab("branches");
+                  const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
+                  setActiveTab("branches", { repo: targetRepo });
                 }}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
@@ -923,10 +1072,8 @@ export function GitCiPage() {
               <button
                 type="button"
                 onClick={() => {
-                  if (!selectedRepoName && repos[0]) {
-                    setSelectedRepoName(repos[0].name);
-                  }
-                  setActiveTab("artifacts");
+                  const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
+                  setActiveTab("artifacts", { repo: targetRepo });
                 }}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
@@ -1592,8 +1739,8 @@ export function GitCiPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            if (!selectedRepoName && repos[0]) setSelectedRepoName(repos[0].name);
-                            setActiveTab("branches");
+                            const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
+                            setActiveTab("branches", { repo: targetRepo });
                           }}
                           className="text-primary hover:underline"
                         >
@@ -2001,7 +2148,6 @@ export function GitCiPage() {
                                 type="button"
                                 onClick={() => {
                                   setSelectedRunId(run.id);
-                                  setSelectedJobName(null);
                                 }}
                                 className={cn(
                                   "w-full text-left p-3 transition-colors space-y-1.5",
@@ -2521,8 +2667,13 @@ export function GitCiPage() {
                                         if (activeQ.run_id) {
                                           openRunInDag(selectedRepoObj.name, activeQ.run_id);
                                         } else {
-                                          setSelectedRepoName(selectedRepoObj.name);
-                                          setActiveTab("queue");
+                                          patchUrl({
+                                            repo: selectedRepoObj.name,
+                                            tab: "queue",
+                                            run: null,
+                                            job: null,
+                                            filter: null,
+                                          });
                                         }
                                       }}
                                       className={cn(
