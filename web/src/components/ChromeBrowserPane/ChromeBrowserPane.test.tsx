@@ -2715,6 +2715,41 @@ describe("ChromeBrowserPane with Chrome tabs in the workspace rail", () => {
       expect(openElsewhere).toHaveBeenCalledWith("conv_1", "https://wiki.example.com/page");
     });
 
+    it("reuses a blank New tab instead of opening a second tab for a chat link", async () => {
+      const blankTabs = [NEW_TAB];
+      writeSessionWorkspaceState("conv_1", { chromeBrowserOpen: true, chromeBrowserTabs: blankTabs });
+      queueChromeBrowserLink("conv_1", "http://localhost:3000/system");
+      render(<Rail />);
+      await act(async () => {
+        socket().receiveJson(stateOn(NEW_TAB.id, blankTabs));
+        socket().receiveJson(ready());
+      });
+
+      expect(socket().sentOfType("new_tab")).toEqual([]);
+      expect(socket().sentOfType("navigate")).toEqual([
+        { type: "navigate", url: "http://localhost:3000/system" },
+      ]);
+    });
+
+    it("selects an already-open tab when clicking the same link again", async () => {
+      const tabs = [
+        { id: "t1", title: "Stryx Shield", url: "http://localhost:3000/system" },
+        { id: "t2", title: "Docs", url: "https://example.org/" },
+      ];
+      writeSessionWorkspaceState("conv_1", { chromeBrowserOpen: true, chromeBrowserTabs: tabs });
+      render(<Rail />);
+      await act(async () => {
+        socket().receiveJson(stateOn("t2", tabs));
+        socket().receiveJson(ready());
+      });
+
+      act(() => queueChromeBrowserLink("conv_1", "http://localhost:3000/system"));
+
+      expect(socket().sentOfType("new_tab")).toEqual([]);
+      expect(socket().sentOfType("navigate")).toEqual([]);
+      expect(socket().sentOfType("select_tab")).toEqual([{ type: "select_tab", id: "t1" }]);
+    });
+
     it.each(["the session's runner is offline", "no connection comes in time"])(
       "sends a chat link to another browser when %s, though the rail has saved tabs",
       (reason) => {

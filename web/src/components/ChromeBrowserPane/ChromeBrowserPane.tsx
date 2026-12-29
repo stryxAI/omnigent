@@ -741,10 +741,28 @@ export function ChromeBrowserPane({
       return;
     }
     if (!liveRef.current) return;
+    // Reuse the active blank tab (e.g. Chrome's initial `about:blank` New tab) instead of
+    // leaving an empty "New tab" stranded beside the opened link, and select an existing tab
+    // when the exact URL is already open.
+    const current = browserRef.current;
+    const reuseBlankTab = current !== null && isNewTabUrl(current.url);
+    const existingTab =
+      !reuseBlankTab && railRef.current.railTabs
+        ? current?.tabs?.find((tab) => tab.url === link.url)
+        : undefined;
+    if (existingTab !== undefined) {
+      if (existingTab.id !== current?.tabId && !send({ type: "select_tab", id: existingTab.id })) {
+        return;
+      }
+      link.navigated = true;
+      userActionsRef.current += 1;
+      clearLink();
+      return;
+    }
     // A host that lists its tabs opens it in a new tab, shown once it opens, so no tab switch
-    // can hide it; an older host's tab on screen navigates. Counts as opened only once a live
-    // connection took it; else the next ready opens it.
-    const requestId = railRef.current.railTabs ? randomUUID() : undefined;
+    // can hide it; an older host's tab on screen (or an empty New tab) navigates in place.
+    // Counts as opened only once a live connection took it; else the next ready opens it.
+    const requestId = railRef.current.railTabs && !reuseBlankTab ? randomUUID() : undefined;
     const message: ChromeBrowserClientMessage =
       requestId === undefined
         ? { type: "navigate", url: link.url }
