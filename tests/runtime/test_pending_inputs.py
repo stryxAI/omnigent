@@ -985,6 +985,50 @@ def test_resolve_matching_text_keeps_a_typed_marker_distinct_from_a_generated_on
     assert [entry.pending_id for entry in drained.skipped] == [typed]
 
 
+def test_resolve_matching_text_matches_attachment_only_markers_and_preserves_author() -> None:
+    """Attachment-only uploads match their generated marker line so created_by is kept."""
+    pdf_entry = pending_inputs.record(
+        "conv_a",
+        [{"type": "input_file", "file_id": "file_1", "filename": "Rapport-N6C-H7-R2.pdf"}],
+        created_by="nicolas@stryx.ai",
+    )
+
+    drained = pending_inputs.resolve_matching_text(
+        "conv_a",
+        "[Attached: /home/omnigent/.omnigent/attachments/8165608253a7fce9f411ffcb781e094e/Rapport-N6C-H7-R2.pdf]",
+    )
+
+    assert drained.matched is not None
+    assert drained.matched.pending_id == pdf_entry
+    assert drained.matched.created_by == "nicolas@stryx.ai"
+    assert drained.match_method == "attachment_only_markers"
+    assert drained.skipped == []
+
+
+def test_resolve_matching_text_distinguishes_attachment_only_filenames() -> None:
+    """Attachment-only matching checks filenames so distinct uploads do not collide."""
+    first = pending_inputs.record(
+        "conv_a",
+        [{"type": "input_file", "file_id": "file_a", "filename": "alpha.pdf"}],
+        created_by="alice@example.com",
+    )
+    second = pending_inputs.record(
+        "conv_a",
+        [{"type": "input_file", "file_id": "file_b", "filename": "beta.pdf"}],
+        created_by="bob@example.com",
+    )
+
+    drained = pending_inputs.resolve_matching_text(
+        "conv_a",
+        "[Attached: /tmp/cache/beta_a1b2c3.pdf]",
+    )
+
+    assert drained.matched is not None
+    assert drained.matched.pending_id == second
+    assert drained.matched.created_by == "bob@example.com"
+    assert [entry.pending_id for entry in drained.skipped] == [first]
+
+
 def test_resolve_matching_text_identical_texts_drain_in_queue_order() -> None:
     """Identical texts are indistinguishable, so the oldest one takes the mirror."""
     first = pending_inputs.record("conv_a", [_text_block("yes")])

@@ -109,6 +109,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 import re
 import threading
 import time
@@ -119,7 +120,10 @@ from typing import Any, Literal
 
 from omnigent.db.workspace_cache import WorkspaceScopedCache
 from omnigent.entities.conversation import message_label
-from omnigent.inner.native_attachments import ATTACHMENT_MARKER_STRIP_PATTERN
+from omnigent.inner.native_attachments import (
+    ATTACHMENT_MARKER_STRIP_PATTERN,
+    _safe_attachment_filename,
+)
 from omnigent.native.input_diagnostics import input_attributes, log_input_event
 
 # Active pending work expires after ten minutes. Forwarded shell correlation
@@ -1115,6 +1119,14 @@ def resolve_matching_text(
                 ):
                     marker_matches.append(index)
             match_index = _prefer_live(marker_matches, interrupted)
+        if match_index is None and not shell_command:
+            match_method = "attachment_only_markers"
+            attachment_only_matches = [
+                index
+                for index, (_pid, entry) in enumerate(ordered)
+                if not texts[index] and _matches_attachment_only_markers(text, entry.content)
+            ]
+            match_index = _prefer_live(attachment_only_matches, interrupted)
         if match_index is None:
             return MatchedDrain(matched=None, skipped=[])
         if report_ambiguity:
@@ -1409,6 +1421,66 @@ def _strip_generated_markers(text: str, count: int) -> str:
             break
         text = stripped
     return text
+
+
+def _marker_basename(marker: str) -> str | None:
+    """Extract the filename portion from a single generated attachment marker."""
+    stripped = marker.strip()
+    if stripped.startswith("[Attached file: ") and stripped.endswith("]"):
+        raw = stripped[len("[Attached file: ") : -1].strip()
+    elif stripped.startswith("[Attached: ") and stripped.endswith("]"):
+        raw = stripped[len("[Attached: ") : -1].strip()
+    elif stripped.startswith("[Attachment ") and stripped.endswith(" could not be loaded]"):
+        return stripped[len("[Attachment ") : -len(" could not be loaded]")].strip()
+    else:
+        return None
+    # Handle both POSIX and Windows paths regardless of server OS.
+    return raw.replace("\\", "/").rsplit("/", 1)[-1] if raw else None
+
+
+def _matches_attachment_only_markers(text: str, content: list[dict[str, Any]]) -> bool:
+    """
+    Whether *text* consists solely of the generated attachment markers for *content*.
+
+    Allows attachment-only messages (no typed text) to correlate with their pending
+    entry — preserving ``created_by`` attribution and avoiding positional FIFO
+    fallback — while verifying filenames when present so distinct uploads never
+    collide.
+    """
+    blocks = [
+        block
+        for block in content
+        if isinstance(block, dict) and block.get("type") in _ATTACHMENT_BLOCK_TYPES
+    ]
+    if not blocks:
+        return False
+    markers: list[str] = []
+    remaining = text
+    for _ in range(len(blocks)):
+        match = _ONE_LEADING_ATTACHMENT_MARKER_RE.match(remaining)
+        if match is None:
+            return False
+        markers.append(match.group(0).strip())
+        remaining = remaining[match.end() :]
+    if _collapse_whitespace(remaining):
+        return False
+    for marker, block in zip(markers, blocks, strict=True):
+        raw_filename = block.get("filename")
+        if not isinstance(raw_filename, str) or not raw_filename.strip():
+            continue
+        actual = _marker_basename(marker)
+        if not actual:
+            return False
+        expected = _safe_attachment_filename(raw_filename, "")
+        if not expected:
+            continue
+        if actual == expected:
+            continue
+        # Collision suffix added by materialize_attachment: "<stem>_<hex><suffix>".
+        stem, suffix = os.path.splitext(expected)
+        if not (stem and actual.startswith(f"{stem}_") and actual.endswith(suffix)):
+            return False
+    return True
 
 
 def _shell_command_text(content: list[dict[str, Any]]) -> str:
