@@ -84,9 +84,9 @@ const VALID_ARTIFACT_FILTERS: readonly ArtifactFilterKind[] = ["all", "pinned", 
 
 const TAB_LABELS: Record<ActiveTab, string> = {
   queue: "Merge Queue",
-  ci: "Pipelines CI",
+  ci: "CI Pipelines",
   branches: "Branches",
-  artifacts: "Artefacts",
+  artifacts: "Artifacts",
   tokens: "Tokens",
 };
 
@@ -132,11 +132,12 @@ function formatDuration(startedAt: number | null, finishedAt: number | null): st
 
 function formatDateTime(ts: number | null | undefined): string {
   if (!ts) return "-";
-  return new Date(ts * 1000).toLocaleString("fr-FR", {
+  return new Date(ts * 1000).toLocaleString("en-US", {
+    month: "short",
     day: "2-digit",
-    month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   });
 }
 
@@ -146,8 +147,8 @@ function shortUser(userId: string): string {
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} o`;
-  const units = ["Ko", "Mo", "Go", "To"];
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
   let val = bytes / 1024;
   let u = 0;
   while (val >= 1024 && u < units.length - 1) {
@@ -279,7 +280,7 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
         )}
       >
         <ShieldCheckIcon className="h-3 w-3 shrink-0" />
-        À approuver
+        Needs Approval
       </span>
     );
   }
@@ -292,7 +293,7 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
         )}
       >
         <GitMergeIcon className="h-3 w-3 shrink-0" />
-        Mergé
+        Merged
       </span>
     );
   }
@@ -305,7 +306,7 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
         )}
       >
         <Loader2Icon className="h-3 w-3 shrink-0 animate-spin" />
-        {s === "rebasing" ? "Rebase" : "Tests CI"}
+        {s === "rebasing" ? "Rebasing" : "Running CI"}
       </span>
     );
   }
@@ -318,7 +319,7 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
         )}
       >
         <ClockIcon className="h-3 w-3 shrink-0" />
-        En file
+        Queued
       </span>
     );
   }
@@ -331,7 +332,7 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
         )}
       >
         <BanIcon className="h-3 w-3 shrink-0" />
-        Annulé
+        Cancelled
       </span>
     );
   }
@@ -343,7 +344,7 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
       )}
     >
       <XCircleIcon className="h-3 w-3 shrink-0" />
-      Échec
+      Failed
     </span>
   );
 }
@@ -351,20 +352,20 @@ function QueueStatusBadge({ status, compact = false }: { status: string; compact
 function RepoStatusDot({ status }: { status?: string | null }) {
   const s = (status ?? "").toLowerCase();
   if (s === "passed") {
-    return <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" title="Dernier CI : Passed" />;
+    return <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" title="Latest CI: Passed" />;
   }
   if (s === "running" || s === "queued") {
     return (
       <span
         className="h-2 w-2 rounded-full bg-sky-400 animate-pulse shrink-0"
-        title="CI en cours"
+        title="CI running"
       />
     );
   }
   if (s === "failed" || s === "timeout") {
-    return <span className="h-2 w-2 rounded-full bg-rose-400 shrink-0" title="Dernier CI : Échec" />;
+    return <span className="h-2 w-2 rounded-full bg-rose-400 shrink-0" title="Latest CI: Failed" />;
   }
-  return <span className="h-2 w-2 rounded-full bg-zinc-600 shrink-0" title="Aucun run CI" />;
+  return <span className="h-2 w-2 rounded-full bg-zinc-600 shrink-0" title="No CI runs" />;
 }
 
 function CopyButton({ text, label }: { text: string; label?: string }) {
@@ -380,10 +381,10 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
         });
       }}
       className="inline-flex items-center gap-1 rounded-md border border-border bg-background/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-      title="Copier"
+      title="Copy"
     >
       {copied ? <CheckIcon className="h-3 w-3 text-emerald-400" /> : <CopyIcon className="h-3 w-3" />}
-      {label ? <span>{copied ? "Copié" : label}</span> : null}
+      {label ? <span>{copied ? "Copied" : label}</span> : null}
     </button>
   );
 }
@@ -534,14 +535,12 @@ export function GitCiPage() {
   const [queueTicketRef, setQueueTicketRef] = useState("");
   const [queueTitle, setQueueTitle] = useState("");
   const [queueDescription, setQueueDescription] = useState("");
-  const [queueStrategy, setQueueStrategy] = useState<"squash" | "rebase">("squash");
   const [approvingQueueId, setApprovingQueueId] = useState<number | null>(null);
   const [expandedDiffIds, setExpandedDiffIds] = useState<Record<number, boolean>>({});
   const [expandedCommitIds, setExpandedCommitIds] = useState<Record<number, boolean>>({});
   const [editingQueueId, setEditingQueueId] = useState<number | null>(null);
   const [editQueueTitle, setEditQueueTitle] = useState("");
   const [editQueueDesc, setEditQueueDesc] = useState("");
-  const [editQueueStrategy, setEditQueueStrategy] = useState<"squash" | "rebase">("squash");
 
   // PAT state
   const [newTokenLabel, setNewTokenLabel] = useState("laptop");
@@ -832,7 +831,6 @@ export function GitCiPage() {
       parent_branch,
       title,
       description,
-      merge_strategy,
       ticket_ref,
     }: {
       repo: string;
@@ -841,7 +839,6 @@ export function GitCiPage() {
       parent_branch?: string;
       title?: string;
       description?: string;
-      merge_strategy?: "squash" | "rebase";
       ticket_ref?: string;
     }) =>
       enqueueStryxMerge(repo, {
@@ -850,7 +847,6 @@ export function GitCiPage() {
         parent_branch: parent_branch?.trim() || undefined,
         title: title?.trim() || undefined,
         description: description?.trim() || undefined,
-        merge_strategy: merge_strategy ?? "squash",
         ticket_ref: ticket_ref?.trim() || undefined,
       }),
     onSuccess: () => {
@@ -859,7 +855,6 @@ export function GitCiPage() {
       setQueueTicketRef("");
       setQueueTitle("");
       setQueueDescription("");
-      setQueueStrategy("squash");
       setActiveTab("queue");
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
@@ -872,13 +867,11 @@ export function GitCiPage() {
       itemId,
       title,
       description,
-      merge_strategy,
     }: {
       itemId: number;
       title: string;
       description: string;
-      merge_strategy: "squash" | "rebase";
-    }) => updateStryxQueueItem(itemId, { title, description, merge_strategy }),
+    }) => updateStryxQueueItem(itemId, { title, description }),
     onSuccess: () => {
       setEditingQueueId(null);
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
@@ -967,7 +960,7 @@ export function GitCiPage() {
       a.click();
       a.remove();
     } catch (err) {
-      setUploadStatusMsg(`Erreur de téléchargement : ${String(err)}`);
+      setUploadStatusMsg(`Download error: ${String(err)}`);
     } finally {
       setDownloadingArtifactId(null);
     }
@@ -1003,8 +996,8 @@ export function GitCiPage() {
       setShowUploadArtifact(false);
       setUploadStatusMsg(
         deduplicated
-          ? `Artefact #${artifact.id} (${artifact.name}) enregistré instantanément (dédupliqué SHA-256 sur S3).`
-          : `Artefact #${artifact.id} (${artifact.name}, ${formatBytes(artifact.size_bytes)}) envoyé vers OVH S3.`,
+          ? `Artifact #${artifact.id} (${artifact.name}) registered instantly (SHA-256 deduplicated on S3).`
+          : `Artifact #${artifact.id} (${artifact.name}, ${formatBytes(artifact.size_bytes)}) uploaded to OVH S3.`,
       );
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-artifacts"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
@@ -1077,9 +1070,9 @@ export function GitCiPage() {
       <PageScroll>
         <div className="mx-auto max-w-2xl px-6 py-16 text-center">
           <ShieldAlertIcon className="mx-auto h-10 w-10 text-muted-foreground mb-3" />
-          <h1 className="text-lg font-semibold">Accès restreint</h1>
+          <h1 className="text-lg font-semibold">Restricted Access</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            La vue Git &amp; CI est actuellement en aperçu privé.
+            The Git &amp; CI view is currently in private preview.
           </p>
         </div>
       </PageScroll>
@@ -1102,7 +1095,7 @@ export function GitCiPage() {
               <GitBranchIcon className="h-5 w-5 text-primary" />
               <h1 className="text-lg font-semibold tracking-tight">Git &amp; CI</h1>
               <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
-                Aperçu privé
+                Private Preview
               </span>
             </div>
 
@@ -1122,7 +1115,7 @@ export function GitCiPage() {
                 {totalAwaitingCount > 0 && (
                   <span
                     className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                    title="Branches en attente d'approbation"
+                    title="Branches awaiting approval"
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
                     {totalAwaitingCount}
@@ -1131,7 +1124,7 @@ export function GitCiPage() {
                 {totalRunningQueueCount > 0 && (
                   <span
                     className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
-                    title="Merges en cours"
+                    title="Merges in progress"
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
                     {totalRunningQueueCount}
@@ -1150,7 +1143,7 @@ export function GitCiPage() {
                 )}
               >
                 <LayersIcon className="h-3.5 w-3.5" />
-                Pipelines CI
+                CI Pipelines
               </button>
 
               <button
@@ -1189,7 +1182,7 @@ export function GitCiPage() {
                 )}
               >
                 <PackageIcon className="h-3.5 w-3.5" />
-                Artefacts
+                Artifacts
                 {(selectedRepoObj?.artifact_count ?? 0) > 0 && (
                   <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                     {selectedRepoObj?.artifact_count}
@@ -1237,7 +1230,7 @@ export function GitCiPage() {
                     "animate-spin",
                 )}
               />
-              Actualiser
+              Refresh
             </button>
             <button
               type="button"
@@ -1245,7 +1238,7 @@ export function GitCiPage() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 transition-opacity"
             >
               <PlusIcon className="h-3.5 w-3.5" />
-              Nouveau dépôt
+              New Repository
             </button>
           </div>
         </header>
@@ -1263,13 +1256,13 @@ export function GitCiPage() {
             }}
             className="rounded-xl border border-border bg-card p-4 space-y-3"
           >
-            <div className="text-sm font-medium">Créer un dépôt Git sur stryx-git</div>
+            <div className="text-sm font-medium">Create a Git repository on stryx-git</div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 type="text"
                 value={newRepoName}
                 onChange={(e) => setNewRepoName(e.target.value)}
-                placeholder="Nom du dépôt (ex. firmware-v2)"
+                placeholder="Repository name (e.g. firmware-v2)"
                 className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
                 required
               />
@@ -1280,8 +1273,8 @@ export function GitCiPage() {
                 }
                 className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
               >
-                <option value="internal">Interne (tous les @stryx.ai)</option>
-                <option value="private">Privé (membres explicites uniquement)</option>
+                <option value="internal">Internal (all @stryx.ai members)</option>
+                <option value="private">Private (explicit members only)</option>
               </select>
               <div className="flex items-center gap-2">
                 <button
@@ -1289,14 +1282,14 @@ export function GitCiPage() {
                   disabled={createRepoMut.isPending}
                   className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
                 >
-                  {createRepoMut.isPending ? "Création..." : "Créer"}
+                  {createRepoMut.isPending ? "Creating..." : "Create"}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowCreateRepo(false)}
                   className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
                 >
-                  Annuler
+                  Cancel
                 </button>
               </div>
             </div>
@@ -1311,10 +1304,10 @@ export function GitCiPage() {
           <section className="space-y-4 max-w-3xl">
             <div className="rounded-xl border border-border bg-card p-4 space-y-3">
               <div>
-                <h2 className="text-sm font-semibold">Créer un token Git personnel (PAT)</h2>
+                <h2 className="text-sm font-semibold">Create Personal Access Token (PAT)</h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Les pods Omnigent s&apos;authentifient automatiquement sans token. Utilise un PAT
-                  uniquement pour cloner/pousser depuis ton poste local (laptop).
+                  Omnigent pods authenticate automatically without a token. Use a PAT only to
+                  clone/push from your local workstation.
                 </p>
               </div>
               <form
@@ -1328,7 +1321,7 @@ export function GitCiPage() {
                   type="text"
                   value={newTokenLabel}
                   onChange={(e) => setNewTokenLabel(e.target.value)}
-                  placeholder="Label (ex. laptop-henri)"
+                  placeholder="Label (e.g. laptop-henri)"
                   className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm"
                 />
                 <button
@@ -1337,19 +1330,19 @@ export function GitCiPage() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
                 >
                   <PlusIcon className="h-3.5 w-3.5" />
-                  Générer
+                  Generate
                 </button>
               </form>
               {createdTokenSecret && (
                 <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-2">
                   <div className="text-xs font-medium text-emerald-300">
-                    Token généré (affiché une seule fois) :
+                    Token generated (shown only once):
                   </div>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 truncate rounded bg-background/80 px-2 py-1 text-xs font-mono">
                       {createdTokenSecret}
                     </code>
-                    <CopyButton text={createdTokenSecret} label="Copier" />
+                    <CopyButton text={createdTokenSecret} label="Copy" />
                   </div>
                 </div>
               )}
@@ -1357,12 +1350,12 @@ export function GitCiPage() {
 
             <div className="rounded-xl border border-border bg-card overflow-hidden">
               <div className="border-b border-border px-4 py-2.5 text-xs font-semibold text-muted-foreground">
-                Tokens existants
+                Existing Tokens
               </div>
               {tokensQuery.isLoading ? (
-                <div className="p-4 text-xs text-muted-foreground">Chargement...</div>
+                <div className="p-4 text-xs text-muted-foreground">Loading...</div>
               ) : (tokensQuery.data ?? []).length === 0 ? (
-                <div className="p-4 text-xs text-muted-foreground">Aucun token créé.</div>
+                <div className="p-4 text-xs text-muted-foreground">No tokens created yet.</div>
               ) : (
                 <div className="divide-y divide-border/70">
                   {(tokensQuery.data ?? []).map((t) => (
@@ -1376,16 +1369,16 @@ export function GitCiPage() {
                           <code className="text-[11px] text-muted-foreground">{t.id}</code>
                           {t.revoked_at ? (
                             <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-400">
-                              Révoqué
+                              Revoked
                             </span>
                           ) : (
                             <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-400">
-                              Actif
+                              Active
                             </span>
                           )}
                         </div>
                         <div className="text-[11px] text-muted-foreground">
-                          {t.user_id} · créé le {formatDateTime(t.created_at)} · dernier usage{" "}
+                          {t.user_id} · created {formatDateTime(t.created_at)} · last used{" "}
                           {formatDateTime(t.last_used_at)}
                         </div>
                       </div>
@@ -1397,7 +1390,7 @@ export function GitCiPage() {
                           className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
                         >
                           <Trash2Icon className="h-3 w-3" />
-                          Révoquer
+                          Revoke
                         </button>
                       )}
                     </div>
@@ -1415,7 +1408,7 @@ export function GitCiPage() {
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-foreground inline-flex items-center gap-1.5">
                     <FolderGit2Icon className="h-3.5 w-3.5 text-muted-foreground" />
-                    Dépôts ({repos.length})
+                    Repositories ({repos.length})
                   </span>
                 </div>
                 <div className="relative">
@@ -1424,7 +1417,7 @@ export function GitCiPage() {
                     type="text"
                     value={repoSearch}
                     onChange={(e) => setRepoSearch(e.target.value)}
-                    placeholder="Filtrer un dépôt..."
+                    placeholder="Filter repositories..."
                     className="w-full rounded-lg border border-border bg-background pl-8 pr-2.5 py-1 text-xs placeholder:text-muted-foreground/70 focus:outline-none focus:border-primary"
                   />
                 </div>
@@ -1442,7 +1435,7 @@ export function GitCiPage() {
                         : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                     )}
                   >
-                    <span className="truncate">Tous les dépôts</span>
+                    <span className="truncate">All repositories</span>
                     <div className="flex items-center gap-1 shrink-0">
                       {totalAwaitingCount > 0 && (
                         <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
@@ -1465,11 +1458,11 @@ export function GitCiPage() {
                 {reposQuery.isLoading ? (
                   <div className="p-3 text-xs text-muted-foreground flex items-center gap-2">
                     <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                    Chargement...
+                    Loading...
                   </div>
                 ) : visibleRailRepos.length === 0 ? (
                   <div className="p-3 text-xs text-muted-foreground text-center">
-                    Aucun dépôt trouvé.
+                    No repositories found.
                   </div>
                 ) : (
                   visibleRailRepos.map((repo) => {
@@ -1497,7 +1490,7 @@ export function GitCiPage() {
                           {repo.visibility === "private" && (
                             <LockIcon
                               className="h-3 w-3 text-amber-400 shrink-0"
-                              aria-label="Dépôt privé"
+                              aria-label="Private repository"
                             />
                           )}
                         </div>
@@ -1505,7 +1498,7 @@ export function GitCiPage() {
                           {awaitCnt > 0 && (
                             <span
                               className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                              title={`${awaitCnt} branche(s) à approuver`}
+                              title={`${awaitCnt} branch(es) awaiting approval`}
                             >
                               {awaitCnt}
                             </span>
@@ -1513,7 +1506,7 @@ export function GitCiPage() {
                           {runCnt > 0 && (
                             <span
                               className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
-                              title={`${runCnt} merge(s) en cours`}
+                              title={`${runCnt} merge(s) in progress`}
                             >
                               {runCnt}
                             </span>
@@ -1553,8 +1546,8 @@ export function GitCiPage() {
                         )}
                         title={
                           selectedRepoObj.visibility === "private"
-                            ? "Privé : seuls les admins et membres explicites y ont accès"
-                            : "Interne : tous les membres @stryx.ai y ont accès (guests bloqués sauf exception)"
+                            ? "Private: only admins and explicit members have access"
+                            : "Internal: all @stryx.ai members have access (external guests blocked unless explicitly added)"
                         }
                       >
                         {selectedRepoObj.visibility === "private" ? (
@@ -1562,14 +1555,14 @@ export function GitCiPage() {
                         ) : (
                           <UsersIcon className="h-2.5 w-2.5" />
                         )}
-                        {selectedRepoObj.visibility === "private" ? "Privé" : "Interne"}
+                        {selectedRepoObj.visibility === "private" ? "Private" : "Internal"}
                         {(selectedRepoObj.member_count ?? 0) > 0 && (
                           <span className="opacity-80">+{selectedRepoObj.member_count}</span>
                         )}
                       </span>
                       <span
                         className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
-                        title="Branches protégées (merge uniquement via Merge Queue)"
+                        title="Protected branches (merge via Merge Queue only)"
                       >
                         <ShieldCheckIcon className="h-2.5 w-2.5" />
                         {selectedRepoObj.protected_branches}
@@ -1588,7 +1581,7 @@ export function GitCiPage() {
                           onClick={() =>
                             openRunInDag(selectedRepoObj.name, selectedRepoObj.latest_run!.id)
                           }
-                          title={`Ouvrir le dernier run CI (#${selectedRepoObj.latest_run.id})`}
+                          title={`Open latest CI run (#${selectedRepoObj.latest_run.id})`}
                         >
                           <StatusBadge status={selectedRepoObj.latest_run.status} compact />
                         </button>
@@ -1604,7 +1597,7 @@ export function GitCiPage() {
                         )}
                       >
                         <UsersIcon className="h-3 w-3" />
-                        Accès
+                        Access
                       </button>
                       {activeTab !== "branches" && (
                         <button
@@ -1625,11 +1618,11 @@ export function GitCiPage() {
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <div className="font-semibold text-sm">
-                            Accès au dépôt <code>{selectedRepoObj.name}</code>
+                            Repository Access: <code>{selectedRepoObj.name}</code>
                           </div>
                           <p className="text-muted-foreground mt-0.5">
-                            Annuaire partagé avec Stryx OS (Slack / Omnigent) — droits gérés
-                            indépendamment des projets.
+                            Shared Stryx OS directory (Slack / Omnigent) — permissions managed
+                            independently from projects.
                           </p>
                         </div>
                         <button
@@ -1637,25 +1630,25 @@ export function GitCiPage() {
                           onClick={() => setShowRepoAccess(false)}
                           className="text-muted-foreground hover:text-foreground"
                         >
-                          Fermer
+                          Close
                         </button>
                       </div>
 
                       {repoAccessQuery.isLoading ? (
                         <div className="flex items-center gap-2 text-muted-foreground py-2">
                           <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                          Chargement des accès...
+                          Loading access settings...
                         </div>
                       ) : repoAccessQuery.data ? (
                         <div className="space-y-4">
                           {/* Visibility toggle */}
                           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
                             <div className="space-y-0.5">
-                              <div className="font-medium">Visibilité par défaut</div>
+                              <div className="font-medium">Default visibility</div>
                               <div className="text-[11px] text-muted-foreground">
                                 {repoAccessQuery.data.visibility === "private"
-                                  ? "Privé : seuls les admins et les membres ci-dessous peuvent accéder au code."
-                                  : "Interne : tous les membres @stryx.ai ont accès R/W sur les branches de travail ; les guests externes sont bloqués sauf ajout ci-dessous."}
+                                  ? "Private: only admins and the explicit members below can access this repository."
+                                  : "Internal: all @stryx.ai members have R/W access to feature branches; external guests are blocked unless added below."}
                               </div>
                             </div>
                             {repoAccessQuery.data.can_manage && (
@@ -1676,7 +1669,7 @@ export function GitCiPage() {
                                       : "text-muted-foreground hover:text-foreground",
                                   )}
                                 >
-                                  Interne (@stryx.ai)
+                                  Internal (@stryx.ai)
                                 </button>
                                 <button
                                   type="button"
@@ -1694,7 +1687,7 @@ export function GitCiPage() {
                                       : "text-muted-foreground hover:text-foreground",
                                   )}
                                 >
-                                  Privé
+                                  Private
                                 </button>
                               </div>
                             )}
@@ -1703,7 +1696,7 @@ export function GitCiPage() {
                           {/* Explicit Members / Guests */}
                           <div className="space-y-2.5">
                             <div className="font-medium">
-                              Accès nominatifs ({repoAccessQuery.data.members.length})
+                              Explicit members ({repoAccessQuery.data.members.length})
                             </div>
 
                             {repoAccessQuery.data.can_manage && (
@@ -1725,7 +1718,7 @@ export function GitCiPage() {
                                   className="min-w-[220px] flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
                                   required
                                 >
-                                  <option value="">Sélectionner un utilisateur Stryx OS...</option>
+                                  <option value="">Select a Stryx OS user...</option>
                                   {repoAccessQuery.data.directory_users.map((u) => (
                                     <option key={u.user_id} value={u.user_id}>
                                       {u.user_id}
@@ -1744,9 +1737,9 @@ export function GitCiPage() {
                                   }
                                   className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
                                 >
-                                  <option value="read">Lecture seule</option>
-                                  <option value="write">Écriture (branches)</option>
-                                  <option value="admin">Admin dépôt</option>
+                                  <option value="read">Read only</option>
+                                  <option value="write">Write (branches)</option>
+                                  <option value="admin">Repo Admin</option>
                                 </select>
                                 <button
                                   type="submit"
@@ -1754,14 +1747,14 @@ export function GitCiPage() {
                                   className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
                                 >
                                   <PlusIcon className="h-3.5 w-3.5" />
-                                  Ajouter
+                                  Add
                                 </button>
                               </form>
                             )}
 
                             {repoAccessQuery.data.members.length === 0 ? (
                               <div className="text-[11px] text-muted-foreground italic">
-                                Aucune exception nominative configurée sur ce dépôt.
+                                No explicit member overrides configured on this repository.
                               </div>
                             ) : (
                               <div className="divide-y divide-border/60 rounded-lg border border-border/70">
@@ -1783,10 +1776,10 @@ export function GitCiPage() {
                                         )}
                                       >
                                         {m.role === "admin"
-                                          ? "Admin dépôt"
+                                          ? "Repo Admin"
                                           : m.role === "write"
-                                            ? "Écriture"
-                                            : "Lecture"}
+                                            ? "Write"
+                                            : "Read"}
                                       </span>
                                     </div>
                                     {repoAccessQuery.data.can_manage && (
@@ -1802,7 +1795,7 @@ export function GitCiPage() {
                                         className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-400 hover:bg-rose-500/10"
                                       >
                                         <Trash2Icon className="h-3 w-3" />
-                                        Retirer
+                                        Remove
                                       </button>
                                     )}
                                   </div>
@@ -1825,23 +1818,23 @@ export function GitCiPage() {
                     <div className="flex items-center justify-between gap-2 border-b border-border bg-amber-500/[0.05] px-4 py-2.5">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
                         <ShieldCheckIcon className="h-3.5 w-3.5" />
-                        En attente d&apos;approbation ({awaitingApprovalItems.length})
+                        Awaiting Approval ({awaitingApprovalItems.length})
                       </span>
                       <span className="text-[11px] text-muted-foreground">
-                        {selectedRepoName ? `Dépôt : ${selectedRepoName}` : "Tous les dépôts"} · 1
-                        clic pour valider et lancer le merge
+                        {selectedRepoName ? `Repository: ${selectedRepoName}` : "All repositories"} ·
+                        1 click to approve and squash-merge
                       </span>
                     </div>
                     {queueQuery.isLoading ? (
                       <div className="p-5 text-xs text-muted-foreground flex items-center gap-2">
                         <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                        Chargement...
+                        Loading...
                       </div>
                     ) : awaitingApprovalItems.length === 0 ? (
                       <div className="p-6 text-xs text-muted-foreground text-center">
-                        Aucune branche en attente d&apos;approbation
-                        {selectedRepoName ? ` sur ${selectedRepoName}` : ""}. Soumets une branche
-                        depuis un pod agentiel ou via l&apos;onglet{" "}
+                        No branches awaiting approval
+                        {selectedRepoName ? ` on ${selectedRepoName}` : ""}. Submit a branch from an
+                        agent pod or from the{" "}
                         <button
                           type="button"
                           onClick={() => {
@@ -1851,8 +1844,8 @@ export function GitCiPage() {
                           className="text-primary hover:underline"
                         >
                           Branches
-                        </button>
-                        .
+                        </button>{" "}
+                        tab.
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70">
@@ -1884,7 +1877,7 @@ export function GitCiPage() {
                                     {depth > 0 && (
                                       <span
                                         className="font-mono text-xs text-primary/70 select-none"
-                                        title={`Empilée sur ${item.parent_branch}`}
+                                        title={`Stacked on ${item.parent_branch}`}
                                       >
                                         └─
                                       </span>
@@ -1909,15 +1902,15 @@ export function GitCiPage() {
                                             ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
                                             : "border-sky-500/30 bg-sky-500/10 text-sky-300",
                                         )}
-                                        title={item.blocked_reason ?? `Branche parente : ${item.parent_branch}`}
+                                        title={item.blocked_reason ?? `Parent branch: ${item.parent_branch}`}
                                       >
                                         <LayersIcon className="h-2.5 w-2.5" />
-                                        sur {item.parent_branch}
+                                        on {item.parent_branch}
                                       </span>
                                     )}
                                     {item.stale && (
                                       <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
-                                        Branche mise à jour — re-soumettre
+                                        Branch updated — re-submit
                                       </span>
                                     )}
                                     {item.source_project && (
@@ -1957,7 +1950,7 @@ export function GitCiPage() {
                                         )}
                                         <span>
                                           {diff.ahead} commit{diff.ahead > 1 ? "s" : ""} ·{" "}
-                                          {diff.files_changed} fichier
+                                          {diff.files_changed} file
                                           {diff.files_changed > 1 ? "s" : ""}
                                         </span>
                                         <span className="font-mono">
@@ -1977,7 +1970,7 @@ export function GitCiPage() {
                                             }
                                             className="text-primary hover:underline"
                                           >
-                                            {expanded ? "Masquer fichiers" : "Voir fichiers"}
+                                            {expanded ? "Hide files" : "Show files"}
                                           </button>
                                         )}
                                         {(diff.commits?.length ?? 0) > 0 && (
@@ -1992,7 +1985,7 @@ export function GitCiPage() {
                                             className="text-primary hover:underline"
                                           >
                                             {expandedCommitIds[item.id]
-                                              ? "Masquer commits"
+                                              ? "Hide commits"
                                               : `Commits (${diff.commits!.length})`}
                                           </button>
                                         )}
@@ -2007,21 +2000,18 @@ export function GitCiPage() {
                                           setEditingQueueId(item.id);
                                           setEditQueueTitle(item.title ?? diff?.subject ?? "");
                                           setEditQueueDesc(item.description ?? diff?.body ?? "");
-                                          setEditQueueStrategy(
-                                            item.merge_strategy === "rebase" ? "rebase" : "squash",
-                                          );
                                         }
                                       }}
                                       className="inline-flex items-center gap-1 text-primary hover:underline"
                                     >
                                       <PencilIcon className="h-3 w-3" />
                                       {editingQueueId === item.id
-                                        ? "Fermer éditeur"
+                                        ? "Close editor"
                                         : item.description
-                                          ? "Éditer message"
-                                          : "Ajouter notes"}
+                                          ? "Edit message"
+                                          : "Add notes"}
                                     </button>
-                                    <span>Soumis par {shortUser(item.requested_by)}</span>
+                                    <span>Submitted by {shortUser(item.requested_by)}</span>
                                     <span>{formatDateTime(item.created_at)}</span>
                                   </div>
 
@@ -2032,7 +2022,7 @@ export function GitCiPage() {
                                         parentFailed ? "text-rose-300" : "text-amber-300/90",
                                       )}
                                     >
-                                      {item.blocked_reason} (peut être pré-approuvée)
+                                      {item.blocked_reason} (can be pre-approved)
                                     </div>
                                   )}
 
@@ -2053,18 +2043,13 @@ export function GitCiPage() {
                                       </button>
                                     ) : (
                                       <span className="text-[11px] text-muted-foreground italic">
-                                        CI lancée automatiquement après rebase sur{" "}
+                                        CI runs automatically after rebasing onto{" "}
                                         {item.target_branch}
                                       </span>
                                     )}
-                                    <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                                      {item.merge_strategy === "rebase"
-                                        ? "Rebase & FF"
-                                        : "Squash & Merge"}
-                                    </span>
                                     {item.delete_branch && (
                                       <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                        suppr. branche auto
+                                        auto-delete branch
                                       </span>
                                     )}
                                   </div>
@@ -2082,7 +2067,7 @@ export function GitCiPage() {
                                     ) : (
                                       <ShieldCheckIcon className="h-3.5 w-3.5" />
                                     )}
-                                    Approuver &amp; Merger
+                                    Approve &amp; Squash
                                   </button>
                                   <button
                                     type="button"
@@ -2091,7 +2076,7 @@ export function GitCiPage() {
                                     className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
                                   >
                                     <BanIcon className="h-3.5 w-3.5" />
-                                    Rejeter
+                                    Reject
                                   </button>
                                 </div>
                               </div>
@@ -2099,68 +2084,47 @@ export function GitCiPage() {
                               {editingQueueId === item.id && (
                                 <div className="rounded-lg border border-primary/40 bg-background/90 p-3 space-y-2.5 text-xs">
                                   <div className="text-[11px] font-medium text-muted-foreground">
-                                    Message du commit sur <code>{item.target_branch}</code> (Squash
-                                    &amp; Merge)
+                                    Squash commit message on <code>{item.target_branch}</code>
                                   </div>
                                   <input
                                     type="text"
                                     value={editQueueTitle}
                                     onChange={(e) => setEditQueueTitle(e.target.value)}
-                                    placeholder="Titre du commit (1re ligne)"
+                                    placeholder="Commit title (first line)"
                                     className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium"
                                   />
                                   <textarea
                                     rows={5}
                                     value={editQueueDesc}
                                     onChange={(e) => setEditQueueDesc(e.target.value)}
-                                    placeholder="Pourquoi, comment, résultats quantitatifs (simu / essais)..."
+                                    placeholder="Why, how, quantitative results (simulation / benchmarks / tests)..."
                                     className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
                                   />
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <select
-                                      value={editQueueStrategy}
-                                      onChange={(e) =>
-                                        setEditQueueStrategy(
-                                          e.target.value === "rebase" ? "rebase" : "squash",
-                                        )
-                                      }
-                                      className="rounded-lg border border-border bg-card px-2 py-1 text-xs"
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingQueueId(null)}
+                                      className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
                                     >
-                                      <option value="squash">
-                                        Squash &amp; Merge (1 commit propre sur {item.target_branch}
-                                        )
-                                      </option>
-                                      <option value="rebase">
-                                        Rebase &amp; Fast-forward (garder chaque commit)
-                                      </option>
-                                    </select>
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => setEditingQueueId(null)}
-                                        className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-                                      >
-                                        Annuler
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={updateQueueItemMut.isPending}
-                                        onClick={() =>
-                                          updateQueueItemMut.mutate({
-                                            itemId: item.id,
-                                            title: editQueueTitle,
-                                            description: editQueueDesc,
-                                            merge_strategy: editQueueStrategy,
-                                          })
-                                        }
-                                        className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                                      >
-                                        {updateQueueItemMut.isPending && (
-                                          <Loader2Icon className="h-3 w-3 animate-spin" />
-                                        )}
-                                        Enregistrer
-                                      </button>
-                                    </div>
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={updateQueueItemMut.isPending}
+                                      onClick={() =>
+                                        updateQueueItemMut.mutate({
+                                          itemId: item.id,
+                                          title: editQueueTitle,
+                                          description: editQueueDesc,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                                    >
+                                      {updateQueueItemMut.isPending && (
+                                        <Loader2Icon className="h-3 w-3 animate-spin" />
+                                      )}
+                                      Save
+                                    </button>
                                   </div>
                                 </div>
                               )}
@@ -2224,15 +2188,15 @@ export function GitCiPage() {
                   <div className="rounded-xl border border-border bg-card overflow-hidden">
                     <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
                       <span className="text-xs font-semibold">
-                        File d&apos;exécution FIFO ({runningQueueItems.length})
+                        FIFO Execution Queue ({runningQueueItems.length})
                       </span>
                       <span className="text-[11px] text-muted-foreground">
-                        Rebase → DAG CI → Fast-forward atomique
+                        Rebase → Squash → CI DAG → Atomic Push
                       </span>
                     </div>
                     {runningQueueItems.length === 0 ? (
                       <div className="p-5 text-xs text-muted-foreground text-center">
-                        Aucun merge en cours d&apos;exécution.
+                        No merges currently running.
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70">
@@ -2283,9 +2247,9 @@ export function GitCiPage() {
                                       <LayersIcon className="h-2.5 w-2.5" />
                                       {item.blocked_by_parent
                                         ? parentFailed
-                                          ? `Bloqué (${item.parent_branch})`
-                                          : `En attente de ${item.parent_branch}`
-                                        : `sur ${item.parent_branch}`}
+                                          ? `Blocked (${item.parent_branch})`
+                                          : `Waiting for ${item.parent_branch}`
+                                        : `on ${item.parent_branch}`}
                                     </span>
                                   )}
                                   {item.ticket_ref && (
@@ -2303,11 +2267,11 @@ export function GitCiPage() {
                                   <span className="font-mono">
                                     SHA {item.source_sha.slice(0, 8)}
                                   </span>
-                                  <span>Demandé par {shortUser(item.requested_by)}</span>
+                                  <span>Requested by {shortUser(item.requested_by)}</span>
                                   {(item.approvals ?? []).length > 0 && (
                                     <span className="inline-flex items-center gap-1 text-emerald-400">
                                       <ShieldCheckIcon className="h-3 w-3" />
-                                      Approuvé par{" "}
+                                      Approved by{" "}
                                       {(item.approvals ?? [])
                                         .map((a) => shortUser(a.approver))
                                         .join(", ")}
@@ -2336,7 +2300,7 @@ export function GitCiPage() {
                                     className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
                                   >
                                     <TerminalIcon className="h-3 w-3" />
-                                    Voir DAG · Run #{item.run_id}
+                                    View DAG · Run #{item.run_id}
                                   </button>
                                 )}
                                 {item.status === "queued" && (
@@ -2347,7 +2311,7 @@ export function GitCiPage() {
                                     className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2.5 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
                                   >
                                     <BanIcon className="h-3 w-3" />
-                                    Annuler
+                                    Cancel
                                   </button>
                                 )}
                               </div>
@@ -2361,11 +2325,11 @@ export function GitCiPage() {
                   {/* Recent History */}
                   <div className="rounded-xl border border-border bg-card overflow-hidden">
                     <div className="border-b border-border px-4 py-2.5 text-xs font-semibold text-muted-foreground">
-                      Historique récent ({historyQueueItems.length})
+                      Recent History ({historyQueueItems.length})
                     </div>
                     {historyQueueItems.length === 0 ? (
                       <div className="p-5 text-xs text-muted-foreground text-center">
-                        Aucun merge terminé pour le moment.
+                        No completed merges yet.
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70">
@@ -2396,11 +2360,11 @@ export function GitCiPage() {
                                 )}
                               </div>
                               <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted-foreground">
-                                <span>Par {shortUser(item.requested_by)}</span>
+                                <span>By {shortUser(item.requested_by)}</span>
                                 <span>
-                                  Terminé le {formatDateTime(item.finished_at ?? item.created_at)}
+                                  Finished {formatDateTime(item.finished_at ?? item.created_at)}
                                 </span>
-                                <span>Durée {formatDuration(item.started_at, item.finished_at)}</span>
+                                <span>Duration {formatDuration(item.started_at, item.finished_at)}</span>
                               </div>
                               {item.detail && (
                                 <div
@@ -2443,10 +2407,10 @@ export function GitCiPage() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {(
                         [
-                          { id: "all", label: "Tous" },
-                          { id: "active", label: "En cours" },
-                          { id: "failed", label: "Échecs" },
-                          { id: "passed", label: "Réussis" },
+                          { id: "all", label: "All" },
+                          { id: "active", label: "Running" },
+                          { id: "failed", label: "Failed" },
+                          { id: "passed", label: "Passed" },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -2474,7 +2438,7 @@ export function GitCiPage() {
                         type="text"
                         value={runSearch}
                         onChange={(e) => setRunSearch(e.target.value)}
-                        placeholder="Filtrer branche, SHA, #run..."
+                        placeholder="Filter branch, SHA, #run..."
                         className="w-full rounded-lg border border-border bg-card pl-8 pr-2.5 py-1 text-xs placeholder:text-muted-foreground/70 focus:outline-none focus:border-primary"
                       />
                     </div>
@@ -2486,11 +2450,11 @@ export function GitCiPage() {
                       {runsQuery.isLoading ? (
                         <div className="p-6 text-sm text-muted-foreground flex items-center gap-2">
                           <Loader2Icon className="h-4 w-4 animate-spin" />
-                          Chargement des runs...
+                          Loading runs...
                         </div>
                       ) : filteredRuns.length === 0 ? (
                         <div className="p-6 text-xs text-muted-foreground text-center">
-                          Aucun run CI ne correspond aux filtres.
+                          No CI runs match the current filters.
                         </div>
                       ) : (
                         <div className="divide-y divide-border/70 max-h-[740px] overflow-y-auto">
@@ -2571,7 +2535,7 @@ export function GitCiPage() {
                     <div className="lg:col-span-8 xl:col-span-9 rounded-xl border border-border bg-card overflow-hidden">
                       {!activeRun ? (
                         <div className="p-8 text-sm text-muted-foreground text-center">
-                          Sélectionne un run CI pour consulter son DAG et ses logs.
+                          Select a CI run to inspect its DAG and logs.
                         </div>
                       ) : (
                         <div className="divide-y divide-border">
@@ -2592,12 +2556,12 @@ export function GitCiPage() {
                             </div>
 
                             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                              <span>Déclencheur : {activeRun.trigger_kind}</span>
+                              <span>Trigger: {activeRun.trigger_kind}</span>
                               {activeRun.triggered_by && (
-                                <span>Par : {shortUser(activeRun.triggered_by)}</span>
+                                <span>By: {shortUser(activeRun.triggered_by)}</span>
                               )}
                               <span>
-                                Durée : {formatDuration(activeRun.started_at, activeRun.finished_at)}
+                                Duration: {formatDuration(activeRun.started_at, activeRun.finished_at)}
                               </span>
                             </div>
 
@@ -2618,7 +2582,7 @@ export function GitCiPage() {
                               <div className="pt-2 space-y-1.5">
                                 <div className="text-[11px] font-semibold text-muted-foreground inline-flex items-center gap-1.5">
                                   <PackageIcon className="h-3.5 w-3.5" />
-                                  Artefacts produits ({activeRun.artifacts!.length})
+                                  Produced Artifacts ({activeRun.artifacts!.length})
                                 </div>
                                 <div className="flex flex-wrap gap-2">
                                   {activeRun.artifacts!.map((art) => (
@@ -2652,14 +2616,14 @@ export function GitCiPage() {
                                 <TerminalIcon className="h-3.5 w-3.5" />
                                 {effectiveJobName
                                   ? `run-${activeRun.id} / ${effectiveJobName}`
-                                  : `run-${activeRun.id} (combiné)`}
+                                  : `run-${activeRun.id} (combined)`}
                               </span>
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={() => void logsQuery.refetch()}
                                   className="text-zinc-400 hover:text-zinc-100"
-                                  title="Rafraîchir les logs"
+                                  title="Refresh logs"
                                 >
                                   <RefreshCwIcon
                                     className={cn(
@@ -2669,16 +2633,16 @@ export function GitCiPage() {
                                   />
                                 </button>
                                 {logsQuery.data && (
-                                  <CopyButton text={logsQuery.data} label="Copier" />
+                                  <CopyButton text={logsQuery.data} label="Copy" />
                                 )}
                               </div>
                             </div>
                             <pre className="max-h-[540px] overflow-auto p-3 text-[11px] leading-relaxed font-mono whitespace-pre-wrap break-words">
                               {logsQuery.isLoading
-                                ? "Chargement des logs..."
+                                ? "Loading logs..."
                                 : logsQuery.isError
-                                  ? `Erreur : ${String(logsQuery.error)}`
-                                  : logsQuery.data || "(aucun log disponible)"}
+                                  ? `Error: ${String(logsQuery.error)}`
+                                  : logsQuery.data || "(no logs available)"}
                             </pre>
                           </div>
                         </div>
@@ -2696,7 +2660,7 @@ export function GitCiPage() {
                     <div className="rounded-xl border border-primary/40 bg-card p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="text-sm font-semibold">
-                          Lancer la CI sur{" "}
+                          Run CI on{" "}
                           <code className="text-primary">
                             {triggerTarget.repo.name}@{triggerTarget.branch.name}
                           </code>
@@ -2706,16 +2670,16 @@ export function GitCiPage() {
                           onClick={() => setTriggerTarget(null)}
                           className="text-xs text-muted-foreground hover:text-foreground"
                         >
-                          Fermer
+                          Close
                         </button>
                       </div>
 
                       {(triggerTarget.branch.dag?.length ?? 0) > 0 && (
                         <div className="space-y-2.5">
                           <div className="text-xs text-muted-foreground">
-                            Clique sur un ou plusieurs jobs dans le graphe pour cibler le run (les
-                            dépendances <code className="text-sky-300">needs</code> sont incluses
-                            automatiquement), ou laisse vide pour filtrer selon le diff Git :
+                            Click one or more jobs in the graph to target the run (
+                            <code className="text-sky-300">needs</code> dependencies are included
+                            automatically), or leave empty to filter by Git diff:
                           </div>
                           <CiDagGraph
                             mode="select"
@@ -2739,7 +2703,7 @@ export function GitCiPage() {
                                 if (e.target.checked) setSelectedJobsToRun([]);
                               }}
                             />
-                            Exécuter tous les jobs non-manuels (ignorer le filtre de chemins)
+                            Run all non-manual jobs (ignore path filters)
                           </label>
                         </div>
                       )}
@@ -2763,7 +2727,7 @@ export function GitCiPage() {
                           ) : (
                             <PlayIcon className="h-3.5 w-3.5" />
                           )}
-                          Démarrer le run CI
+                          Start CI Run
                         </button>
                         {triggerRunMut.isError && (
                           <span className="text-xs text-rose-400">
@@ -2780,7 +2744,7 @@ export function GitCiPage() {
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-sm font-semibold flex-wrap">
                           <GitMergeIcon className="h-4 w-4 text-primary" />
-                          <span>Proposer au merge :</span>
+                          <span>Submit to Merge Queue:</span>
                           <code className="text-primary">
                             {queueTarget.repo.name}@{queueTarget.branch.name}
                           </code>
@@ -2794,64 +2758,47 @@ export function GitCiPage() {
                           onClick={() => setQueueTarget(null)}
                           className="text-xs text-muted-foreground hover:text-foreground"
                         >
-                          Fermer
+                          Close
                         </button>
                       </div>
 
                       <div className="text-xs text-muted-foreground space-y-1">
                         <div>
-                          Commit :{" "}
+                          Head commit:{" "}
                           <code className="text-foreground">
                             {queueTarget.branch.sha.slice(0, 10)}
                           </code>{" "}
                           — <span className="text-foreground/90">{queueTarget.branch.subject}</span>
                         </div>
                         <div>
-                          La branche apparaîtra dans la <strong>Merge Queue</strong> en attente
-                          d&apos;approbation humaine.
+                          This branch will be added to the <strong>Merge Queue</strong> awaiting
+                          human approval, then squashed into a single commit on{" "}
+                          <code>{queueTarget.repo.default_branch}</code>.
                         </div>
                       </div>
 
                       <div className="space-y-2.5 text-xs">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                          <div className="md:col-span-2">
-                            <label className="block text-muted-foreground mb-1">
-                              Titre du commit sur <code>{queueTarget.repo.default_branch}</code>
-                            </label>
-                            <input
-                              type="text"
-                              value={queueTitle}
-                              onChange={(e) => setQueueTitle(e.target.value)}
-                              placeholder={queueTarget.branch.subject}
-                              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-muted-foreground mb-1">
-                              Stratégie de merge
-                            </label>
-                            <select
-                              value={queueStrategy}
-                              onChange={(e) =>
-                                setQueueStrategy(e.target.value === "rebase" ? "rebase" : "squash")
-                              }
-                              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
-                            >
-                              <option value="squash">Squash &amp; Merge (1 commit)</option>
-                              <option value="rebase">Rebase &amp; FF (garder commits)</option>
-                            </select>
-                          </div>
+                        <div>
+                          <label className="block text-muted-foreground mb-1">
+                            Squash commit title on <code>{queueTarget.repo.default_branch}</code>
+                          </label>
+                          <input
+                            type="text"
+                            value={queueTitle}
+                            onChange={(e) => setQueueTitle(e.target.value)}
+                            placeholder={queueTarget.branch.subject}
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium"
+                          />
                         </div>
                         <div>
                           <label className="block text-muted-foreground mb-1">
-                            Description (Pourquoi / Comment / Résultats — devient le corps du commit
-                            Git)
+                            Description (Why / How / Results — becomes the Git commit body)
                           </label>
                           <textarea
                             rows={4}
                             value={queueDescription}
                             onChange={(e) => setQueueDescription(e.target.value)}
-                            placeholder="Pourquoi : ...&#10;Comment : ...&#10;Résultats simu / tests : ..."
+                            placeholder="Why: ...&#10;How: ...&#10;Simulation / test results: ..."
                             className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
                           />
                         </div>
@@ -2860,7 +2807,7 @@ export function GitCiPage() {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div>
                           <label className="block text-muted-foreground mb-1">
-                            Branche parente (optionnel — pour empiler des branches)
+                            Parent branch (optional — for stacked branches)
                           </label>
                           <select
                             value={queueParentBranch}
@@ -2882,7 +2829,7 @@ export function GitCiPage() {
                             className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
                           >
                             <option value="">
-                              {queueTarget.repo.default_branch} (aucune pile — merge direct)
+                              {queueTarget.repo.default_branch} (not stacked — direct merge)
                             </option>
                             {Array.from(
                               new Set([
@@ -2913,7 +2860,7 @@ export function GitCiPage() {
                               return (
                                 <option key={bname} value={bname}>
                                   {bname}
-                                  {inQ ? " (dans la Merge Queue)" : ""}
+                                  {inQ ? " (in Merge Queue)" : ""}
                                 </option>
                               );
                             })}
@@ -2921,13 +2868,13 @@ export function GitCiPage() {
                         </div>
                         <div>
                           <label className="block text-muted-foreground mb-1">
-                            Référence ticket / pile (optionnel)
+                            Ticket / stack reference (optional)
                           </label>
                           <input
                             type="text"
                             value={queueTicketRef}
                             onChange={(e) => setQueueTicketRef(e.target.value)}
-                            placeholder="ex: STRYX-42"
+                            placeholder="e.g. STRYX-42"
                             className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
                           />
                         </div>
@@ -2939,8 +2886,7 @@ export function GitCiPage() {
                           checked={queueDeleteBranch}
                           onChange={(e) => setQueueDeleteBranch(e.target.checked)}
                         />
-                        Supprimer la branche <code>{queueTarget.branch.name}</code> après merge
-                        réussi
+                        Delete branch <code>{queueTarget.branch.name}</code> after successful merge
                       </label>
 
                       <div className="flex items-center gap-2">
@@ -2955,7 +2901,6 @@ export function GitCiPage() {
                               parent_branch: queueParentBranch || undefined,
                               title: queueTitle || undefined,
                               description: queueDescription || undefined,
-                              merge_strategy: queueStrategy,
                               ticket_ref: queueTicketRef || undefined,
                             })
                           }
@@ -2966,7 +2911,7 @@ export function GitCiPage() {
                           ) : (
                             <GitMergeIcon className="h-3.5 w-3.5" />
                           )}
-                          Soumettre à la Merge Queue
+                          Submit to Merge Queue
                         </button>
                         {enqueueMergeMut.isError && (
                           <span className="text-xs text-rose-400">
@@ -2989,7 +2934,7 @@ export function GitCiPage() {
                             setBranchSearch(e.target.value);
                             setBranchOffset(0);
                           }}
-                          placeholder="Filtrer branche, auteur, commit, SHA..."
+                          placeholder="Filter branch, author, commit, SHA..."
                           className="w-full rounded-lg border border-border bg-card pl-8 pr-2.5 py-1.5 text-xs placeholder:text-muted-foreground/70 focus:outline-none focus:border-primary"
                         />
                       </div>
@@ -2997,9 +2942,9 @@ export function GitCiPage() {
                       <div className="inline-flex items-center gap-1">
                         {(
                           [
-                            { id: "all", label: "Toutes" },
-                            { id: "ci", label: "Avec CI" },
-                            { id: "queued", label: "En queue" },
+                            { id: "all", label: "All" },
+                            { id: "ci", label: "With CI" },
+                            { id: "queued", label: "Queued" },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -3026,13 +2971,13 @@ export function GitCiPage() {
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <span>
                           {totalFilteredBranches === 0
-                            ? "0 branche"
+                            ? "0 branches"
                             : `${branchOffset + 1}–${Math.min(
                                 branchOffset + pageBranches.length,
                                 totalFilteredBranches,
-                              )} sur ${totalFilteredBranches}`}
+                              )} of ${totalFilteredBranches}`}
                           {branchesPage.total !== totalFilteredBranches
-                            ? ` (${branchesPage.total} au total)`
+                            ? ` (${branchesPage.total} total)`
                             : ""}
                         </span>
                         {(hasPrevBranchesPage || hasNextBranchesPage) && (
@@ -3044,7 +2989,7 @@ export function GitCiPage() {
                                 setBranchOffset((o) => Math.max(0, o - BRANCHES_PAGE_SIZE))
                               }
                               className="rounded-md border border-border bg-background p-1 hover:bg-muted disabled:opacity-40"
-                              title="Page précédente"
+                              title="Previous page"
                             >
                               <ChevronLeftIcon className="h-3.5 w-3.5" />
                             </button>
@@ -3053,7 +2998,7 @@ export function GitCiPage() {
                               disabled={!hasNextBranchesPage}
                               onClick={() => setBranchOffset((o) => o + BRANCHES_PAGE_SIZE)}
                               className="rounded-md border border-border bg-background p-1 hover:bg-muted disabled:opacity-40"
-                              title="Page suivante"
+                              title="Next page"
                             >
                               <ChevronRightIcon className="h-3.5 w-3.5" />
                             </button>
@@ -3067,20 +3012,20 @@ export function GitCiPage() {
                   <div className="rounded-xl border border-border bg-card overflow-hidden">
                     {!selectedRepoObj ? (
                       <div className="p-6 text-xs text-muted-foreground text-center">
-                        Sélectionne un dépôt dans la colonne de gauche.
+                        Select a repository from the left sidebar.
                       </div>
                     ) : branchesQuery.isLoading ? (
                       <div className="p-6 text-xs text-muted-foreground flex items-center gap-2">
                         <Loader2Icon className="h-4 w-4 animate-spin" />
-                        Chargement des branches de {selectedRepoObj.name}...
+                        Loading branches for {selectedRepoObj.name}...
                       </div>
                     ) : branchesQuery.isError ? (
                       <div className="p-4 text-xs text-rose-300">
-                        Erreur : {String(branchesQuery.error)}
+                        Error: {String(branchesQuery.error)}
                       </div>
                     ) : pageBranches.length === 0 ? (
                       <div className="p-6 text-xs text-muted-foreground text-center">
-                        Aucune branche ne correspond aux filtres.
+                        No branches match the current filters.
                       </div>
                     ) : (
                       <div className="divide-y divide-border/70">
@@ -3102,7 +3047,7 @@ export function GitCiPage() {
                                   {isProtected && (
                                     <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                       <LockIcon className="h-2.5 w-2.5" />
-                                      protégée
+                                      protected
                                     </span>
                                   )}
                                   <code className="text-[11px] text-muted-foreground">
@@ -3136,7 +3081,7 @@ export function GitCiPage() {
                                     className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
                                   >
                                     <PlayIcon className="h-3 w-3 text-primary" />
-                                    Lancer CI
+                                    Run CI
                                   </button>
                                 )}
 
@@ -3170,7 +3115,7 @@ export function GitCiPage() {
                                         <Loader2Icon className="h-3 w-3 animate-spin" />
                                       )}
                                       {activeQ.status === "awaiting_approval"
-                                        ? "À approuver"
+                                        ? "Needs Approval"
                                         : `Queue #${activeQ.id}`}
                                     </button>
                                   ) : (
@@ -3184,12 +3129,11 @@ export function GitCiPage() {
                                         setQueueTicketRef("");
                                         setQueueTitle(br.subject || "");
                                         setQueueDescription("");
-                                        setQueueStrategy("squash");
                                       }}
                                       className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
                                     >
                                       <GitMergeIcon className="h-3 w-3 text-primary" />
-                                      Proposer au merge
+                                      Submit Merge
                                     </button>
                                   ))}
 
@@ -3207,21 +3151,21 @@ export function GitCiPage() {
                                         }
                                         className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
                                       >
-                                        Confirmer
+                                        Confirm
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmDeleteBranch(null)}
                                         className="rounded-md border border-border px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
                                       >
-                                        Non
+                                        No
                                       </button>
                                     </div>
                                   ) : (
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteBranch(br.name)}
-                                      title={`Supprimer la branche ${br.name}`}
+                                      title={`Delete branch ${br.name}`}
                                       className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
                                     >
                                       <Trash2Icon className="h-3.5 w-3.5" />
@@ -3251,7 +3195,7 @@ export function GitCiPage() {
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2 text-sm font-semibold">
                           <PackageIcon className="h-4 w-4 text-primary" />
-                          Artefacts — {selectedRepoObj.name}
+                          Artifacts — {selectedRepoObj.name}
                           {artifactsQuery.data?.bucket && (
                             <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] font-normal text-sky-300">
                               OVH S3 · {artifactsQuery.data.bucket} ({artifactsQuery.data.region})
@@ -3259,8 +3203,10 @@ export function GitCiPage() {
                           )}
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          Stockage objet S3 présigné (dédupliqué SHA-256). Les derniers artefacts verts de{" "}
-                          <code>{selectedRepoObj.default_branch}</code>, les commits taggés et les éléments épinglés sont conservés indéfiniment ; les autres expirent après 30 jours.
+                          Presigned S3 object storage (SHA-256 deduplicated). Latest passing
+                          artifacts on <code>{selectedRepoObj.default_branch}</code>, tagged
+                          commits, and pinned items are retained indefinitely; others expire after
+                          30 days.
                         </p>
                       </div>
                       <button
@@ -3273,7 +3219,7 @@ export function GitCiPage() {
                         className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
                       >
                         <UploadIcon className="h-3.5 w-3.5" />
-                        Uploader un artefact
+                        Upload Artifact
                       </button>
                     </div>
 
@@ -3282,7 +3228,7 @@ export function GitCiPage() {
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                           <div>
                             <label className="block text-muted-foreground mb-1">
-                              Fichier (upload direct navigateur → OVH S3)
+                              File (direct browser upload → OVH S3)
                             </label>
                             <input
                               type="file"
@@ -3302,7 +3248,7 @@ export function GitCiPage() {
                             )}
                           </div>
                           <div>
-                            <label className="block text-muted-foreground mb-1">Nom logique</label>
+                            <label className="block text-muted-foreground mb-1">Logical name</label>
                             <input
                               type="text"
                               value={uploadName}
@@ -3313,13 +3259,13 @@ export function GitCiPage() {
                           </div>
                           <div>
                             <label className="block text-muted-foreground mb-1">
-                              Ref / Tag épinglé (optionnel)
+                              Pinned Ref / Tag (optional)
                             </label>
                             <input
                               type="text"
                               value={uploadRef}
                               onChange={(e) => setUploadRef(e.target.value)}
-                              placeholder="ex: jetson-firmware-r36.4.4-20261204"
+                              placeholder="e.g. jetson-firmware-r36.4.4-20261204"
                               className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
                             />
                           </div>
@@ -3334,7 +3280,7 @@ export function GitCiPage() {
                               onChange={(e) => setUploadPinned(e.target.checked)}
                               className="rounded border-border"
                             />
-                            Épingler (conservation permanente)
+                            Pin (retain permanently)
                           </label>
                           <div className="flex items-center gap-2">
                             <button
@@ -3342,7 +3288,7 @@ export function GitCiPage() {
                               onClick={() => setShowUploadArtifact(false)}
                               className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
                             >
-                              Annuler
+                              Cancel
                             </button>
                             <button
                               type="button"
@@ -3365,7 +3311,7 @@ export function GitCiPage() {
                               ) : (
                                 <UploadIcon className="h-3.5 w-3.5" />
                               )}
-                              Envoyer vers S3
+                              Upload to S3
                             </button>
                           </div>
                         </div>
@@ -3375,10 +3321,10 @@ export function GitCiPage() {
                             <div className="flex justify-between text-[11px] text-muted-foreground">
                               <span>
                                 {uploadProgress.stage === "hashing"
-                                  ? "Calcul du SHA-256..."
+                                  ? "Computing SHA-256..."
                                   : uploadProgress.stage === "uploading"
-                                    ? "Upload direct vers OVH S3..."
-                                    : "Validation et enregistrement..."}
+                                    ? "Uploading directly to OVH S3..."
+                                    : "Finalizing and registering..."}
                               </span>
                               <span className="font-mono">{uploadProgress.pct}%</span>
                             </div>
@@ -3412,10 +3358,10 @@ export function GitCiPage() {
                       <div className="border-b border-border bg-emerald-500/5 px-4 py-2.5 flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-emerald-300 inline-flex items-center gap-1.5">
                           <CheckCircle2Icon className="h-3.5 w-3.5" />
-                          Derniers artefacts verts sur <code>{selectedRepoObj.default_branch}</code>
+                          Latest passing artifacts on <code>{selectedRepoObj.default_branch}</code>
                         </span>
                         <span className="text-[11px] text-muted-foreground">
-                          URL stable (remplace les releases glissantes)
+                          Stable URL (replaces rolling releases)
                         </span>
                       </div>
                       <div className="divide-y divide-border/70">
@@ -3465,7 +3411,7 @@ export function GitCiPage() {
                                 ) : (
                                   <DownloadIcon className="h-3 w-3" />
                                 )}
-                                Télécharger
+                                Download
                               </button>
                             </div>
                           </div>
@@ -3480,8 +3426,8 @@ export function GitCiPage() {
                       <div className="flex items-center gap-1.5">
                         {(
                           [
-                            ["all", "Tous"],
-                            ["pinned", "Épinglés & tags"],
+                            ["all", "All"],
+                            ["pinned", "Pinned & Tags"],
                             ["main", selectedRepoObj.default_branch],
                           ] as const
                         ).map(([k, lbl]) => (
@@ -3506,7 +3452,7 @@ export function GitCiPage() {
                           type="text"
                           value={artifactSearch}
                           onChange={(e) => setArtifactSearch(e.target.value)}
-                          placeholder="Filtrer par nom, ref, branche..."
+                          placeholder="Filter by name, ref, branch..."
                           className="w-full rounded-lg border border-border bg-background pl-8 pr-2.5 py-1 text-xs focus:outline-none focus:border-primary"
                         />
                       </div>
@@ -3515,14 +3461,14 @@ export function GitCiPage() {
                     {artifactsQuery.isLoading ? (
                       <div className="p-6 text-xs text-muted-foreground flex items-center gap-2">
                         <Loader2Icon className="h-4 w-4 animate-spin" />
-                        Chargement des artefacts...
+                        Loading artifacts...
                       </div>
                     ) : filteredArtifacts.length === 0 ? (
                       <div className="p-8 text-center text-xs text-muted-foreground space-y-1">
-                        <div>Aucun artefact enregistré pour ce dépôt.</div>
+                        <div>No artifacts stored for this repository yet.</div>
                         <div className="text-[11px]">
-                          Ajoute <code>artifacts: [fichier]</code> à un job dans{" "}
-                          <code>.stryx-ci.yaml</code> ou utilise « Uploader un artefact » ci-dessus.
+                          Add <code>artifacts: [file]</code> to a job in{" "}
+                          <code>.stryx-ci.yaml</code> or use &ldquo;Upload Artifact&rdquo; above.
                         </div>
                       </div>
                     ) : (
@@ -3561,7 +3507,7 @@ export function GitCiPage() {
                                 {art.pinned && (
                                   <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-300">
                                     <PinIcon className="h-2.5 w-2.5" />
-                                    Épinglé
+                                    Pinned
                                   </span>
                                 )}
                               </div>
@@ -3570,7 +3516,7 @@ export function GitCiPage() {
                                 {art.uploaded_by && (
                                   <>
                                     <span>·</span>
-                                    <span>par {shortUser(art.uploaded_by)}</span>
+                                    <span>by {shortUser(art.uploaded_by)}</span>
                                   </>
                                 )}
                                 <span>·</span>
@@ -3578,7 +3524,7 @@ export function GitCiPage() {
                                 <span>·</span>
                                 <span>
                                   {art.expires_at
-                                    ? `Expire le ${formatDateTime(art.expires_at)}`
+                                    ? `Expires ${formatDateTime(art.expires_at)}`
                                     : "Permanent"}
                                 </span>
                               </div>
@@ -3600,7 +3546,7 @@ export function GitCiPage() {
                                 ) : (
                                   <DownloadIcon className="h-3 w-3 text-primary" />
                                 )}
-                                Télécharger
+                                Download
                               </button>
                               <button
                                 type="button"
@@ -3612,7 +3558,7 @@ export function GitCiPage() {
                                     pinned: !art.pinned,
                                   })
                                 }
-                                title={art.pinned ? "Désépingler" : "Épingler (permanent)"}
+                                title={art.pinned ? "Unpin" : "Pin (keep permanently)"}
                                 className={cn(
                                   "rounded-md border p-1 transition-colors",
                                   art.pinned
@@ -3632,7 +3578,7 @@ export function GitCiPage() {
                                       artifactId: art.id,
                                     })
                                   }
-                                  title="Supprimer cet artefact"
+                                  title="Delete this artifact"
                                   className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
                                 >
                                   <Trash2Icon className="h-3.5 w-3.5" />

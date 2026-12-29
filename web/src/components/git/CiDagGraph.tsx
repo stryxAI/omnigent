@@ -62,7 +62,7 @@ function statusTheme(status: string, executed: boolean) {
       edge: "#52525b",
       dashed: true,
       animated: false,
-      label: "Non déclenché",
+      label: "Not triggered",
     };
   }
   const s = normalizeStatus(status);
@@ -99,7 +99,7 @@ function statusTheme(status: string, executed: boolean) {
       edge: "#f59e0b",
       dashed: true,
       animated: true,
-      label: s === "queued" ? "Queued" : "En attente",
+      label: s === "queued" ? "Queued" : "Pending",
     };
   }
   if (s === "skipped") {
@@ -123,7 +123,7 @@ function statusTheme(status: string, executed: boolean) {
       edge: "#71717a",
       dashed: false,
       animated: false,
-      label: "Prêt",
+      label: "Ready",
     };
   }
   return {
@@ -472,9 +472,9 @@ function DagJobCard({
       title={
         mode === "run"
           ? item.executed
-            ? `${item.name} — ${theme.label}${item.summary ? ` : ${item.summary}` : ""}`
-            : `${item.name} — Non déclenché sur ce run`
-          : `${item.name} (${item.runner === "vm" ? "KVM VM" : "K3s"}${item.gpu ? ", GPU" : ""}) — cliquer pour sélectionner`
+            ? `${item.name} — ${theme.label}${item.summary ? `: ${item.summary}` : ""}`
+            : `${item.name} — Not triggered on this run`
+          : `${item.name} (${item.runner === "vm" ? "KVM VM" : "K3s"}${item.gpu ? ", GPU" : ""}) — click to select`
       }
       className={cn(
         "group relative flex h-full w-full flex-col justify-between rounded-xl border text-left transition-all duration-150 overflow-visible px-3 py-2.5",
@@ -560,7 +560,7 @@ function DagJobCard({
         )}
         {mode === "select" && impliedRequired && !selected && (
           <span className="rounded bg-sky-500/15 px-1 py-0.5 text-[9px] font-medium text-sky-300 shrink-0">
-            requis
+            required
           </span>
         )}
       </div>
@@ -592,12 +592,12 @@ function DagJobCard({
           )}
           {item.manualOnly && (
             <span className="rounded bg-muted/80 px-1 py-0.5 text-[9px] text-muted-foreground">
-              manuel
+              manual
             </span>
           )}
         </div>
         {mode === "run" && !item.executed && (
-          <span className="text-[9px] text-muted-foreground/75 shrink-0">ignoré</span>
+          <span className="text-[9px] text-muted-foreground/75 shrink-0">skipped</span>
         )}
         {mode === "run" && item.executed && item.exitCode != null && item.exitCode !== 0 && (
           <span className="font-mono text-[10px] text-rose-400 shrink-0">exit {item.exitCode}</span>
@@ -859,8 +859,8 @@ export function CiDagGraph(props: CiDagGraphProps) {
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <GitForkIcon className="h-3.5 w-3.5 text-primary" />
             {props.mode === "run"
-              ? `DAG du pipeline (${props.jobs.length} job${props.jobs.length > 1 ? "s" : ""})`
-              : `Graphe CI (${items.length} job${items.length > 1 ? "s" : ""}) — clique pour cibler`}
+              ? `Pipeline DAG (${props.jobs.length} job${props.jobs.length > 1 ? "s" : ""})`
+              : `CI Graph (${items.length} job${items.length > 1 ? "s" : ""}) — click to select`}
           </span>
 
           {props.mode === "run" && (
@@ -874,7 +874,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
                   : "border-border bg-background text-muted-foreground hover:text-foreground",
               )}
             >
-              Tous les logs
+              All logs
             </button>
           )}
         </div>
@@ -892,7 +892,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                Exécutés ({props.jobs.length})
+                Executed ({props.jobs.length})
               </button>
               <button
                 type="button"
@@ -904,7 +904,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                Complet ({props.fullDag?.length ?? 0})
+                Full ({props.fullDag?.length ?? 0})
               </button>
             </div>
           )}
@@ -956,7 +956,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
                   style={{ left: `${colX}px`, width: `${CARD_W}px` }}
                 >
                   <div className="pt-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-                    Étape {stageNumber}
+                    Stage {stageNumber}
                   </div>
                 </div>
               );
@@ -1072,7 +1072,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
         <div className="space-y-1.5">
           {layout.connectedNodes.length > 0 && (
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-              Jobs parallèles indépendants ({layout.standaloneItems.length})
+              Independent parallel jobs ({layout.standaloneItems.length})
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">

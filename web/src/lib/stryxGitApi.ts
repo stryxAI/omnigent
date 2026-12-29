@@ -630,7 +630,7 @@ function putFileToPresignedUrl(
         reject(new Error(`S3 upload failed (HTTP ${xhr.status})`));
       }
     };
-    xhr.onerror = () => reject(new Error("Erreur réseau / CORS lors de l'upload direct vers OVH S3"));
+    xhr.onerror = () => reject(new Error("Network/CORS error during direct upload to OVH S3"));
     xhr.send(file);
   });
 }
