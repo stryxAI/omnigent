@@ -549,11 +549,35 @@ def create_stryx_mail_router(
         request: Request,
         project: str | None = Query(default=None),
         session_id: str | None = Query(default=None),
+        daily_days: int = Query(default=15, ge=1, le=90),
     ) -> dict[str, Any]:
-        ctx = await _resolve_caller(
-            request, project_filter=project, session_id_param=session_id
+        # Sandbox pods stay strictly tag-scoped to their project.
+        if _extract_host_token(request) is not None:
+            ctx = await _resolve_caller(
+                request, project_filter=project, session_id_param=session_id
+            )
+            return await _proxy("GET", "/v1/stats", ctx=ctx, params={"daily_days": daily_days})
+
+        # Web users: any authenticated internal @stryx.ai member may read pure
+        # aggregate stats (no email content, no subjects, no company names).
+        user_id = require_user(request, auth_provider)
+        if not user_id:
+            raise OmnigentError("Authentication required", code=ErrorCode.UNAUTHORIZED)
+        if is_guest_user(user_id):
+            raise HTTPException(
+                status_code=403,
+                detail="External guest accounts are not allowed to access stryx-mail stats",
+            )
+        ctx = MailCallerContext(user_id=user_id, is_admin=False, allowed_tags=("*",))
+        data = await _proxy(
+            "GET",
+            "/v1/stats",
+            ctx=ctx,
+            params={"include_companies": "false", "daily_days": daily_days},
         )
-        return await _proxy("GET", "/v1/stats", ctx=ctx)
+        mapping = parse_project_tags_map()
+        data["rbac_mappings"] = {proj: list(tags) for proj, tags in sorted(mapping.items())}
+        return data
 
     @router.post("/sync")
     async def trigger_sync(request: Request) -> dict[str, Any]:
