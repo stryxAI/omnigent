@@ -47,6 +47,7 @@ class _Catalog:
     def __init__(self) -> None:
         self.revision = "revision-1"
         self.owner = "local"
+        self.connections: dict[str, str] = {}
         self.calls: list[tuple[str | None, str, str | None]] = []
         self.runtime_config = {
             "providers": {
@@ -87,7 +88,7 @@ class _Catalog:
             "owner_id": self.owner,
             "runtime_config": copy.deepcopy(self.runtime_config),
             "model_discovery": {},
-            "connections": {},
+            "connections": copy.deepcopy(self.connections),
             "catalog": {
                 "configured": True,
                 "configuration_revision": self.revision,
@@ -1065,6 +1066,7 @@ async def test_configured_fork_rejects_foreign_provider_owner(env: _Env, unbound
     if unbound_harness:
         del env.catalog.runtime_config["inference"]["harnesses"]["codex"]
     env.catalog.owner = "alice@example.com"
+    env.catalog.connections = {"unity": "https://alice.cloud.databricks.com"}
     created = await _json_create(env)
     assert created.status_code == 201, created.text
     before = env.persisted()
@@ -1072,6 +1074,33 @@ async def test_configured_fork_rejects_foreign_provider_owner(env: _Env, unbound
     assert response.status_code == 400, response.text
     assert "another user" in response.text
     assert env.persisted() == before
+
+
+@pytest.mark.parametrize("unbound_harness", [False, True])
+async def test_configured_fork_allows_shared_deployment_provider_across_users(
+    env: _Env, unbound_harness: bool
+):
+    if unbound_harness:
+        del env.catalog.runtime_config["inference"]["harnesses"]["codex"]
+    env.catalog.owner = "alice@example.com"
+    env.catalog.connections = {}
+    created = await _json_create(env)
+    assert created.status_code == 201, created.text
+    source_id = created.json()["id"]
+    source = env.store.get_conversation(source_id)
+    assert source is not None and source.inference_snapshot is not None
+    assert source.inference_snapshot["owner_id"] == "alice@example.com"
+
+    response = await env.client.post(f"/v1/sessions/{source_id}/fork", json={})
+    assert response.status_code == 201, response.text
+    fork = env.store.get_conversation(response.json()["id"])
+    assert fork is not None and fork.inference_snapshot is not None
+    assert fork.inference_snapshot["owner_id"] == "local"
+    assert fork.inference_snapshot["runtime_config"] == source.inference_snapshot["runtime_config"]
+    assert fork.inference_snapshot["connections"] == {}
+    reloaded_source = env.store.get_conversation(source_id)
+    assert reloaded_source is not None and reloaded_source.inference_snapshot is not None
+    assert reloaded_source.inference_snapshot["owner_id"] == "alice@example.com"
 
 
 @pytest.mark.parametrize(

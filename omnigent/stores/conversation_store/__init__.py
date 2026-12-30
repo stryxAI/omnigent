@@ -3601,6 +3601,7 @@ class ConversationStore(ABC):
         copy_model_settings: bool = True,
         copy_terminal_launch_args: bool = True,
         copy_inference_snapshot: bool = True,
+        inference_snapshot: dict[str, Any] | None = None,
         override_model_override: str | None = None,
         override_model_override_set: bool = False,
         override_reasoning_effort: str | None = None,

@@ -10767,6 +10767,7 @@ class SqlAlchemyConversationStore(ConversationStore):
         copy_model_settings: bool = True,
         copy_terminal_launch_args: bool = True,
         copy_inference_snapshot: bool = True,
+        inference_snapshot: dict[str, Any] | None = None,
         override_model_override: str | None = None,
         override_model_override_set: bool = False,
         override_reasoning_effort: str | None = None,
@@ -10980,6 +10981,7 @@ class SqlAlchemyConversationStore(ConversationStore):
             copy_model_settings=copy_model_settings,
             copy_terminal_launch_args=copy_terminal_launch_args,
             copy_inference_snapshot=copy_inference_snapshot,
+            inference_snapshot=inference_snapshot,
             override_model_override=override_model_override,
             override_model_override_set=override_model_override_set,
             override_reasoning_effort=override_reasoning_effort,
@@ -11018,6 +11020,7 @@ class SqlAlchemyConversationStore(ConversationStore):
         copy_model_settings: bool = True,
         copy_terminal_launch_args: bool = True,
         copy_inference_snapshot: bool = True,
+        inference_snapshot: dict[str, Any] | None = None,
         override_model_override: str | None = None,
         override_model_override_set: bool = False,
         override_reasoning_effort: str | None = None,
@@ -11065,10 +11068,17 @@ class SqlAlchemyConversationStore(ConversationStore):
                 if not callable(fence_project) or fence_project(project.user_id):
                     require_project_admission(decode_config(project.config))
 
-        if copy_inference_snapshot:
-            _validate_inference_snapshot(
-                source_meta_ref.inference_snapshot if source_meta_ref else None
+        encoded_inference_snapshot: str | None = (
+            json.dumps(inference_snapshot)
+            if inference_snapshot is not None
+            else (
+                source_meta_ref.inference_snapshot
+                if source_meta_ref and copy_inference_snapshot
+                else None
             )
+        )
+        if encoded_inference_snapshot is not None:
+            _validate_inference_snapshot(encoded_inference_snapshot)
 
         with self._conv_session("prepare_fork_conversation") as session:
             if session.get(SqlConversation, (current_workspace_id(), new_conv_id)) is not None:
@@ -11692,11 +11702,7 @@ class SqlAlchemyConversationStore(ConversationStore):
                 id=new_conv_id,
                 kind=encoded_default_kind,
                 terminal_launch_args=source_terminal_args,
-                inference_snapshot=(
-                    source_meta_ref.inference_snapshot
-                    if source_meta_ref and copy_inference_snapshot
-                    else None
-                ),
+                inference_snapshot=encoded_inference_snapshot,
                 project_id=destination_project_id,
                 side_chat_parent_id=side_chat_parent_id,
             )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import functools
 import hashlib
@@ -7330,19 +7331,28 @@ def register_core_routes(
         )
 
         source_configured = configured_snapshot(source.inference_snapshot)
+        fork_inference_snapshot: dict[str, Any] | None = None
         if source.inference_snapshot is not None:
             from omnigent.server.auth import RESERVED_USER_LOCAL
 
             assert source.inference_snapshot is not None
+            caller_owner = user_id or RESERVED_USER_LOCAL
             if (
-                source.inference_snapshot["owner_id"] != (user_id or RESERVED_USER_LOCAL)
+                source.inference_snapshot["owner_id"] != caller_owner
                 and not body.side_chat
             ):
-                raise OmnigentError(
-                    "This session's inference configuration belongs to another user. "
-                    "Start a new session to use your own provider connection.",
-                    code=ErrorCode.INVALID_INPUT,
-                )
+                if source.inference_snapshot.get("connections"):
+                    raise OmnigentError(
+                        "This session's inference configuration belongs to another user. "
+                        "Start a new session to use your own provider connection.",
+                        code=ErrorCode.INVALID_INPUT,
+                    )
+                # Deployment-wide sandbox providers (no per-user provider
+                # connections) are shared across workspace members. Preserve
+                # the saved policy on the clone while transferring snapshot
+                # ownership to the cloning caller.
+                fork_inference_snapshot = copy.deepcopy(source.inference_snapshot)
+                fork_inference_snapshot["owner_id"] = caller_owner
 
         # The fork keeps the source's agent unless the body names another, so
         # check the agent the fork would actually bind.
@@ -8014,6 +8024,11 @@ def register_core_routes(
         copy_cap: dict[str, Any] = (
             {"max_copied_items": FORK_CONTINUATION_MAX_ITEMS} if body.continuation else {}
         )
+        inference_snapshot_override: dict[str, Any] = (
+            {"inference_snapshot": fork_inference_snapshot}
+            if fork_inference_snapshot is not None
+            else {}
+        )
         try:
             new_conv = await asyncio.to_thread(
                 conversation_store.fork_conversation,
@@ -8058,6 +8073,7 @@ def register_core_routes(
                 side_chat_parent_id=source.id if body.side_chat else None,
                 forked_by_owner=forked_by_owner,
                 **copy_cap,
+                **inference_snapshot_override,
             )
         except LookupError as exc:
             await drop_unused_copy()
