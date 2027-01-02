@@ -105,6 +105,40 @@ export interface StryxMergeQueueItem {
   blocked_reason?: string | null;
 }
 
+export interface StryxBranchReviewSummary {
+  total: number;
+  unresolved: number;
+  changes_requested: number;
+  approved: number;
+}
+
+export interface StryxBranchComment {
+  id: number;
+  repo: string;
+  branch: string;
+  parent_id: number | null;
+  author: string;
+  author_label: string | null;
+  kind: "comment" | "changes_requested" | "approved";
+  body: string;
+  file_path: string | null;
+  line: number | null;
+  commit_sha: string | null;
+  resolved: boolean;
+  resolved_by: string | null;
+  resolved_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StryxBranchFilePatch {
+  path: string;
+  diff_base: string;
+  patch: string;
+  truncated: boolean;
+  binary: boolean;
+}
+
 export interface StryxBranch {
   name: string;
   sha: string;
@@ -118,6 +152,27 @@ export interface StryxBranch {
   approvals?: StryxApproval[];
   active_queue_item?: StryxBranchQueueRef | null;
   meta?: StryxBranchMetadata | null;
+  review_summary?: StryxBranchReviewSummary | null;
+}
+
+export interface StryxBranchDetailBranch extends StryxBranch {
+  latest_run?: { id: number; status: string; summary: string | null } | null;
+  parent: string | null;
+  ancestors: string[];
+  children: string[];
+  ahead_main: number;
+  behind_main: number;
+  ahead_parent: number;
+  behind_parent: number;
+}
+
+export interface StryxBranchDetailResponse {
+  repo: string;
+  default_branch: string;
+  branch: StryxBranchDetailBranch;
+  diff: StryxBranchDiffSummary;
+  comments: StryxBranchComment[];
+  recent_runs: StryxCiRun[];
 }
 
 export interface StryxBranchesPage {
@@ -408,6 +463,81 @@ export async function fetchStryxBranchDiff(
   );
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as StryxBranchDiffSummary;
+}
+
+export async function fetchStryxBranchFilePatch(
+  repo: string,
+  branch: string,
+  path: string,
+  parent?: string | null,
+): Promise<StryxBranchFilePatch> {
+  const qs = new URLSearchParams({ branch, path });
+  if (parent) qs.set("parent", parent);
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branch-diff-file?${qs.toString()}`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchFilePatch;
+}
+
+export async function fetchStryxBranchDetail(
+  repo: string,
+  branch: string,
+): Promise<StryxBranchDetailResponse> {
+  const qs = new URLSearchParams({ branch });
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branch-detail?${qs.toString()}`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchDetailResponse;
+}
+
+export async function createStryxBranchComment(
+  repo: string,
+  payload: {
+    branch: string;
+    body: string;
+    kind?: "comment" | "changes_requested" | "approved";
+    parent_id?: number | null;
+    author_label?: string | null;
+    file_path?: string | null;
+    line?: number | null;
+  },
+): Promise<StryxBranchComment> {
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branch-comments`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchComment;
+}
+
+export async function updateStryxBranchComment(
+  commentId: number,
+  payload: {
+    body?: string;
+    kind?: "comment" | "changes_requested" | "approved";
+    resolved?: boolean;
+  },
+): Promise<StryxBranchComment> {
+  const res = await authenticatedFetch(`/v1/stryx-git/branch-comments/${commentId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchComment;
+}
+
+export async function deleteStryxBranchComment(commentId: number): Promise<void> {
+  const res = await authenticatedFetch(`/v1/stryx-git/branch-comments/${commentId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await readError(res));
 }
 
 export async function deleteStryxBranch(repo: string, branch: string): Promise<void> {

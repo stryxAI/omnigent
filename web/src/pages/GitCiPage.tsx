@@ -21,6 +21,7 @@ import {
   ListIcon,
   Loader2Icon,
   LockIcon,
+  MessageSquareIcon,
   PackageIcon,
   PencilIcon,
   PinIcon,
@@ -38,6 +39,7 @@ import {
   XCircleIcon,
 } from "lucide-react";
 import { PageScroll } from "@/components/PageScroll";
+import { BranchDetailView } from "@/components/git/BranchDetailView";
 import { CiDagGraph } from "@/components/git/CiDagGraph";
 import { useDocumentTitle } from "@/lib/documentTitle";
 import { useSearchParams } from "@/lib/routing";
@@ -71,6 +73,7 @@ import {
   type StryxArtifact,
   type StryxBranch,
   type StryxBranchDiffSummary,
+  type StryxBranchReviewSummary,
   type StryxBranchTreeNode,
   type StryxCiRun,
   type StryxMergeQueueItem,
@@ -434,6 +437,66 @@ function RepoStatusDot({ status }: { status?: string | null }) {
   return <span className="h-2 w-2 rounded-full bg-zinc-600 shrink-0" title="No CI runs" />;
 }
 
+function ReviewSummaryPill({
+  summary,
+  onClick,
+}: {
+  summary?: StryxBranchReviewSummary | null;
+  onClick: () => void;
+}) {
+  if (!summary || summary.total === 0) return null;
+  if (summary.changes_requested > 0) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1 rounded bg-rose-500/15 border border-rose-500/35 px-1.5 py-0.5 text-[10px] font-medium text-rose-300 hover:bg-rose-500/25"
+        title="Open branch reviews"
+      >
+        <MessageSquareIcon className="h-2.5 w-2.5" />
+        {summary.changes_requested} req
+      </button>
+    );
+  }
+  if (summary.unresolved > 0) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-500/25"
+        title="Open branch reviews"
+      >
+        <MessageSquareIcon className="h-2.5 w-2.5" />
+        {summary.unresolved} open
+      </button>
+    );
+  }
+  if (summary.approved > 0) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+        title="Open branch reviews"
+      >
+        <CheckCircle2Icon className="h-2.5 w-2.5" />
+        Reviewed ({summary.approved})
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+      title="Open branch reviews"
+    >
+      <MessageSquareIcon className="h-2.5 w-2.5" />
+      {summary.total}
+    </button>
+  );
+}
+
 function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -463,6 +526,8 @@ export function GitCiPage() {
   // URL-backed navigation & view state (shareable links + browser Back/Forward)
   const activeTab = parseActiveTab(searchParams.get("tab"));
   const selectedRepoName = searchParams.get("repo")?.trim() || null;
+  const selectedBranchName =
+    activeTab === "branches" ? searchParams.get("branch")?.trim() || null : null;
   const rawRunParam = searchParams.get("run");
   const selectedRunId =
     rawRunParam && /^\d+$/.test(rawRunParam) ? Number.parseInt(rawRunParam, 10) : null;
@@ -509,6 +574,7 @@ export function GitCiPage() {
         // Clear tab-specific params when switching tabs
         run: tab === "ci" ? undefined : null,
         job: tab === "ci" ? undefined : null,
+        branch: tab === "branches" ? undefined : null,
         filter: null,
         view: null,
         ...(tab === "tokens" ? { access: null } : {}),
@@ -520,10 +586,21 @@ export function GitCiPage() {
 
   const setSelectedRepoName = useCallback(
     (repo: string | null) => {
-      patchUrl({ repo, run: null, job: null, access: null });
+      patchUrl({ repo, branch: null, run: null, job: null, access: null });
     },
     [patchUrl],
   );
+
+  const openBranchDetail = useCallback(
+    (repo: string, branch: string) => {
+      patchUrl({ tab: "branches", repo, branch, run: null, job: null });
+    },
+    [patchUrl],
+  );
+
+  const closeBranchDetail = useCallback(() => {
+    patchUrl({ branch: null });
+  }, [patchUrl]);
 
   const setSelectedRunId = useCallback(
     (runId: number | null) => {
@@ -582,9 +659,12 @@ export function GitCiPage() {
     [patchUrl],
   );
 
-  const docTitle = selectedRepoName
-    ? `${selectedRepoName} · ${TAB_LABELS[activeTab]} — Git & CI`
-    : `${TAB_LABELS[activeTab]} — Git & CI`;
+  const docTitle =
+    selectedRepoName && selectedBranchName
+      ? `${selectedBranchName} · ${selectedRepoName} — Git & CI`
+      : selectedRepoName
+        ? `${selectedRepoName} · ${TAB_LABELS[activeTab]} — Git & CI`
+        : `${TAB_LABELS[activeTab]} — Git & CI`;
   useDocumentTitle(docTitle);
 
   const [repoSearch, setRepoSearch] = useState("");
@@ -1024,10 +1104,14 @@ export function GitCiPage() {
   const deleteBranchMut = useMutation({
     mutationFn: ({ repo, branch }: { repo: string; branch: string }) =>
       deleteStryxBranch(repo, branch),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       setConfirmDeleteBranch(null);
+      if (selectedBranchName === vars.branch) {
+        closeBranchDetail();
+      }
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-tree"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-detail"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
     },
@@ -2820,6 +2904,44 @@ export function GitCiPage() {
                     </div>
                   )}
 
+                  {selectedRepoObj && selectedBranchName ? (
+                    <BranchDetailView
+                      repo={selectedRepoObj}
+                      branchName={selectedBranchName}
+                      onBack={closeBranchDetail}
+                      onSelectBranch={(brName) => openBranchDetail(selectedRepoObj.name, brName)}
+                      onOpenRunInDag={openRunInDag}
+                      onOpenQueue={(repoName) =>
+                        patchUrl({
+                          repo: repoName,
+                          tab: "queue",
+                          branch: null,
+                          run: null,
+                          job: null,
+                          filter: null,
+                        })
+                      }
+                      onTriggerCi={(r, b) => {
+                        setQueueTarget(null);
+                        setTriggerTarget({ repo: r, branch: b });
+                        setSelectedJobsToRun([]);
+                        setRunAllJobs(false);
+                      }}
+                      onApproveAndQueue={(r, b, parentBr) => {
+                        setTriggerTarget(null);
+                        setQueueTarget({ repo: r, branch: b });
+                        setQueueDeleteBranch(true);
+                        setQueueParentBranch(parentBr ?? "");
+                        setQueueTicketRef(b.meta?.ticket_ref ?? "");
+                        setQueueTitle(b.meta?.title || b.subject || "");
+                        setQueueDescription(b.meta?.description ?? "");
+                      }}
+                      onDeleteBranch={(rName, bName) =>
+                        deleteBranchMut.mutate({ repo: rName, branch: bName })
+                      }
+                    />
+                  ) : (
+                    <>
                   {/* Branch View Toggle + Search + Filter Toolbar */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[260px]">
@@ -3129,9 +3251,16 @@ export function GitCiPage() {
 
                                       <div className="min-w-0 flex-1 space-y-1">
                                         <div className="flex items-center gap-1.5 flex-wrap">
-                                          <span className="font-mono font-medium text-foreground">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openBranchDetail(selectedRepoObj.name, node.name)
+                                            }
+                                            className="font-mono font-medium text-foreground hover:underline text-left"
+                                            title={`Open ${node.name} details & reviews`}
+                                          >
                                             {node.name}
-                                          </span>
+                                          </button>
                                           {isProtected && (
                                             <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                               <LockIcon className="h-2.5 w-2.5" />
@@ -3144,6 +3273,12 @@ export function GitCiPage() {
                                               Ready
                                             </span>
                                           )}
+                                          <ReviewSummaryPill
+                                            summary={node.review_summary}
+                                            onClick={() =>
+                                              openBranchDetail(selectedRepoObj.name, node.name)
+                                            }
+                                          />
                                           {meta?.source_project && (
                                             <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
                                               {meta.source_project}
@@ -3228,6 +3363,19 @@ export function GitCiPage() {
                                         {/* Secondary inline links for non-protected branches */}
                                         {!isProtected && (
                                           <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openBranchDetail(selectedRepoObj.name, node.name)
+                                              }
+                                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                                            >
+                                              <MessageSquareIcon className="h-3 w-3" />
+                                              Reviews
+                                              {(node.review_summary?.total ?? 0) > 0
+                                                ? ` (${node.review_summary!.total})`
+                                                : ""}
+                                            </button>
                                             <button
                                               type="button"
                                               onClick={() => {
@@ -3675,9 +3823,16 @@ export function GitCiPage() {
                                         isReady ? "text-amber-400" : "text-muted-foreground",
                                       )}
                                     />
-                                    <span className="font-mono font-medium text-foreground">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openBranchDetail(selectedRepoObj.name, br.name)
+                                      }
+                                      className="font-mono font-medium text-foreground hover:underline text-left"
+                                      title={`Open ${br.name} details & reviews`}
+                                    >
                                       {br.name}
-                                    </span>
+                                    </button>
                                     {isProtected && (
                                       <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                                         <LockIcon className="h-2.5 w-2.5" />
@@ -3690,6 +3845,12 @@ export function GitCiPage() {
                                         Ready
                                       </span>
                                     )}
+                                    <ReviewSummaryPill
+                                      summary={br.review_summary}
+                                      onClick={() =>
+                                        openBranchDetail(selectedRepoObj.name, br.name)
+                                      }
+                                    />
                                     {meta?.source_project && (
                                       <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
                                         {meta.source_project}
@@ -3730,6 +3891,19 @@ export function GitCiPage() {
                                   )}
                                   {!isProtected && (
                                     <div className="flex items-center gap-3 pl-5 text-[11px] text-muted-foreground">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openBranchDetail(selectedRepoObj.name, br.name)
+                                        }
+                                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                                      >
+                                        <MessageSquareIcon className="h-3 w-3" />
+                                        Reviews
+                                        {(br.review_summary?.total ?? 0) > 0
+                                          ? ` (${br.review_summary!.total})`
+                                          : ""}
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -4066,6 +4240,8 @@ export function GitCiPage() {
                       </div>
                     )}
                   </div>
+                    </>
+                  )}
                 </section>
               )}
 

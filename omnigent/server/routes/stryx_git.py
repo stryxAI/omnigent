@@ -152,6 +152,22 @@ class BranchMetaBody(BaseModel):
     source_project: str | None = None
 
 
+class CreateBranchCommentBody(BaseModel):
+    branch: str
+    body: str
+    kind: str = "comment"
+    parent_id: int | None = None
+    author_label: str | None = None
+    file_path: str | None = None
+    line: int | None = None
+
+
+class UpdateBranchCommentBody(BaseModel):
+    body: str | None = None
+    kind: str | None = None
+    resolved: bool | None = None
+
+
 def create_stryx_git_router(
     *,
     auth_provider: AuthProvider | None = None,
@@ -307,9 +323,10 @@ def create_stryx_git_router(
         repo: str,
         branch: str,
         parent: str | None = None,
+        max_files: int = 200,
     ) -> dict[str, Any]:
         user_id = _require_allowed(request)
-        params: dict[str, Any] = {"branch": branch}
+        params: dict[str, Any] = {"branch": branch, "max_files": max_files}
         if parent:
             params["parent"] = parent
         return await _proxy(
@@ -318,6 +335,100 @@ def create_stryx_git_router(
             user_id=user_id,
             params=params,
             timeout=20.0,
+        )
+
+    @router.get("/repos/{repo}/branch-diff-file")
+    async def get_branch_diff_file(
+        request: Request,
+        repo: str,
+        branch: str,
+        path: str,
+        parent: str | None = None,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"branch": branch, "path": path}
+        if parent:
+            params["parent"] = parent
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branch-diff-file",
+            user_id=user_id,
+            params=params,
+            timeout=20.0,
+        )
+
+    @router.get("/repos/{repo}/branch-detail")
+    async def get_branch_detail(
+        request: Request,
+        repo: str,
+        branch: str,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branch-detail",
+            user_id=user_id,
+            params={"branch": branch},
+            timeout=30.0,
+        )
+
+    @router.get("/repos/{repo}/branch-comments")
+    async def list_branch_comments_route(
+        request: Request,
+        repo: str,
+        branch: str,
+        unresolved_only: bool = False,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {
+            "branch": branch,
+            "unresolved_only": "true" if unresolved_only else "false",
+        }
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branch-comments",
+            user_id=user_id,
+            params=params,
+        )
+
+    @router.post("/repos/{repo}/branch-comments", status_code=201)
+    async def create_branch_comment_route(
+        request: Request,
+        repo: str,
+        body: CreateBranchCommentBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "POST",
+            f"/v1/repos/{quote(repo, safe='')}/branch-comments",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_none=True),
+        )
+
+    @router.patch("/branch-comments/{comment_id}")
+    async def update_branch_comment_route(
+        request: Request,
+        comment_id: int,
+        body: UpdateBranchCommentBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "PATCH",
+            f"/v1/branch-comments/{comment_id}",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_unset=True),
+        )
+
+    @router.delete("/branch-comments/{comment_id}")
+    async def delete_branch_comment_route(
+        request: Request,
+        comment_id: int,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "DELETE",
+            f"/v1/branch-comments/{comment_id}",
+            user_id=user_id,
         )
 
     @router.delete("/repos/{repo}/branches/{branch:path}")
