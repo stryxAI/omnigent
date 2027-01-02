@@ -76,11 +76,13 @@ type ActiveTab = "queue" | "ci" | "branches" | "artifacts" | "tokens";
 type RunStatusFilter = "all" | "active" | "failed" | "passed";
 type BranchFilterKind = "all" | "ci" | "queued";
 type ArtifactFilterKind = "all" | "pinned" | "main";
+type TokenFilterKind = "active" | "revoked" | "all";
 
 const VALID_TABS: readonly ActiveTab[] = ["queue", "ci", "branches", "artifacts", "tokens"];
 const VALID_RUN_FILTERS: readonly RunStatusFilter[] = ["all", "active", "failed", "passed"];
 const VALID_BRANCH_FILTERS: readonly BranchFilterKind[] = ["all", "ci", "queued"];
 const VALID_ARTIFACT_FILTERS: readonly ArtifactFilterKind[] = ["all", "pinned", "main"];
+const VALID_TOKEN_FILTERS: readonly TokenFilterKind[] = ["active", "revoked", "all"];
 
 const TAB_LABELS: Record<ActiveTab, string> = {
   queue: "Merge Queue",
@@ -116,6 +118,13 @@ function parseArtifactFilter(raw: string | null): ArtifactFilterKind {
     return raw as ArtifactFilterKind;
   }
   return "all";
+}
+
+function parseTokenFilter(raw: string | null): TokenFilterKind {
+  if (raw && (VALID_TOKEN_FILTERS as readonly string[]).includes(raw)) {
+    return raw as TokenFilterKind;
+  }
+  return "active";
 }
 
 const BRANCHES_PAGE_SIZE = 50;
@@ -408,6 +417,8 @@ export function GitCiPage() {
     activeTab === "branches" ? parseBranchFilter(searchParams.get("filter")) : "all";
   const artifactFilter =
     activeTab === "artifacts" ? parseArtifactFilter(searchParams.get("filter")) : "all";
+  const tokenFilter =
+    activeTab === "tokens" ? parseTokenFilter(searchParams.get("filter")) : "active";
 
   const patchUrl = useCallback(
     (
@@ -497,6 +508,13 @@ export function GitCiPage() {
     [patchUrl],
   );
 
+  const setTokenFilter = useCallback(
+    (f: TokenFilterKind) => {
+      patchUrl({ filter: f === "active" ? null : f }, { replace: true });
+    },
+    [patchUrl],
+  );
+
   const docTitle = selectedRepoName
     ? `${selectedRepoName} · ${TAB_LABELS[activeTab]} — Git & CI`
     : `${TAB_LABELS[activeTab]} — Git & CI`;
@@ -505,6 +523,7 @@ export function GitCiPage() {
   const [repoSearch, setRepoSearch] = useState("");
   const [runSearch, setRunSearch] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
+  const [tokenSearch, setTokenSearch] = useState("");
   const [branchOffset, setBranchOffset] = useState(0);
   const [confirmDeleteBranch, setConfirmDeleteBranch] = useState<string | null>(null);
 
@@ -643,6 +662,31 @@ export function GitCiPage() {
     enabled: hasAccess && activeTab === "tokens",
     queryFn: fetchStryxTokens,
   });
+
+  const tokenCounts = useMemo(() => {
+    const all = tokensQuery.data ?? [];
+    let active = 0;
+    let revoked = 0;
+    for (const t of all) {
+      if (t.revoked_at) revoked += 1;
+      else active += 1;
+    }
+    return { active, revoked, all: all.length };
+  }, [tokensQuery.data]);
+
+  const filteredTokens = useMemo(() => {
+    const all = tokensQuery.data ?? [];
+    const q = tokenSearch.trim().toLowerCase();
+    return all.filter((t) => {
+      if (tokenFilter === "active" && t.revoked_at) return false;
+      if (tokenFilter === "revoked" && !t.revoked_at) return false;
+      if (q) {
+        const hay = `${t.label} ${t.id} ${t.user_id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [tokensQuery.data, tokenFilter, tokenSearch]);
 
   const repoAccessQuery = useQuery({
     queryKey: ["stryx-git-repo-access", selectedRepoObj?.name ?? "__none__"],
@@ -1346,16 +1390,62 @@ export function GitCiPage() {
             </div>
 
             <div className="rounded-xl border border-border bg-card overflow-hidden">
-              <div className="border-b border-border px-4 py-2.5 text-xs font-semibold text-muted-foreground">
-                Existing Tokens
+              <div className="border-b border-border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-semibold text-muted-foreground mr-1">
+                    Existing Tokens
+                  </span>
+                  {(
+                    [
+                      { id: "active", label: "Active", count: tokenCounts.active },
+                      { id: "revoked", label: "Revoked", count: tokenCounts.revoked },
+                      { id: "all", label: "All", count: tokenCounts.all },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTokenFilter(opt.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs border transition-colors",
+                        tokenFilter === opt.id
+                          ? "border-foreground/30 bg-muted text-foreground font-medium"
+                          : "border-border text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {opt.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={tokenSearch}
+                    onChange={(e) => setTokenSearch(e.target.value)}
+                    placeholder="Filter label, user, id..."
+                    className="w-full rounded-lg border border-border bg-background pl-8 pr-2.5 py-1 text-xs placeholder:text-muted-foreground/70 focus:outline-none focus:border-primary"
+                  />
+                </div>
               </div>
               {tokensQuery.isLoading ? (
                 <div className="p-4 text-xs text-muted-foreground">Loading...</div>
-              ) : (tokensQuery.data ?? []).length === 0 ? (
-                <div className="p-4 text-xs text-muted-foreground">No tokens created yet.</div>
+              ) : filteredTokens.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">
+                  {tokenCounts.all === 0
+                    ? "No tokens created yet."
+                    : tokenSearch.trim()
+                      ? "No tokens match the current filter."
+                      : tokenFilter === "active"
+                        ? "No active tokens."
+                        : "No revoked tokens."}
+                </div>
               ) : (
                 <div className="divide-y divide-border/70">
-                  {(tokensQuery.data ?? []).map((t) => (
+                  {filteredTokens.map((t) => (
                     <div
                       key={t.id}
                       className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
