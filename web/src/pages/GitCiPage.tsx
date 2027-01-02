@@ -23,7 +23,6 @@ import {
   LockIcon,
   MessageSquareIcon,
   PackageIcon,
-  PencilIcon,
   PinIcon,
   PlayIcon,
   PlusIcon,
@@ -51,7 +50,6 @@ import {
   deleteStryxBranch,
   enqueueStryxMerge,
   fetchStryxArtifactDownloadUrl,
-  fetchStryxBranchDiff,
   fetchStryxQueue,
   fetchStryxRepoAccess,
   fetchStryxRepoArtifacts,
@@ -65,14 +63,12 @@ import {
   revokeStryxToken,
   triggerStryxRun,
   updateStryxArtifact,
-  updateStryxBranchMeta,
   updateStryxRepo,
   uploadStryxArtifactFile,
   upsertStryxRepoMember,
   useStryxGitAccess,
   type StryxArtifact,
   type StryxBranch,
-  type StryxBranchDiffSummary,
   type StryxBranchReviewSummary,
   type StryxBranchTreeNode,
   type StryxCiRun,
@@ -673,16 +669,6 @@ export function GitCiPage() {
   const [branchTreeWindow, setBranchTreeWindow] = useState<BranchTreeWindow>("30");
   const [branchStacksOnly, setBranchStacksOnly] = useState(false);
   const [collapsedTreeBranches, setCollapsedTreeBranches] = useState<Record<string, boolean>>({});
-  const [editingBranchMeta, setEditingBranchMeta] = useState<string | null>(null);
-  const [editMetaTitle, setEditMetaTitle] = useState("");
-  const [editMetaDesc, setEditMetaDesc] = useState("");
-  const [editMetaReady, setEditMetaReady] = useState<"draft" | "ready">("draft");
-  const [editMetaParent, setEditMetaParent] = useState("");
-  const [editMetaTicket, setEditMetaTicket] = useState("");
-  const [expandedBranchDiffs, setExpandedBranchDiffs] = useState<
-    Record<string, StryxBranchDiffSummary | "loading" | "error">
-  >({});
-  const [expandedBranchCommits, setExpandedBranchCommits] = useState<Record<string, boolean>>({});
   const [tokenSearch, setTokenSearch] = useState("");
   const [branchOffset, setBranchOffset] = useState(0);
   const [confirmDeleteBranch, setConfirmDeleteBranch] = useState<string | null>(null);
@@ -1116,59 +1102,6 @@ export function GitCiPage() {
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
     },
   });
-
-  const saveBranchMetaMut = useMutation({
-    mutationFn: ({
-      repo,
-      branch,
-      title,
-      description,
-      ready_status,
-      parent_branch,
-      ticket_ref,
-    }: {
-      repo: string;
-      branch: string;
-      title?: string | null;
-      description?: string | null;
-      ready_status?: "draft" | "ready";
-      parent_branch?: string | null;
-      ticket_ref?: string | null;
-    }) =>
-      updateStryxBranchMeta(repo, {
-        branch,
-        title,
-        description,
-        ready_status,
-        parent_branch,
-        ticket_ref,
-      }),
-    onSuccess: () => {
-      setEditingBranchMeta(null);
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-tree"] });
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
-    },
-  });
-
-  const toggleBranchDiff = async (repoName: string, branchName: string, parentName?: string | null) => {
-    const key = `${repoName}:${branchName}`;
-    if (expandedBranchDiffs[key]) {
-      setExpandedBranchDiffs((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      return;
-    }
-    setExpandedBranchDiffs((prev) => ({ ...prev, [key]: "loading" }));
-    try {
-      const diff = await fetchStryxBranchDiff(repoName, branchName, parentName);
-      setExpandedBranchDiffs((prev) => ({ ...prev, [key]: diff }));
-    } catch {
-      setExpandedBranchDiffs((prev) => ({ ...prev, [key]: "error" }));
-    }
-  };
 
   const createTokenMut = useMutation({
     mutationFn: createStryxToken,
@@ -3170,9 +3103,6 @@ export function GitCiPage() {
                               const meta = node.meta ?? null;
                               const isReady = meta?.ready_status === "ready";
                               const confirmingDel = confirmDeleteBranch === node.name;
-                              const isEditingMeta = editingBranchMeta === node.name;
-                              const diffKey = `${selectedRepoObj.name}:${node.name}`;
-                              const diffState = expandedBranchDiffs[diffKey];
                               const hasChildren = node.children.length > 0;
                               const collapsed = Boolean(collapsedTreeBranches[node.name]);
                               const isStackedChild = node.depth >= 2;
@@ -3342,87 +3272,20 @@ export function GitCiPage() {
                                         </div>
 
                                         {/* Branch title (metadata title if present, else latest commit subject) */}
-                                        <div
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openBranchDetail(selectedRepoObj.name, node.name)
+                                          }
                                           className={cn(
-                                            "truncate",
+                                            "block max-w-full truncate text-left hover:underline",
                                             meta?.title
                                               ? "text-[12px] font-medium text-foreground/95"
                                               : "text-[11px] text-muted-foreground",
                                           )}
                                         >
                                           {meta?.title || node.subject}
-                                        </div>
-
-                                        {/* Branch long description */}
-                                        {meta?.description && !isEditingMeta && (
-                                          <div className="rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5 text-[11px] text-foreground/85 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto">
-                                            {meta.description}
-                                          </div>
-                                        )}
-
-                                        {/* Secondary inline links for non-protected branches */}
-                                        {!isProtected && (
-                                          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                openBranchDetail(selectedRepoObj.name, node.name)
-                                              }
-                                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-                                            >
-                                              <MessageSquareIcon className="h-3 w-3" />
-                                              Reviews
-                                              {(node.review_summary?.total ?? 0) > 0
-                                                ? ` (${node.review_summary!.total})`
-                                                : ""}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (isEditingMeta) {
-                                                  setEditingBranchMeta(null);
-                                                } else {
-                                                  setEditingBranchMeta(node.name);
-                                                  setEditMetaTitle(meta?.title ?? node.subject ?? "");
-                                                  setEditMetaDesc(meta?.description ?? "");
-                                                  setEditMetaReady(
-                                                    meta?.ready_status === "ready" ? "ready" : "draft",
-                                                  );
-                                                  setEditMetaParent(
-                                                    meta?.parent_branch ??
-                                                      (node.parent && node.parent !== defBranch
-                                                        ? node.parent
-                                                        : ""),
-                                                  );
-                                                  setEditMetaTicket(meta?.ticket_ref ?? "");
-                                                }
-                                              }}
-                                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-                                            >
-                                              <PencilIcon className="h-3 w-3" />
-                                              {isEditingMeta
-                                                ? "Close editor"
-                                                : meta?.title || meta?.description
-                                                  ? "Edit notes"
-                                                  : "Add notes"}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                void toggleBranchDiff(
-                                                  selectedRepoObj.name,
-                                                  node.name,
-                                                  node.parent && node.parent !== defBranch
-                                                    ? node.parent
-                                                    : null,
-                                                )
-                                              }
-                                              className="hover:text-foreground transition-colors"
-                                            >
-                                              {diffState ? "Hide files" : "Show files"}
-                                            </button>
-                                          </div>
-                                        )}
+                                        </button>
                                       </div>
                                     </div>
 
@@ -3545,214 +3408,10 @@ export function GitCiPage() {
                                             <Trash2Icon className="h-3.5 w-3.5" />
                                           </button>
                                         ))}
-                                    </div>
-                                  </div>
-
-                                  {/* Inline Branch Metadata Editor */}
-                                  {isEditingMeta && (
-                                    <div
-                                      className="rounded-lg border border-border bg-background/90 p-3 space-y-2.5 text-xs"
-                                      style={
-                                        node.depth > 0
-                                          ? { marginLeft: `${node.depth * 20}px` }
-                                          : undefined
-                                      }
-                                    >
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="text-[11px] font-medium text-muted-foreground">
-                                          Branch notes &amp; Squash commit message on{" "}
-                                          <code>{defBranch}</code>
-                                        </span>
-                                        <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[11px]">
-                                          <button
-                                            type="button"
-                                            onClick={() => setEditMetaReady("draft")}
-                                            className={cn(
-                                              "rounded px-2 py-0.5 transition-colors",
-                                              editMetaReady === "draft"
-                                                ? "bg-muted text-foreground font-medium"
-                                                : "text-muted-foreground hover:text-foreground",
-                                            )}
-                                          >
-                                            Draft
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setEditMetaReady("ready")}
-                                            className={cn(
-                                              "rounded px-2 py-0.5 transition-colors",
-                                              editMetaReady === "ready"
-                                                ? "bg-amber-500/20 text-amber-300 font-medium"
-                                                : "text-muted-foreground hover:text-foreground",
-                                            )}
-                                          >
-                                            Ready for merge
-                                          </button>
-                                        </div>
-                                      </div>
-                                      <input
-                                        type="text"
-                                        value={editMetaTitle}
-                                        onChange={(e) => setEditMetaTitle(e.target.value)}
-                                        placeholder="Commit title (first line)"
-                                        className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium"
-                                      />
-                                      <textarea
-                                        rows={4}
-                                        value={editMetaDesc}
-                                        onChange={(e) => setEditMetaDesc(e.target.value)}
-                                        placeholder="Why, how, quantitative sim / test results..."
-                                        className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
-                                      />
-                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                        <input
-                                          type="text"
-                                          value={editMetaParent}
-                                          onChange={(e) => setEditMetaParent(e.target.value)}
-                                          placeholder={`Parent branch (blank = ${defBranch})`}
-                                          className="rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px]"
-                                        />
-                                        <input
-                                          type="text"
-                                          value={editMetaTicket}
-                                          onChange={(e) => setEditMetaTicket(e.target.value)}
-                                          placeholder="Ticket ref (e.g. STM32N6 (#2377))"
-                                          className="rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px]"
-                                        />
-                                      </div>
-                                      <div className="flex items-center justify-end gap-2">
-                                        <button
-                                          type="button"
-                                          onClick={() => setEditingBranchMeta(null)}
-                                          className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-                                        >
-                                          Cancel
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={saveBranchMetaMut.isPending}
-                                          onClick={() =>
-                                            saveBranchMetaMut.mutate({
-                                              repo: selectedRepoObj.name,
-                                              branch: node.name,
-                                              title: editMetaTitle,
-                                              description: editMetaDesc,
-                                              ready_status: editMetaReady,
-                                              parent_branch: editMetaParent.trim() || null,
-                                              ticket_ref: editMetaTicket.trim() || null,
-                                            })
-                                          }
-                                          className="inline-flex items-center gap-1 rounded-md bg-foreground text-background px-3 py-1 text-xs font-medium hover:opacity-90 disabled:opacity-50"
-                                        >
-                                          {saveBranchMetaMut.isPending && (
-                                            <Loader2Icon className="h-3 w-3 animate-spin" />
-                                          )}
-                                          Save
-                                        </button>
                                       </div>
                                     </div>
-                                  )}
-
-                                  {/* On-demand Files & Commits Diff Viewer */}
-                                  {diffState && (
-                                    <div
-                                      className="rounded-lg border border-border/70 bg-background/80 p-2.5 text-[11px] space-y-2"
-                                      style={
-                                        node.depth > 0
-                                          ? { marginLeft: `${node.depth * 20}px` }
-                                          : undefined
-                                      }
-                                    >
-                                      {diffState === "loading" ? (
-                                        <div className="flex items-center gap-1.5 text-muted-foreground">
-                                          <Loader2Icon className="h-3 w-3 animate-spin" />
-                                          Loading diff...
-                                        </div>
-                                      ) : diffState === "error" ? (
-                                        <div className="text-rose-400">Failed to load diff.</div>
-                                      ) : (
-                                        <>
-                                          <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                                            <span>
-                                              {diffState.ahead} commit
-                                              {diffState.ahead > 1 ? "s" : ""} ·{" "}
-                                              {diffState.files_changed} file
-                                              {diffState.files_changed > 1 ? "s" : ""} (
-                                              <span className="text-emerald-400">
-                                                +{diffState.insertions}
-                                              </span>{" "}
-                                              <span className="text-rose-400">
-                                                -{diffState.deletions}
-                                              </span>
-                                              )
-                                              {diffState.diff_base &&
-                                              diffState.diff_base !== defBranch
-                                                ? ` vs ${diffState.diff_base}`
-                                                : ""}
-                                            </span>
-                                            {(diffState.commits?.length ?? 0) > 1 && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setExpandedBranchCommits((prev) => ({
-                                                    ...prev,
-                                                    [diffKey]: !prev[diffKey],
-                                                  }))
-                                                }
-                                                className="text-foreground/80 hover:underline"
-                                              >
-                                                {expandedBranchCommits[diffKey]
-                                                  ? "Hide commits"
-                                                  : `Show commits (${diffState.commits!.length})`}
-                                              </button>
-                                            )}
-                                          </div>
-                                          {expandedBranchCommits[diffKey] &&
-                                            (diffState.commits?.length ?? 0) > 0 && (
-                                              <div className="space-y-1 border-t border-border/60 pt-1.5">
-                                                {diffState.commits!.map((c) => (
-                                                  <div
-                                                    key={c.sha}
-                                                    className="flex items-baseline gap-2"
-                                                  >
-                                                    <code className="font-mono text-[10px] text-muted-foreground">
-                                                      {c.sha}
-                                                    </code>
-                                                    <span className="text-foreground/90">
-                                                      {c.subject}
-                                                    </span>
-                                                  </div>
-                                                ))}
-                                              </div>
-                                            )}
-                                          {diffState.files.length > 0 && (
-                                            <div className="font-mono space-y-0.5 border-t border-border/60 pt-1.5">
-                                              {diffState.files.map((f) => (
-                                                <div
-                                                  key={f.path}
-                                                  className="flex items-center justify-between gap-4"
-                                                >
-                                                  <span className="truncate text-foreground/90">
-                                                    {f.path}
-                                                  </span>
-                                                  <span className="shrink-0">
-                                                    <span className="text-emerald-400">
-                                                      +{f.additions}
-                                                    </span>{" "}
-                                                    <span className="text-rose-400">
-                                                      -{f.deletions}
-                                                    </span>
-                                                  </span>
-                                                </div>
-                                              ))}
-                                            </div>
-                                          )}
-                                        </>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>,
-                              );
+                                  </div>,
+                                );
 
                               if (!collapsed && node.children.length > 0) {
                                 const nextAncestors =
@@ -3801,9 +3460,6 @@ export function GitCiPage() {
                           const meta = br.meta ?? null;
                           const isReady = meta?.ready_status === "ready";
                           const confirmingDel = confirmDeleteBranch === br.name;
-                          const isEditingMeta = editingBranchMeta === br.name;
-                          const diffKey = `${selectedRepoObj.name}:${br.name}`;
-                          const diffState = expandedBranchDiffs[diffKey];
                           return (
                             <div
                               key={br.name}
@@ -3874,76 +3530,18 @@ export function GitCiPage() {
                                       · {br.author} · {formatDateTime(br.committed_at)}
                                     </span>
                                   </div>
-                                  <div
+                                  <button
+                                    type="button"
+                                    onClick={() => openBranchDetail(selectedRepoObj.name, br.name)}
                                     className={cn(
-                                      "truncate pl-5",
+                                      "block max-w-full truncate pl-5 text-left hover:underline",
                                       meta?.title
                                         ? "text-[12px] font-medium text-foreground/95"
                                         : "text-[11px] text-muted-foreground",
                                     )}
                                   >
                                     {meta?.title || br.subject}
-                                  </div>
-                                  {meta?.description && !isEditingMeta && (
-                                    <div className="ml-5 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5 text-[11px] text-foreground/85 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto">
-                                      {meta.description}
-                                    </div>
-                                  )}
-                                  {!isProtected && (
-                                    <div className="flex items-center gap-3 pl-5 text-[11px] text-muted-foreground">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          openBranchDetail(selectedRepoObj.name, br.name)
-                                        }
-                                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-                                      >
-                                        <MessageSquareIcon className="h-3 w-3" />
-                                        Reviews
-                                        {(br.review_summary?.total ?? 0) > 0
-                                          ? ` (${br.review_summary!.total})`
-                                          : ""}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (isEditingMeta) {
-                                            setEditingBranchMeta(null);
-                                          } else {
-                                            setEditingBranchMeta(br.name);
-                                            setEditMetaTitle(meta?.title ?? br.subject ?? "");
-                                            setEditMetaDesc(meta?.description ?? "");
-                                            setEditMetaReady(
-                                              meta?.ready_status === "ready" ? "ready" : "draft",
-                                            );
-                                            setEditMetaParent(meta?.parent_branch ?? "");
-                                            setEditMetaTicket(meta?.ticket_ref ?? "");
-                                          }
-                                        }}
-                                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-                                      >
-                                        <PencilIcon className="h-3 w-3" />
-                                        {isEditingMeta
-                                          ? "Close editor"
-                                          : meta?.title || meta?.description
-                                            ? "Edit notes"
-                                            : "Add notes"}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void toggleBranchDiff(
-                                            selectedRepoObj.name,
-                                            br.name,
-                                            meta?.parent_branch || null,
-                                          )
-                                        }
-                                        className="hover:text-foreground transition-colors"
-                                      >
-                                        {diffState ? "Hide files" : "Show files"}
-                                      </button>
-                                    </div>
-                                  )}
+                                  </button>
                                 </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
@@ -4045,190 +3643,6 @@ export function GitCiPage() {
                                     ))}
                                 </div>
                               </div>
-
-                              {/* Inline Branch Metadata Editor (List view) */}
-                              {isEditingMeta && (
-                                <div className="ml-5 rounded-lg border border-border bg-background/80 p-3 space-y-2.5">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-medium text-foreground">
-                                      Squash & Merge Commit Message & Status
-                                    </span>
-                                    <div className="inline-flex items-center gap-1">
-                                      {(["draft", "ready"] as const).map((st) => (
-                                        <button
-                                          key={st}
-                                          type="button"
-                                          onClick={() => setEditMetaReady(st)}
-                                          className={cn(
-                                            "rounded-md px-2 py-0.5 text-[11px] border transition-colors",
-                                            editMetaReady === st
-                                              ? st === "ready"
-                                                ? "border-amber-500/50 bg-amber-500/15 text-amber-300 font-medium"
-                                                : "border-foreground/30 bg-muted text-foreground font-medium"
-                                              : "border-border text-muted-foreground hover:text-foreground",
-                                          )}
-                                        >
-                                          {st === "ready" ? "Ready for review" : "Draft"}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                  <input
-                                    type="text"
-                                    value={editMetaTitle}
-                                    onChange={(e) => setEditMetaTitle(e.target.value)}
-                                    placeholder="Short commit subject for Squash & Merge..."
-                                    className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
-                                  />
-                                  <textarea
-                                    rows={4}
-                                    value={editMetaDesc}
-                                    onChange={(e) => setEditMetaDesc(e.target.value)}
-                                    placeholder="Why, how, simulation / test results..."
-                                    className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-mono leading-relaxed focus:outline-none focus:ring-1 focus:ring-foreground/30"
-                                  />
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    <input
-                                      type="text"
-                                      value={editMetaParent}
-                                      onChange={(e) => setEditMetaParent(e.target.value)}
-                                      placeholder="Parent branch (optional, for stacks)"
-                                      className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono"
-                                    />
-                                    <input
-                                      type="text"
-                                      value={editMetaTicket}
-                                      onChange={(e) => setEditMetaTicket(e.target.value)}
-                                      placeholder="Ticket ref (optional, e.g. STM32N6 (#2377))"
-                                      className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono"
-                                    />
-                                  </div>
-                                  <div className="flex items-center justify-end gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingBranchMeta(null)}
-                                      className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={saveBranchMetaMut.isPending}
-                                      onClick={() =>
-                                        saveBranchMetaMut.mutate({
-                                          repo: selectedRepoObj.name,
-                                          branch: br.name,
-                                          title: editMetaTitle.trim() || null,
-                                          description: editMetaDesc.trim() || null,
-                                          ready_status: editMetaReady,
-                                          parent_branch: editMetaParent.trim() || null,
-                                          ticket_ref: editMetaTicket.trim() || null,
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md bg-foreground text-background px-3 py-1 text-xs font-medium hover:opacity-90 disabled:opacity-50"
-                                    >
-                                      {saveBranchMetaMut.isPending && (
-                                        <Loader2Icon className="h-3 w-3 animate-spin" />
-                                      )}
-                                      Save
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* On-demand Diff & Commits Viewer (List view) */}
-                              {diffState && (
-                                <div className="ml-5 rounded-lg border border-border/80 bg-background/70 p-2.5 space-y-2 text-[11px]">
-                                  {diffState === "loading" ? (
-                                    <div className="flex items-center gap-1.5 text-muted-foreground">
-                                      <Loader2Icon className="h-3 w-3 animate-spin" />
-                                      Computing diff...
-                                    </div>
-                                  ) : diffState === "error" ? (
-                                    <div className="text-rose-400">
-                                      Failed to compute branch diff.
-                                    </div>
-                                  ) : (
-                                    <>
-                                      <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-                                        <span>
-                                          {diffState.ahead} commit
-                                          {diffState.ahead === 1 ? "" : "s"} ·{" "}
-                                          {diffState.files_changed} file
-                                          {diffState.files_changed === 1 ? "" : "s"} (
-                                          <span className="text-emerald-400">
-                                            +{diffState.insertions}
-                                          </span>{" "}
-                                          <span className="text-rose-400">
-                                            -{diffState.deletions}
-                                          </span>
-                                          )
-                                          {diffState.diff_base &&
-                                          diffState.diff_base !== selectedRepoObj.default_branch
-                                            ? ` vs ${diffState.diff_base}`
-                                            : ""}
-                                        </span>
-                                        {(diffState.commits?.length ?? 0) > 1 && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setExpandedBranchCommits((prev) => ({
-                                                ...prev,
-                                                [diffKey]: !prev[diffKey],
-                                              }))
-                                            }
-                                            className="text-foreground/80 hover:underline"
-                                          >
-                                            {expandedBranchCommits[diffKey]
-                                              ? "Hide commits"
-                                              : `Show commits (${diffState.commits!.length})`}
-                                          </button>
-                                        )}
-                                      </div>
-                                      {expandedBranchCommits[diffKey] &&
-                                        (diffState.commits?.length ?? 0) > 0 && (
-                                          <div className="space-y-1 border-t border-border/60 pt-1.5">
-                                            {diffState.commits!.map((c) => (
-                                              <div
-                                                key={c.sha}
-                                                className="flex items-baseline gap-2"
-                                              >
-                                                <code className="font-mono text-sky-400 shrink-0">
-                                                  {c.sha}
-                                                </code>
-                                                <span className="text-foreground/90">
-                                                  {c.subject}
-                                                </span>
-                                              </div>
-                                            ))}
-                                          </div>
-                                        )}
-                                      {diffState.files.length > 0 && (
-                                        <div className="font-mono space-y-0.5 border-t border-border/60 pt-1.5">
-                                          {diffState.files.map((f) => (
-                                            <div
-                                              key={f.path}
-                                              className="flex items-center justify-between gap-4"
-                                            >
-                                              <span className="truncate text-foreground/90">
-                                                {f.path}
-                                              </span>
-                                              <span className="shrink-0">
-                                                <span className="text-emerald-400">
-                                                  +{f.additions}
-                                                </span>{" "}
-                                                <span className="text-rose-400">
-                                                  -{f.deletions}
-                                                </span>
-                                              </span>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      )}
-                                    </>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           );
                         })}
