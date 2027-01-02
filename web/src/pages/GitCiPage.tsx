@@ -42,7 +42,6 @@ import { CiDagGraph } from "@/components/git/CiDagGraph";
 import { useDocumentTitle } from "@/lib/documentTitle";
 import { useSearchParams } from "@/lib/routing";
 import {
-  approveStryxQueueItem,
   cancelStryxQueueItem,
   createStryxRepo,
   createStryxToken,
@@ -50,6 +49,7 @@ import {
   deleteStryxBranch,
   enqueueStryxMerge,
   fetchStryxArtifactDownloadUrl,
+  fetchStryxBranchDiff,
   fetchStryxQueue,
   fetchStryxRepoAccess,
   fetchStryxRepoArtifacts,
@@ -63,13 +63,14 @@ import {
   revokeStryxToken,
   triggerStryxRun,
   updateStryxArtifact,
-  updateStryxQueueItem,
+  updateStryxBranchMeta,
   updateStryxRepo,
   uploadStryxArtifactFile,
   upsertStryxRepoMember,
   useStryxGitAccess,
   type StryxArtifact,
   type StryxBranch,
+  type StryxBranchDiffSummary,
   type StryxBranchTreeNode,
   type StryxCiRun,
   type StryxMergeQueueItem,
@@ -79,15 +80,15 @@ import { cn } from "@/lib/utils";
 
 type ActiveTab = "queue" | "ci" | "branches" | "artifacts" | "tokens";
 type RunStatusFilter = "all" | "active" | "failed" | "passed";
-type BranchFilterKind = "all" | "ci" | "queued";
+type BranchFilterKind = "all" | "ready" | "ci" | "queued";
 type BranchViewMode = "tree" | "list";
-type BranchTreeWindow = "14" | "30" | "60" | "queue";
+type BranchTreeWindow = "ready" | "14" | "30" | "60" | "queue";
 type ArtifactFilterKind = "all" | "pinned" | "main";
 type TokenFilterKind = "active" | "revoked" | "all";
 
 const VALID_TABS: readonly ActiveTab[] = ["queue", "ci", "branches", "artifacts", "tokens"];
 const VALID_RUN_FILTERS: readonly RunStatusFilter[] = ["all", "active", "failed", "passed"];
-const VALID_BRANCH_FILTERS: readonly BranchFilterKind[] = ["all", "ci", "queued"];
+const VALID_BRANCH_FILTERS: readonly BranchFilterKind[] = ["all", "ready", "ci", "queued"];
 const VALID_ARTIFACT_FILTERS: readonly ArtifactFilterKind[] = ["all", "pinned", "main"];
 const VALID_TOKEN_FILTERS: readonly TokenFilterKind[] = ["active", "revoked", "all"];
 
@@ -103,7 +104,7 @@ function parseActiveTab(raw: string | null): ActiveTab {
   if (raw && (VALID_TABS as readonly string[]).includes(raw)) {
     return raw as ActiveTab;
   }
-  return "queue";
+  return "branches";
 }
 
 function parseRunStatusFilter(raw: string | null): RunStatusFilter {
@@ -158,7 +159,7 @@ function filterBranchTree(
   if (!query) {
     return { ...node, children: filteredChildren };
   }
-  const hay = `${node.name} ${node.sha} ${node.author} ${node.subject}`.toLowerCase();
+  const hay = `${node.name} ${node.sha} ${node.author} ${node.subject} ${node.meta?.title ?? ""} ${node.meta?.description ?? ""} ${node.meta?.ticket_ref ?? ""} ${node.meta?.source_project ?? ""}`.toLowerCase();
   if (hay.includes(query) || filteredChildren.length > 0) {
     return { ...node, children: filteredChildren };
   }
@@ -592,6 +593,16 @@ export function GitCiPage() {
   const [branchTreeWindow, setBranchTreeWindow] = useState<BranchTreeWindow>("30");
   const [branchStacksOnly, setBranchStacksOnly] = useState(false);
   const [collapsedTreeBranches, setCollapsedTreeBranches] = useState<Record<string, boolean>>({});
+  const [editingBranchMeta, setEditingBranchMeta] = useState<string | null>(null);
+  const [editMetaTitle, setEditMetaTitle] = useState("");
+  const [editMetaDesc, setEditMetaDesc] = useState("");
+  const [editMetaReady, setEditMetaReady] = useState<"draft" | "ready">("draft");
+  const [editMetaParent, setEditMetaParent] = useState("");
+  const [editMetaTicket, setEditMetaTicket] = useState("");
+  const [expandedBranchDiffs, setExpandedBranchDiffs] = useState<
+    Record<string, StryxBranchDiffSummary | "loading" | "error">
+  >({});
+  const [expandedBranchCommits, setExpandedBranchCommits] = useState<Record<string, boolean>>({});
   const [tokenSearch, setTokenSearch] = useState("");
   const [branchOffset, setBranchOffset] = useState(0);
   const [confirmDeleteBranch, setConfirmDeleteBranch] = useState<string | null>(null);
@@ -623,12 +634,6 @@ export function GitCiPage() {
   const [queueTicketRef, setQueueTicketRef] = useState("");
   const [queueTitle, setQueueTitle] = useState("");
   const [queueDescription, setQueueDescription] = useState("");
-  const [approvingQueueId, setApprovingQueueId] = useState<number | null>(null);
-  const [expandedDiffIds, setExpandedDiffIds] = useState<Record<number, boolean>>({});
-  const [expandedCommitIds, setExpandedCommitIds] = useState<Record<number, boolean>>({});
-  const [editingQueueId, setEditingQueueId] = useState<number | null>(null);
-  const [editQueueTitle, setEditQueueTitle] = useState("");
-  const [editQueueDesc, setEditQueueDesc] = useState("");
 
   // PAT state
   const [newTokenLabel, setNewTokenLabel] = useState("laptop");
@@ -743,8 +748,12 @@ export function GitCiPage() {
       effectiveBranchesRepoName != null,
     queryFn: () =>
       fetchStryxRepoBranchTree(effectiveBranchesRepoName!, {
-        days: branchTreeWindow === "queue" ? 30 : Number(branchTreeWindow),
+        days:
+          branchTreeWindow === "queue" || branchTreeWindow === "ready"
+            ? 30
+            : Number(branchTreeWindow),
         queueOnly: branchTreeWindow === "queue",
+        readyOnly: branchTreeWindow === "ready",
       }),
     staleTime: 10_000,
   });
@@ -812,14 +821,6 @@ export function GitCiPage() {
         : allQueueItems,
     [allQueueItems, selectedRepoName],
   );
-  const awaitingApprovalItems = useMemo(
-    () => filteredQueueItems.filter((it) => it.status === "awaiting_approval"),
-    [filteredQueueItems],
-  );
-  const orderedAwaitingRows = useMemo(
-    () => orderStackedQueueItems(awaitingApprovalItems),
-    [awaitingApprovalItems],
-  );
   const runningQueueItems = useMemo(
     () => filteredQueueItems.filter((it) => isQueueRunningStatus(it.status)),
     [filteredQueueItems],
@@ -832,9 +833,9 @@ export function GitCiPage() {
     () => filteredQueueItems.filter((it) => !isQueueActiveStatus(it.status)),
     [filteredQueueItems],
   );
-  const totalAwaitingCount = useMemo(
-    () => allQueueItems.filter((it) => it.status === "awaiting_approval").length,
-    [allQueueItems],
+  const totalReadyCount = useMemo(
+    () => repos.reduce((acc, r) => acc + (r.ready_branch_count ?? 0), 0),
+    [repos],
   );
   const totalRunningQueueCount = useMemo(
     () => allQueueItems.filter((it) => isQueueRunningStatus(it.status)).length,
@@ -1010,39 +1011,6 @@ export function GitCiPage() {
     },
   });
 
-  const updateQueueItemMut = useMutation({
-    mutationFn: ({
-      itemId,
-      title,
-      description,
-    }: {
-      itemId: number;
-      title: string;
-      description: string;
-    }) => updateStryxQueueItem(itemId, { title, description }),
-    onSuccess: () => {
-      setEditingQueueId(null);
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
-    },
-  });
-
-  const approveQueueItemMut = useMutation({
-    mutationFn: ({ itemId, delete_branch }: { itemId: number; delete_branch?: boolean }) =>
-      approveStryxQueueItem(itemId, delete_branch !== undefined ? { delete_branch } : undefined),
-    onMutate: ({ itemId }) => {
-      setApprovingQueueId(itemId);
-    },
-    onSettled: () => {
-      setApprovingQueueId(null);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-runs"] });
-      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
-    },
-  });
-
   const cancelQueueMut = useMutation({
     mutationFn: cancelStryxQueueItem,
     onSuccess: () => {
@@ -1064,6 +1032,59 @@ export function GitCiPage() {
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
     },
   });
+
+  const saveBranchMetaMut = useMutation({
+    mutationFn: ({
+      repo,
+      branch,
+      title,
+      description,
+      ready_status,
+      parent_branch,
+      ticket_ref,
+    }: {
+      repo: string;
+      branch: string;
+      title?: string | null;
+      description?: string | null;
+      ready_status?: "draft" | "ready";
+      parent_branch?: string | null;
+      ticket_ref?: string | null;
+    }) =>
+      updateStryxBranchMeta(repo, {
+        branch,
+        title,
+        description,
+        ready_status,
+        parent_branch,
+        ticket_ref,
+      }),
+    onSuccess: () => {
+      setEditingBranchMeta(null);
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-tree"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
+    },
+  });
+
+  const toggleBranchDiff = async (repoName: string, branchName: string, parentName?: string | null) => {
+    const key = `${repoName}:${branchName}`;
+    if (expandedBranchDiffs[key]) {
+      setExpandedBranchDiffs((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    setExpandedBranchDiffs((prev) => ({ ...prev, [key]: "loading" }));
+    try {
+      const diff = await fetchStryxBranchDiff(repoName, branchName, parentName);
+      setExpandedBranchDiffs((prev) => ({ ...prev, [key]: diff }));
+    } catch {
+      setExpandedBranchDiffs((prev) => ({ ...prev, [key]: "error" }));
+    }
+  };
 
   const createTokenMut = useMutation({
     mutationFn: createStryxToken,
@@ -1249,6 +1270,32 @@ export function GitCiPage() {
             <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
               <button
                 type="button"
+                onClick={() => {
+                  const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
+                  setActiveTab("branches", { repo: targetRepo });
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
+                  activeTab === "branches"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <GitBranchIcon className="h-3.5 w-3.5" />
+                Branches
+                {totalReadyCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                    title="Branches marked ready for review / merge"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                    {totalReadyCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab("queue")}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
@@ -1259,19 +1306,10 @@ export function GitCiPage() {
               >
                 <GitMergeIcon className="h-3.5 w-3.5" />
                 Merge Queue
-                {totalAwaitingCount > 0 && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                    title="Branches awaiting approval"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                    {totalAwaitingCount}
-                  </span>
-                )}
                 {totalRunningQueueCount > 0 && (
                   <span
                     className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
-                    title="Merges in progress"
+                    title="Merges queued / running in FIFO queue"
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
                     {totalRunningQueueCount}
@@ -1291,28 +1329,6 @@ export function GitCiPage() {
               >
                 <LayersIcon className="h-3.5 w-3.5" />
                 CI Pipelines
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
-                  setActiveTab("branches", { repo: targetRepo });
-                }}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
-                  activeTab === "branches"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <GitBranchIcon className="h-3.5 w-3.5" />
-                Branches
-                {selectedRepoObj?.branch_count != null && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                    {selectedRepoObj.branch_count}
-                  </span>
-                )}
               </button>
 
               <button
@@ -1633,13 +1649,19 @@ export function GitCiPage() {
                   >
                     <span className="truncate">All repositories</span>
                     <div className="flex items-center gap-1 shrink-0">
-                      {totalAwaitingCount > 0 && (
-                        <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                          {totalAwaitingCount}
+                      {totalReadyCount > 0 && (
+                        <span
+                          className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                          title={`${totalReadyCount} branch(es) ready for review`}
+                        >
+                          {totalReadyCount}
                         </span>
                       )}
                       {totalRunningQueueCount > 0 && (
-                        <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                        <span
+                          className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300"
+                          title={`${totalRunningQueueCount} merge(s) in FIFO queue`}
+                        >
                           {totalRunningQueueCount}
                         </span>
                       )}
@@ -1666,7 +1688,7 @@ export function GitCiPage() {
                       activeTab === "branches" || activeTab === "artifacts"
                         ? effectiveBranchesRepoName === repo.name
                         : selectedRepoName === repo.name;
-                    const awaitCnt = repo.awaiting_approval_count ?? 0;
+                    const readyCnt = repo.ready_branch_count ?? 0;
                     const runCnt = repo.running_queue_count ?? 0;
                     return (
                       <button
@@ -1691,12 +1713,12 @@ export function GitCiPage() {
                           )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          {awaitCnt > 0 && (
+                          {readyCnt > 0 && (
                             <span
                               className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                              title={`${awaitCnt} branch(es) awaiting approval`}
+                              title={`${readyCnt} branch(es) ready for review`}
                             >
-                              {awaitCnt}
+                              {readyCnt}
                             </span>
                           )}
                           {runCnt > 0 && (
@@ -2006,379 +2028,33 @@ export function GitCiPage() {
                 </div>
               )}
 
-              {/* TAB 1: MERGE QUEUE */}
+              {/* TAB 1: PURE FIFO MERGE QUEUE */}
               {activeTab === "queue" && (
                 <section className="space-y-4">
-                  {/* Awaiting Human Approval */}
-                  <div className="rounded-xl border border-amber-500/40 bg-card overflow-hidden">
-                    <div className="flex items-center justify-between gap-2 border-b border-border bg-amber-500/[0.05] px-4 py-2.5">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                        <ShieldCheckIcon className="h-3.5 w-3.5" />
-                        Awaiting Approval ({awaitingApprovalItems.length})
+                  {totalReadyCount > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.05] px-4 py-2.5 text-xs">
+                      <span className="inline-flex items-center gap-2 text-amber-300">
+                        <ShieldCheckIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          <strong>{totalReadyCount}</strong> branch
+                          {totalReadyCount > 1 ? "es" : ""} marked ready for review — review stacks
+                          and click <strong>Approve &amp; Queue</strong> in Branches.
+                        </span>
                       </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {selectedRepoName ? `Repository: ${selectedRepoName}` : "All repositories"} ·
-                        1 click to approve and squash-merge
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
+                          setBranchTreeWindow("ready");
+                          setActiveTab("branches", { repo: targetRepo });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/25"
+                      >
+                        <GitBranchIcon className="h-3 w-3" />
+                        View Ready Branches
+                      </button>
                     </div>
-                    {queueQuery.isLoading ? (
-                      <div className="p-5 text-xs text-muted-foreground flex items-center gap-2">
-                        <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                        Loading...
-                      </div>
-                    ) : awaitingApprovalItems.length === 0 ? (
-                      <div className="p-6 text-xs text-muted-foreground text-center">
-                        No branches awaiting approval
-                        {selectedRepoName ? ` on ${selectedRepoName}` : ""}. Submit a branch from an
-                        agent pod or from the{" "}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const targetRepo = selectedRepoName ?? repos[0]?.name ?? null;
-                            setActiveTab("branches", { repo: targetRepo });
-                          }}
-                          className="text-primary hover:underline"
-                        >
-                          Branches
-                        </button>{" "}
-                        tab.
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-border/70">
-                        {orderedAwaitingRows.map(({ item, depth }) => {
-                          const diff = item.diff_summary;
-                          const expanded = Boolean(expandedDiffIds[item.id]);
-                          const ciRun = item.latest_ci_run;
-                          const isApproving = approvingQueueId === item.id;
-                          const diffBase = diff?.diff_base ?? item.target_branch;
-                          const isIncrementalDiff = Boolean(
-                            diffBase && diffBase !== item.target_branch,
-                          );
-                          const parentFailed =
-                            item.parent_status === "failed" ||
-                            item.parent_status === "cancelled" ||
-                            item.parent_status === "missing";
-                          return (
-                            <div
-                              key={item.id}
-                              className={cn(
-                                "px-4 py-3.5 text-xs space-y-2.5",
-                                depth > 0 && "bg-primary/[0.025]",
-                              )}
-                              style={depth > 0 ? { paddingLeft: `${16 + depth * 22}px` } : undefined}
-                            >
-                              <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div className="min-w-0 flex-1 space-y-1.5">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    {depth > 0 && (
-                                      <span
-                                        className="font-mono text-xs text-primary/70 select-none"
-                                        title={`Stacked on ${item.parent_branch}`}
-                                      >
-                                        └─
-                                      </span>
-                                    )}
-                                    <span className="font-mono text-[11px] text-muted-foreground">
-                                      #{item.id}
-                                    </span>
-                                    <span className="font-semibold text-sm">{item.repo}</span>
-                                    <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                                      {item.branch}
-                                    </code>
-                                    <ArrowRightIcon className="h-3 w-3 text-muted-foreground" />
-                                    <code className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px]">
-                                      {item.target_branch}
-                                    </code>
-                                    <QueueStatusBadge status={item.status} compact />
-                                    {item.parent_branch && (
-                                      <span
-                                        className={cn(
-                                          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] border",
-                                          parentFailed
-                                            ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                                            : "border-sky-500/30 bg-sky-500/10 text-sky-300",
-                                        )}
-                                        title={item.blocked_reason ?? `Parent branch: ${item.parent_branch}`}
-                                      >
-                                        <LayersIcon className="h-2.5 w-2.5" />
-                                        on {item.parent_branch}
-                                      </span>
-                                    )}
-                                    {item.stale && (
-                                      <span className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
-                                        Branch updated — re-submit
-                                      </span>
-                                    )}
-                                    {item.source_project && (
-                                      <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
-                                        {item.source_project}
-                                      </span>
-                                    )}
-                                    {item.ticket_ref && (
-                                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                                        {item.ticket_ref}
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  {(item.title || diff?.subject) && (
-                                    <div className="text-xs font-medium text-foreground">
-                                      {item.title || diff?.subject}
-                                    </div>
-                                  )}
-
-                                  {item.description && editingQueueId !== item.id && (
-                                    <div className="rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-[11px] leading-relaxed text-foreground/90 whitespace-pre-wrap">
-                                      {item.description}
-                                    </div>
-                                  )}
-
-                                  <div className="flex items-center gap-3 flex-wrap text-[11px] text-muted-foreground">
-                                    <span className="font-mono">
-                                      SHA {item.source_sha.slice(0, 8)}
-                                    </span>
-                                    {diff && (
-                                      <>
-                                        {isIncrementalDiff && (
-                                          <span className="rounded bg-sky-500/10 border border-sky-500/30 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                                            diff vs {diffBase}
-                                          </span>
-                                        )}
-                                        <span>
-                                          {diff.ahead} commit{diff.ahead > 1 ? "s" : ""} ·{" "}
-                                          {diff.files_changed} file
-                                          {diff.files_changed > 1 ? "s" : ""}
-                                        </span>
-                                        <span className="font-mono">
-                                          <span className="text-emerald-400">
-                                            +{diff.insertions}
-                                          </span>{" "}
-                                          <span className="text-rose-400">-{diff.deletions}</span>
-                                        </span>
-                                        {diff.files.length > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setExpandedDiffIds((prev) => ({
-                                                ...prev,
-                                                [item.id]: !prev[item.id],
-                                              }))
-                                            }
-                                            className="text-primary hover:underline"
-                                          >
-                                            {expanded ? "Hide files" : "Show files"}
-                                          </button>
-                                        )}
-                                        {(diff.commits?.length ?? 0) > 0 && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setExpandedCommitIds((prev) => ({
-                                                ...prev,
-                                                [item.id]: !prev[item.id],
-                                              }))
-                                            }
-                                            className="text-primary hover:underline"
-                                          >
-                                            {expandedCommitIds[item.id]
-                                              ? "Hide commits"
-                                              : `Commits (${diff.commits!.length})`}
-                                          </button>
-                                        )}
-                                      </>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (editingQueueId === item.id) {
-                                          setEditingQueueId(null);
-                                        } else {
-                                          setEditingQueueId(item.id);
-                                          setEditQueueTitle(item.title ?? diff?.subject ?? "");
-                                          setEditQueueDesc(item.description ?? diff?.body ?? "");
-                                        }
-                                      }}
-                                      className="inline-flex items-center gap-1 text-primary hover:underline"
-                                    >
-                                      <PencilIcon className="h-3 w-3" />
-                                      {editingQueueId === item.id
-                                        ? "Close editor"
-                                        : item.description
-                                          ? "Edit message"
-                                          : "Add notes"}
-                                    </button>
-                                    <span>Submitted by {shortUser(item.requested_by)}</span>
-                                    <span>{formatDateTime(item.created_at)}</span>
-                                  </div>
-
-                                  {item.blocked_by_parent && item.blocked_reason && (
-                                    <div
-                                      className={cn(
-                                        "text-[11px]",
-                                        parentFailed ? "text-rose-300" : "text-amber-300/90",
-                                      )}
-                                    >
-                                      {item.blocked_reason} (can be pre-approved)
-                                    </div>
-                                  )}
-
-                                  <div className="flex items-center gap-2 flex-wrap pt-0.5">
-                                    {ciRun ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => openRunInDag(item.repo, ciRun.id)}
-                                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] hover:bg-muted"
-                                      >
-                                        <StatusBadge status={ciRun.status} compact />
-                                        <span className="font-mono">Run #{ciRun.id}</span>
-                                        {ciRun.summary && (
-                                          <span className="text-muted-foreground truncate max-w-[300px]">
-                                            · {ciRun.summary}
-                                          </span>
-                                        )}
-                                      </button>
-                                    ) : (
-                                      <span className="text-[11px] text-muted-foreground italic">
-                                        CI runs automatically after rebasing onto{" "}
-                                        {item.target_branch}
-                                      </span>
-                                    )}
-                                    {item.delete_branch && (
-                                      <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                        auto-delete branch
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <button
-                                    type="button"
-                                    disabled={isApproving || Boolean(item.stale)}
-                                    onClick={() => approveQueueItemMut.mutate({ itemId: item.id })}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-                                  >
-                                    {isApproving ? (
-                                      <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                      <ShieldCheckIcon className="h-3.5 w-3.5" />
-                                    )}
-                                    Approve &amp; Squash
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={cancelQueueMut.isPending}
-                                    onClick={() => cancelQueueMut.mutate(item.id)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-400 hover:bg-rose-500/10"
-                                  >
-                                    <BanIcon className="h-3.5 w-3.5" />
-                                    Reject
-                                  </button>
-                                </div>
-                              </div>
-
-                              {editingQueueId === item.id && (
-                                <div className="rounded-lg border border-primary/40 bg-background/90 p-3 space-y-2.5 text-xs">
-                                  <div className="text-[11px] font-medium text-muted-foreground">
-                                    Squash commit message on <code>{item.target_branch}</code>
-                                  </div>
-                                  <input
-                                    type="text"
-                                    value={editQueueTitle}
-                                    onChange={(e) => setEditQueueTitle(e.target.value)}
-                                    placeholder="Commit title (first line)"
-                                    className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium"
-                                  />
-                                  <textarea
-                                    rows={5}
-                                    value={editQueueDesc}
-                                    onChange={(e) => setEditQueueDesc(e.target.value)}
-                                    placeholder="Why, how, quantitative results (simulation / benchmarks / tests)..."
-                                    className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
-                                  />
-                                  <div className="flex items-center justify-end gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingQueueId(null)}
-                                      className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={updateQueueItemMut.isPending}
-                                      onClick={() =>
-                                        updateQueueItemMut.mutate({
-                                          itemId: item.id,
-                                          title: editQueueTitle,
-                                          description: editQueueDesc,
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                                    >
-                                      {updateQueueItemMut.isPending && (
-                                        <Loader2Icon className="h-3 w-3 animate-spin" />
-                                      )}
-                                      Save
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {expandedCommitIds[item.id] &&
-                                diff?.commits &&
-                                diff.commits.length > 0 && (
-                                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-[11px] space-y-2">
-                                    {diff.commits.map((c) => (
-                                      <div key={c.sha} className="space-y-0.5">
-                                        <div className="flex items-center gap-2">
-                                          <code className="font-mono text-[10px] text-primary">
-                                            {c.sha}
-                                          </code>
-                                          <span className="font-medium text-foreground">
-                                            {c.subject}
-                                          </span>
-                                          <span className="text-[10px] text-muted-foreground">
-                                            ({c.author})
-                                          </span>
-                                        </div>
-                                        {c.body && (
-                                          <div className="pl-14 text-[11px] text-muted-foreground whitespace-pre-wrap">
-                                            {c.body}
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-
-                              {expanded && diff && diff.files.length > 0 && (
-                                <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 font-mono text-[11px] space-y-1">
-                                  {diff.files.map((f) => (
-                                    <div
-                                      key={f.path}
-                                      className="flex items-center justify-between gap-4"
-                                    >
-                                      <span className="truncate text-foreground/90">{f.path}</span>
-                                      <span className="shrink-0">
-                                        <span className="text-emerald-400">+{f.additions}</span>{" "}
-                                        <span className="text-rose-400">-{f.deletions}</span>
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {approveQueueItemMut.isError && (
-                      <div className="border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
-                        {String(approveQueueItemMut.error)}
-                      </div>
-                    )}
-                  </div>
+                  )}
 
                   {/* Running / Queued FIFO Pipeline */}
                   <div className="rounded-xl border border-border bg-card overflow-hidden">
@@ -2576,6 +2252,24 @@ export function GitCiPage() {
                               )}
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
+                              {item.status === "failed" && (
+                                <button
+                                  type="button"
+                                  disabled={enqueueMergeMut.isPending}
+                                  onClick={() =>
+                                    enqueueMergeMut.mutate({
+                                      repo: item.repo,
+                                      branch: item.branch,
+                                      delete_branch: item.delete_branch,
+                                      parent_branch: item.parent_branch || undefined,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                                >
+                                  <RefreshCwIcon className="h-3 w-3" />
+                                  Re-queue
+                                </button>
+                              )}
                               {item.run_id && (
                                 <button
                                   type="button"
@@ -2941,9 +2635,9 @@ export function GitCiPage() {
                     <div className="rounded-xl border border-primary/40 bg-card p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-sm font-semibold flex-wrap">
-                          <GitMergeIcon className="h-4 w-4 text-primary" />
-                          <span>Submit to Merge Queue:</span>
-                          <code className="text-primary">
+                          <ShieldCheckIcon className="h-4 w-4 text-emerald-400" />
+                          <span>Approve &amp; Enqueue:</span>
+                          <code className="text-foreground">
                             {queueTarget.repo.name}@{queueTarget.branch.name}
                           </code>
                           <ArrowRightIcon className="h-3.5 w-3.5 text-muted-foreground" />
@@ -2969,9 +2663,10 @@ export function GitCiPage() {
                           — <span className="text-foreground/90">{queueTarget.branch.subject}</span>
                         </div>
                         <div>
-                          This branch will be added to the <strong>Merge Queue</strong> awaiting
-                          human approval, then squashed into a single commit on{" "}
-                          <code>{queueTarget.repo.default_branch}</code>.
+                          Approves this branch and immediately adds it to the{" "}
+                          <strong>FIFO Merge Queue</strong> (rebase → CI → squash-merge onto{" "}
+                          <code>{queueTarget.repo.default_branch}</code>). Title and description are
+                          saved on the branch.
                         </div>
                       </div>
 
@@ -3107,14 +2802,14 @@ export function GitCiPage() {
                               ticket_ref: queueTicketRef || undefined,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                         >
                           {enqueueMergeMut.isPending ? (
                             <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <GitMergeIcon className="h-3.5 w-3.5" />
+                            <ShieldCheckIcon className="h-3.5 w-3.5" />
                           )}
-                          Submit to Merge Queue
+                          Approve &amp; Queue
                         </button>
                         {enqueueMergeMut.isError && (
                           <span className="text-xs text-rose-400">
@@ -3173,12 +2868,32 @@ export function GitCiPage() {
 
                       {branchViewMode === "tree" ? (
                         <div className="inline-flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setBranchTreeWindow("ready")}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs border transition-colors",
+                              branchTreeWindow === "ready"
+                                ? "border-amber-500/50 bg-amber-500/15 text-amber-200 font-medium"
+                                : "border-border text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <span>Ready</span>
+                            {(branchTreeQuery.data?.ready_count ??
+                              selectedRepoObj?.ready_branch_count ??
+                              0) > 0 && (
+                              <span className="rounded-full bg-amber-500/20 px-1.5 py-0 text-[10px] font-mono text-amber-300">
+                                {branchTreeQuery.data?.ready_count ??
+                                  selectedRepoObj?.ready_branch_count}
+                              </span>
+                            )}
+                          </button>
                           {(
                             [
                               { id: "14", label: "14d" },
                               { id: "30", label: "30d" },
                               { id: "60", label: "60d" },
-                              { id: "queue", label: "Queue only" },
+                              { id: "queue", label: "In Queue" },
                             ] as const
                           ).map((opt) => (
                             <button
@@ -3220,8 +2935,9 @@ export function GitCiPage() {
                           {(
                             [
                               { id: "all", label: "All" },
+                              { id: "ready", label: "Ready" },
                               { id: "ci", label: "With CI" },
-                              { id: "queued", label: "Queued" },
+                              { id: "queued", label: "In Queue" },
                             ] as const
                           ).map((opt) => (
                             <button
@@ -3329,7 +3045,12 @@ export function GitCiPage() {
                             ) => {
                               const isProtected = Boolean(node.is_protected);
                               const activeQ = node.active_queue_item ?? null;
+                              const meta = node.meta ?? null;
+                              const isReady = meta?.ready_status === "ready";
                               const confirmingDel = confirmDeleteBranch === node.name;
+                              const isEditingMeta = editingBranchMeta === node.name;
+                              const diffKey = `${selectedRepoObj.name}:${node.name}`;
+                              const diffState = expandedBranchDiffs[diffKey];
                               const hasChildren = node.children.length > 0;
                               const collapsed = Boolean(collapsedTreeBranches[node.name]);
                               const isStackedChild = node.depth >= 2;
@@ -3339,249 +3060,549 @@ export function GitCiPage() {
                                 <div
                                   key={node.name}
                                   className={cn(
-                                    "flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs transition-colors",
+                                    "px-4 py-2.5 text-xs transition-colors space-y-2",
                                     node.depth === 0
                                       ? "bg-muted/35 font-medium"
-                                      : isStackRoot || isStackedChild
-                                        ? "bg-sky-500/[0.025] hover:bg-muted/35"
-                                        : "hover:bg-muted/25",
+                                      : isReady
+                                        ? "bg-amber-500/[0.03] hover:bg-muted/35"
+                                        : isStackRoot || isStackedChild
+                                          ? "bg-sky-500/[0.025] hover:bg-muted/35"
+                                          : "hover:bg-muted/25",
                                   )}
                                 >
-                                  <div className="min-w-0 flex-1 flex items-start gap-1">
-                                    {/* Visual tree indentation & connectors */}
-                                    {node.depth > 0 && (
-                                      <div className="flex items-stretch shrink-0 select-none self-stretch">
-                                        {ancestorsLast.map((ancLast, idx) => (
-                                          <span
-                                            key={idx}
-                                            className="w-5 shrink-0 flex justify-center"
-                                          >
-                                            {!ancLast && (
-                                              <span className="w-px bg-border/80 h-full block" />
-                                            )}
-                                          </span>
-                                        ))}
-                                        <span className="w-5 shrink-0 relative flex items-center justify-center text-muted-foreground/70 font-mono text-[11px]">
-                                          {isLast ? "└─" : "├─"}
-                                        </span>
-                                      </div>
-                                    )}
-
-                                    {/* Collapse toggle for nodes with children */}
-                                    {hasChildren && node.depth > 0 ? (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCollapsedTreeBranches((prev) => ({
-                                            ...prev,
-                                            [node.name]: !prev[node.name],
-                                          }))
-                                        }
-                                        className="mt-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
-                                        title={collapsed ? "Expand stack" : "Collapse stack"}
-                                      >
-                                        {collapsed ? (
-                                          <ChevronRightIcon className="h-3.5 w-3.5" />
-                                        ) : (
-                                          <ChevronDownIcon className="h-3.5 w-3.5" />
-                                        )}
-                                      </button>
-                                    ) : (
-                                      <span className="mt-0.5 p-0.5 shrink-0">
-                                        <GitBranchIcon
-                                          className={cn(
-                                            "h-3.5 w-3.5",
-                                            node.depth === 0
-                                              ? "text-emerald-400"
-                                              : isStackRoot || isStackedChild
-                                                ? "text-sky-400"
-                                                : "text-muted-foreground",
-                                          )}
-                                        />
-                                      </span>
-                                    )}
-
-                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="font-mono font-medium text-foreground">
-                                          {node.name}
-                                        </span>
-                                        {isProtected && (
-                                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                            <LockIcon className="h-2.5 w-2.5" />
-                                            protected
-                                          </span>
-                                        )}
-                                        {node.depth > 0 && (
-                                          <span
-                                            className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px]"
-                                            title={
-                                              isStackedChild
-                                                ? `+${node.ahead_parent} commits above ${node.parent} (+${node.ahead_main} / -${node.behind_main} vs ${defBranch})`
-                                                : `+${node.ahead_main} ahead / -${node.behind_main} behind ${defBranch}`
-                                            }
-                                          >
-                                            <span className="text-emerald-400">
-                                              +{node.ahead_parent}
+                                  <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div className="min-w-0 flex-1 flex items-start gap-1">
+                                      {/* Visual tree indentation & connectors */}
+                                      {node.depth > 0 && (
+                                        <div className="flex items-stretch shrink-0 select-none self-stretch">
+                                          {ancestorsLast.map((ancLast, idx) => (
+                                            <span
+                                              key={idx}
+                                              className="w-5 shrink-0 flex justify-center"
+                                            >
+                                              {!ancLast && (
+                                                <span className="w-px bg-border/80 h-full block" />
+                                              )}
                                             </span>
-                                            {isStackedChild && node.behind_parent > 0 ? (
-                                              <span className="text-amber-300">
-                                                -{node.behind_parent} vs parent
+                                          ))}
+                                          <span className="w-5 shrink-0 relative flex items-center justify-center text-muted-foreground/70 font-mono text-[11px]">
+                                            {isLast ? "└─" : "├─"}
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {/* Collapse toggle for nodes with children */}
+                                      {hasChildren && node.depth > 0 ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setCollapsedTreeBranches((prev) => ({
+                                              ...prev,
+                                              [node.name]: !prev[node.name],
+                                            }))
+                                          }
+                                          className="mt-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
+                                          title={collapsed ? "Expand stack" : "Collapse stack"}
+                                        >
+                                          {collapsed ? (
+                                            <ChevronRightIcon className="h-3.5 w-3.5" />
+                                          ) : (
+                                            <ChevronDownIcon className="h-3.5 w-3.5" />
+                                          )}
+                                        </button>
+                                      ) : (
+                                        <span className="mt-0.5 p-0.5 shrink-0">
+                                          <GitBranchIcon
+                                            className={cn(
+                                              "h-3.5 w-3.5",
+                                              node.depth === 0
+                                                ? "text-emerald-400"
+                                                : isReady
+                                                  ? "text-amber-400"
+                                                  : isStackRoot || isStackedChild
+                                                    ? "text-sky-400"
+                                                    : "text-muted-foreground",
+                                            )}
+                                          />
+                                        </span>
+                                      )}
+
+                                      <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="font-mono font-medium text-foreground">
+                                            {node.name}
+                                          </span>
+                                          {isProtected && (
+                                            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                              <LockIcon className="h-2.5 w-2.5" />
+                                              protected
+                                            </span>
+                                          )}
+                                          {isReady && !activeQ && (
+                                            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                              <ShieldCheckIcon className="h-2.5 w-2.5" />
+                                              Ready
+                                            </span>
+                                          )}
+                                          {meta?.source_project && (
+                                            <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
+                                              {meta.source_project}
+                                            </span>
+                                          )}
+                                          {meta?.ticket_ref && (
+                                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                              {meta.ticket_ref}
+                                            </span>
+                                          )}
+                                          {node.depth > 0 && (
+                                            <span
+                                              className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px]"
+                                              title={
+                                                isStackedChild
+                                                  ? `+${node.ahead_parent} commits above ${node.parent} (+${node.ahead_main} / -${node.behind_main} vs ${defBranch})`
+                                                  : `+${node.ahead_main} ahead / -${node.behind_main} behind ${defBranch}`
+                                              }
+                                            >
+                                              <span className="text-emerald-400">
+                                                +{node.ahead_parent}
                                               </span>
-                                            ) : node.depth === 1 && node.behind_main > 0 ? (
-                                              <span className="text-muted-foreground">
-                                                -{node.behind_main}
-                                              </span>
-                                            ) : null}
+                                              {isStackedChild && node.behind_parent > 0 ? (
+                                                <span className="text-amber-300">
+                                                  -{node.behind_parent} vs parent
+                                                </span>
+                                              ) : node.depth === 1 && node.behind_main > 0 ? (
+                                                <span className="text-muted-foreground">
+                                                  -{node.behind_main}
+                                                </span>
+                                              ) : null}
+                                            </span>
+                                          )}
+                                          {hasChildren && node.depth > 0 && collapsed && (
+                                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
+                                              +{node.subtree_size - 1} stacked
+                                            </span>
+                                          )}
+                                          <code className="text-[11px] text-muted-foreground">
+                                            {node.sha.slice(0, 8)}
+                                          </code>
+                                          {node.latest_run ? (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openRunInDag(selectedRepoObj.name, node.latest_run!.id)
+                                              }
+                                              className="hover:opacity-85"
+                                              title={`Open CI Run #${node.latest_run.id}`}
+                                            >
+                                              <StatusBadge status={node.latest_run.status} compact />
+                                            </button>
+                                          ) : node.has_ci ? (
+                                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
+                                              .stryx-ci
+                                            </span>
+                                          ) : null}
+                                          <span className="text-[11px] text-muted-foreground">
+                                            · {node.author} · {formatDateTime(node.committed_at)}
                                           </span>
+                                        </div>
+
+                                        {/* Branch title (metadata title if present, else latest commit subject) */}
+                                        <div
+                                          className={cn(
+                                            "truncate",
+                                            meta?.title
+                                              ? "text-[12px] font-medium text-foreground/95"
+                                              : "text-[11px] text-muted-foreground",
+                                          )}
+                                        >
+                                          {meta?.title || node.subject}
+                                        </div>
+
+                                        {/* Branch long description */}
+                                        {meta?.description && !isEditingMeta && (
+                                          <div className="rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5 text-[11px] text-foreground/85 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto">
+                                            {meta.description}
+                                          </div>
                                         )}
-                                        {hasChildren && node.depth > 0 && collapsed && (
-                                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
-                                            +{node.subtree_size - 1} stacked
-                                          </span>
+
+                                        {/* Secondary inline links for non-protected branches */}
+                                        {!isProtected && (
+                                          <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (isEditingMeta) {
+                                                  setEditingBranchMeta(null);
+                                                } else {
+                                                  setEditingBranchMeta(node.name);
+                                                  setEditMetaTitle(meta?.title ?? node.subject ?? "");
+                                                  setEditMetaDesc(meta?.description ?? "");
+                                                  setEditMetaReady(
+                                                    meta?.ready_status === "ready" ? "ready" : "draft",
+                                                  );
+                                                  setEditMetaParent(
+                                                    meta?.parent_branch ??
+                                                      (node.parent && node.parent !== defBranch
+                                                        ? node.parent
+                                                        : ""),
+                                                  );
+                                                  setEditMetaTicket(meta?.ticket_ref ?? "");
+                                                }
+                                              }}
+                                              className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                                            >
+                                              <PencilIcon className="h-3 w-3" />
+                                              {isEditingMeta
+                                                ? "Close editor"
+                                                : meta?.title || meta?.description
+                                                  ? "Edit notes"
+                                                  : "Add notes"}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void toggleBranchDiff(
+                                                  selectedRepoObj.name,
+                                                  node.name,
+                                                  node.parent && node.parent !== defBranch
+                                                    ? node.parent
+                                                    : null,
+                                                )
+                                              }
+                                              className="hover:text-foreground transition-colors"
+                                            >
+                                              {diffState ? "Hide files" : "Show files"}
+                                            </button>
+                                          </div>
                                         )}
-                                        {node.parent_source === "queue" && isStackedChild && (
-                                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
-                                            queued on {node.parent}
-                                          </span>
-                                        )}
-                                        <code className="text-[11px] text-muted-foreground">
-                                          {node.sha.slice(0, 8)}
-                                        </code>
-                                        {node.latest_run ? (
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {node.has_ci && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setQueueTarget(null);
+                                            setTriggerTarget({ repo: selectedRepoObj, branch: node });
+                                            setSelectedJobsToRun([]);
+                                            setRunAllJobs(false);
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                                        >
+                                          <PlayIcon className="h-3 w-3 text-muted-foreground" />
+                                          Run CI
+                                        </button>
+                                      )}
+
+                                      {!isProtected &&
+                                        (activeQ ? (
                                           <button
                                             type="button"
-                                            onClick={() =>
-                                              openRunInDag(selectedRepoObj.name, node.latest_run!.id)
-                                            }
-                                            className="hover:opacity-85"
-                                            title={`Open CI Run #${node.latest_run.id}`}
+                                            onClick={() => {
+                                              if (activeQ.run_id) {
+                                                openRunInDag(selectedRepoObj.name, activeQ.run_id);
+                                              } else {
+                                                patchUrl({
+                                                  repo: selectedRepoObj.name,
+                                                  tab: "queue",
+                                                  run: null,
+                                                  job: null,
+                                                  filter: null,
+                                                });
+                                              }
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/25 transition-colors"
                                           >
-                                            <StatusBadge status={node.latest_run.status} compact />
+                                            <Loader2Icon className="h-3 w-3 animate-spin" />
+                                            Queue #{activeQ.id}
                                           </button>
-                                        ) : node.has_ci ? (
-                                          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
-                                            .stryx-ci
-                                          </span>
-                                        ) : null}
-                                        <span className="text-[11px] text-muted-foreground">
-                                          · {node.author} · {formatDateTime(node.committed_at)}
-                                        </span>
-                                      </div>
-                                      <div className="truncate text-[11px] text-muted-foreground">
-                                        {node.subject}
-                                      </div>
+                                        ) : isReady ? (
+                                          <button
+                                            type="button"
+                                            disabled={enqueueMergeMut.isPending}
+                                            onClick={() =>
+                                              enqueueMergeMut.mutate({
+                                                repo: selectedRepoObj.name,
+                                                branch: node.name,
+                                                delete_branch: true,
+                                                parent_branch:
+                                                  meta?.parent_branch ||
+                                                  (node.parent && node.parent !== defBranch
+                                                    ? node.parent
+                                                    : undefined),
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                                            title="Approve and send directly to the FIFO Merge Queue"
+                                          >
+                                            <ShieldCheckIcon className="h-3 w-3" />
+                                            Approve &amp; Queue
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setTriggerTarget(null);
+                                              setQueueTarget({ repo: selectedRepoObj, branch: node });
+                                              setQueueDeleteBranch(true);
+                                              setQueueParentBranch(
+                                                meta?.parent_branch ??
+                                                  (node.parent && node.parent !== defBranch
+                                                    ? node.parent
+                                                    : ""),
+                                              );
+                                              setQueueTicketRef(meta?.ticket_ref ?? "");
+                                              setQueueTitle(meta?.title ?? node.subject ?? "");
+                                              setQueueDescription(meta?.description ?? "");
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                                          >
+                                            <ShieldCheckIcon className="h-3 w-3" />
+                                            Approve &amp; Queue
+                                          </button>
+                                        ))}
+
+                                      {!isProtected &&
+                                        (confirmingDel ? (
+                                          <div className="inline-flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              disabled={deleteBranchMut.isPending}
+                                              onClick={() =>
+                                                deleteBranchMut.mutate({
+                                                  repo: selectedRepoObj.name,
+                                                  branch: node.name,
+                                                })
+                                              }
+                                              className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                                            >
+                                              Confirm
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmDeleteBranch(null)}
+                                              className="rounded-md border border-border px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                            >
+                                              No
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteBranch(node.name)}
+                                            title={`Delete branch ${node.name}`}
+                                            className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                                          >
+                                            <Trash2Icon className="h-3.5 w-3.5" />
+                                          </button>
+                                        ))}
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    {node.has_ci && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setQueueTarget(null);
-                                          setTriggerTarget({ repo: selectedRepoObj, branch: node });
-                                          setSelectedJobsToRun([]);
-                                          setRunAllJobs(false);
-                                        }}
-                                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
-                                      >
-                                        <PlayIcon className="h-3 w-3 text-primary" />
-                                        Run CI
-                                      </button>
-                                    )}
-
-                                    {!isProtected &&
-                                      (activeQ ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            if (activeQ.run_id) {
-                                              openRunInDag(selectedRepoObj.name, activeQ.run_id);
-                                            } else {
-                                              patchUrl({
-                                                repo: selectedRepoObj.name,
-                                                tab: "queue",
-                                                run: null,
-                                                job: null,
-                                                filter: null,
-                                              });
-                                            }
-                                          }}
-                                          className={cn(
-                                            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
-                                            activeQ.status === "awaiting_approval"
-                                              ? "border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
-                                              : "border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25",
-                                          )}
-                                        >
-                                          {activeQ.status === "awaiting_approval" ? (
-                                            <ShieldCheckIcon className="h-3 w-3" />
-                                          ) : (
-                                            <Loader2Icon className="h-3 w-3 animate-spin" />
-                                          )}
-                                          {activeQ.status === "awaiting_approval"
-                                            ? "Needs Approval"
-                                            : `Queue #${activeQ.id}`}
-                                        </button>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setTriggerTarget(null);
-                                            setQueueTarget({ repo: selectedRepoObj, branch: node });
-                                            setQueueDeleteBranch(true);
-                                            setQueueParentBranch(
-                                              node.parent && node.parent !== defBranch
-                                                ? node.parent
-                                                : "",
-                                            );
-                                            setQueueTicketRef("");
-                                            setQueueTitle(node.subject || "");
-                                            setQueueDescription("");
-                                          }}
-                                          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
-                                        >
-                                          <GitMergeIcon className="h-3 w-3 text-primary" />
-                                          Submit Merge
-                                        </button>
-                                      ))}
-
-                                    {!isProtected &&
-                                      (confirmingDel ? (
-                                        <div className="inline-flex items-center gap-1">
+                                  {/* Inline Branch Metadata Editor */}
+                                  {isEditingMeta && (
+                                    <div
+                                      className="rounded-lg border border-border bg-background/90 p-3 space-y-2.5 text-xs"
+                                      style={
+                                        node.depth > 0
+                                          ? { marginLeft: `${node.depth * 20}px` }
+                                          : undefined
+                                      }
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11px] font-medium text-muted-foreground">
+                                          Branch notes &amp; Squash commit message on{" "}
+                                          <code>{defBranch}</code>
+                                        </span>
+                                        <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[11px]">
                                           <button
                                             type="button"
-                                            disabled={deleteBranchMut.isPending}
-                                            onClick={() =>
-                                              deleteBranchMut.mutate({
-                                                repo: selectedRepoObj.name,
-                                                branch: node.name,
-                                              })
-                                            }
-                                            className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                                            onClick={() => setEditMetaReady("draft")}
+                                            className={cn(
+                                              "rounded px-2 py-0.5 transition-colors",
+                                              editMetaReady === "draft"
+                                                ? "bg-muted text-foreground font-medium"
+                                                : "text-muted-foreground hover:text-foreground",
+                                            )}
                                           >
-                                            Confirm
+                                            Draft
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => setConfirmDeleteBranch(null)}
-                                            className="rounded-md border border-border px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                            onClick={() => setEditMetaReady("ready")}
+                                            className={cn(
+                                              "rounded px-2 py-0.5 transition-colors",
+                                              editMetaReady === "ready"
+                                                ? "bg-amber-500/20 text-amber-300 font-medium"
+                                                : "text-muted-foreground hover:text-foreground",
+                                            )}
                                           >
-                                            No
+                                            Ready for merge
                                           </button>
                                         </div>
-                                      ) : (
+                                      </div>
+                                      <input
+                                        type="text"
+                                        value={editMetaTitle}
+                                        onChange={(e) => setEditMetaTitle(e.target.value)}
+                                        placeholder="Commit title (first line)"
+                                        className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium"
+                                      />
+                                      <textarea
+                                        rows={4}
+                                        value={editMetaDesc}
+                                        onChange={(e) => setEditMetaDesc(e.target.value)}
+                                        placeholder="Why, how, quantitative sim / test results..."
+                                        className="w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
+                                      />
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                        <input
+                                          type="text"
+                                          value={editMetaParent}
+                                          onChange={(e) => setEditMetaParent(e.target.value)}
+                                          placeholder={`Parent branch (blank = ${defBranch})`}
+                                          className="rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px]"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={editMetaTicket}
+                                          onChange={(e) => setEditMetaTicket(e.target.value)}
+                                          placeholder="Ticket ref (e.g. STM32N6 (#2377))"
+                                          className="rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px]"
+                                        />
+                                      </div>
+                                      <div className="flex items-center justify-end gap-2">
                                         <button
                                           type="button"
-                                          onClick={() => setConfirmDeleteBranch(node.name)}
-                                          title={`Delete branch ${node.name}`}
-                                          className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                                          onClick={() => setEditingBranchMeta(null)}
+                                          className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
                                         >
-                                          <Trash2Icon className="h-3.5 w-3.5" />
+                                          Cancel
                                         </button>
-                                      ))}
-                                  </div>
+                                        <button
+                                          type="button"
+                                          disabled={saveBranchMetaMut.isPending}
+                                          onClick={() =>
+                                            saveBranchMetaMut.mutate({
+                                              repo: selectedRepoObj.name,
+                                              branch: node.name,
+                                              title: editMetaTitle,
+                                              description: editMetaDesc,
+                                              ready_status: editMetaReady,
+                                              parent_branch: editMetaParent.trim() || null,
+                                              ticket_ref: editMetaTicket.trim() || null,
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-md bg-foreground text-background px-3 py-1 text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                                        >
+                                          {saveBranchMetaMut.isPending && (
+                                            <Loader2Icon className="h-3 w-3 animate-spin" />
+                                          )}
+                                          Save
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* On-demand Files & Commits Diff Viewer */}
+                                  {diffState && (
+                                    <div
+                                      className="rounded-lg border border-border/70 bg-background/80 p-2.5 text-[11px] space-y-2"
+                                      style={
+                                        node.depth > 0
+                                          ? { marginLeft: `${node.depth * 20}px` }
+                                          : undefined
+                                      }
+                                    >
+                                      {diffState === "loading" ? (
+                                        <div className="flex items-center gap-1.5 text-muted-foreground">
+                                          <Loader2Icon className="h-3 w-3 animate-spin" />
+                                          Loading diff...
+                                        </div>
+                                      ) : diffState === "error" ? (
+                                        <div className="text-rose-400">Failed to load diff.</div>
+                                      ) : (
+                                        <>
+                                          <div className="flex items-center justify-between gap-2 text-muted-foreground">
+                                            <span>
+                                              {diffState.ahead} commit
+                                              {diffState.ahead > 1 ? "s" : ""} ·{" "}
+                                              {diffState.files_changed} file
+                                              {diffState.files_changed > 1 ? "s" : ""} (
+                                              <span className="text-emerald-400">
+                                                +{diffState.insertions}
+                                              </span>{" "}
+                                              <span className="text-rose-400">
+                                                -{diffState.deletions}
+                                              </span>
+                                              )
+                                              {diffState.diff_base &&
+                                              diffState.diff_base !== defBranch
+                                                ? ` vs ${diffState.diff_base}`
+                                                : ""}
+                                            </span>
+                                            {(diffState.commits?.length ?? 0) > 1 && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setExpandedBranchCommits((prev) => ({
+                                                    ...prev,
+                                                    [diffKey]: !prev[diffKey],
+                                                  }))
+                                                }
+                                                className="text-foreground/80 hover:underline"
+                                              >
+                                                {expandedBranchCommits[diffKey]
+                                                  ? "Hide commits"
+                                                  : `Show commits (${diffState.commits!.length})`}
+                                              </button>
+                                            )}
+                                          </div>
+                                          {expandedBranchCommits[diffKey] &&
+                                            (diffState.commits?.length ?? 0) > 0 && (
+                                              <div className="space-y-1 border-t border-border/60 pt-1.5">
+                                                {diffState.commits!.map((c) => (
+                                                  <div
+                                                    key={c.sha}
+                                                    className="flex items-baseline gap-2"
+                                                  >
+                                                    <code className="font-mono text-[10px] text-muted-foreground">
+                                                      {c.sha}
+                                                    </code>
+                                                    <span className="text-foreground/90">
+                                                      {c.subject}
+                                                    </span>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            )}
+                                          {diffState.files.length > 0 && (
+                                            <div className="font-mono space-y-0.5 border-t border-border/60 pt-1.5">
+                                              {diffState.files.map((f) => (
+                                                <div
+                                                  key={f.path}
+                                                  className="flex items-center justify-between gap-4"
+                                                >
+                                                  <span className="truncate text-foreground/90">
+                                                    {f.path}
+                                                  </span>
+                                                  <span className="shrink-0">
+                                                    <span className="text-emerald-400">
+                                                      +{f.additions}
+                                                    </span>{" "}
+                                                    <span className="text-rose-400">
+                                                      -{f.deletions}
+                                                    </span>
+                                                  </span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>,
                               );
 
@@ -3629,146 +3650,411 @@ export function GitCiPage() {
                         {pageBranches.map((br) => {
                           const isProtected = Boolean(br.is_protected);
                           const activeQ = br.active_queue_item ?? null;
+                          const meta = br.meta ?? null;
+                          const isReady = meta?.ready_status === "ready";
                           const confirmingDel = confirmDeleteBranch === br.name;
+                          const isEditingMeta = editingBranchMeta === br.name;
+                          const diffKey = `${selectedRepoObj.name}:${br.name}`;
+                          const diffState = expandedBranchDiffs[diffKey];
                           return (
                             <div
                               key={br.name}
-                              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-muted/25 transition-colors"
+                              className={cn(
+                                "px-4 py-2.5 text-xs transition-colors space-y-2",
+                                isReady
+                                  ? "bg-amber-500/[0.03] hover:bg-muted/35"
+                                  : "hover:bg-muted/25",
+                              )}
                             >
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <GitBranchIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                                  <span className="font-mono font-medium text-foreground">
-                                    {br.name}
-                                  </span>
-                                  {isProtected && (
-                                    <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                      <LockIcon className="h-2.5 w-2.5" />
-                                      protected
-                                    </span>
-                                  )}
-                                  <code className="text-[11px] text-muted-foreground">
-                                    {br.sha.slice(0, 8)}
-                                  </code>
-                                  {br.has_ci && (
-                                    <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
-                                      .stryx-ci ({br.ci_jobs.length} job
-                                      {br.ci_jobs.length > 1 ? "s" : ""})
-                                    </span>
-                                  )}
-                                  <span className="text-[11px] text-muted-foreground">
-                                    · {br.author} · {formatDateTime(br.committed_at)}
-                                  </span>
-                                </div>
-                                <div className="truncate text-[11px] text-muted-foreground pl-5">
-                                  {br.subject}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {br.has_ci && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setQueueTarget(null);
-                                      setTriggerTarget({ repo: selectedRepoObj, branch: br });
-                                      setSelectedJobsToRun([]);
-                                      setRunAllJobs(false);
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
-                                  >
-                                    <PlayIcon className="h-3 w-3 text-primary" />
-                                    Run CI
-                                  </button>
-                                )}
-
-                                {!isProtected &&
-                                  (activeQ ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (activeQ.run_id) {
-                                          openRunInDag(selectedRepoObj.name, activeQ.run_id);
-                                        } else {
-                                          patchUrl({
-                                            repo: selectedRepoObj.name,
-                                            tab: "queue",
-                                            run: null,
-                                            job: null,
-                                            filter: null,
-                                          });
-                                        }
-                                      }}
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <GitBranchIcon
                                       className={cn(
-                                        "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
-                                        activeQ.status === "awaiting_approval"
-                                          ? "border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
-                                          : "border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25",
+                                        "h-3.5 w-3.5 shrink-0",
+                                        isReady ? "text-amber-400" : "text-muted-foreground",
                                       )}
-                                    >
-                                      {activeQ.status === "awaiting_approval" ? (
-                                        <ShieldCheckIcon className="h-3 w-3" />
-                                      ) : (
-                                        <Loader2Icon className="h-3 w-3 animate-spin" />
-                                      )}
-                                      {activeQ.status === "awaiting_approval"
-                                        ? "Needs Approval"
-                                        : `Queue #${activeQ.id}`}
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setTriggerTarget(null);
-                                        setQueueTarget({ repo: selectedRepoObj, branch: br });
-                                        setQueueDeleteBranch(true);
-                                        setQueueParentBranch("");
-                                        setQueueTicketRef("");
-                                        setQueueTitle(br.subject || "");
-                                        setQueueDescription("");
-                                      }}
-                                      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
-                                    >
-                                      <GitMergeIcon className="h-3 w-3 text-primary" />
-                                      Submit Merge
-                                    </button>
-                                  ))}
-
-                                {!isProtected &&
-                                  (confirmingDel ? (
-                                    <div className="inline-flex items-center gap-1">
+                                    />
+                                    <span className="font-mono font-medium text-foreground">
+                                      {br.name}
+                                    </span>
+                                    {isProtected && (
+                                      <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                        <LockIcon className="h-2.5 w-2.5" />
+                                        protected
+                                      </span>
+                                    )}
+                                    {isReady && !activeQ && (
+                                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                        <ShieldCheckIcon className="h-2.5 w-2.5" />
+                                        Ready
+                                      </span>
+                                    )}
+                                    {meta?.source_project && (
+                                      <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
+                                        {meta.source_project}
+                                      </span>
+                                    )}
+                                    {meta?.ticket_ref && (
+                                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                        {meta.ticket_ref}
+                                      </span>
+                                    )}
+                                    <code className="text-[11px] text-muted-foreground">
+                                      {br.sha.slice(0, 8)}
+                                    </code>
+                                    {br.has_ci && (
+                                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
+                                        .stryx-ci ({br.ci_jobs.length} job
+                                        {br.ci_jobs.length > 1 ? "s" : ""})
+                                      </span>
+                                    )}
+                                    <span className="text-[11px] text-muted-foreground">
+                                      · {br.author} · {formatDateTime(br.committed_at)}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className={cn(
+                                      "truncate pl-5",
+                                      meta?.title
+                                        ? "text-[12px] font-medium text-foreground/95"
+                                        : "text-[11px] text-muted-foreground",
+                                    )}
+                                  >
+                                    {meta?.title || br.subject}
+                                  </div>
+                                  {meta?.description && !isEditingMeta && (
+                                    <div className="ml-5 rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5 text-[11px] text-foreground/85 whitespace-pre-wrap leading-relaxed max-h-32 overflow-y-auto">
+                                      {meta.description}
+                                    </div>
+                                  )}
+                                  {!isProtected && (
+                                    <div className="flex items-center gap-3 pl-5 text-[11px] text-muted-foreground">
                                       <button
                                         type="button"
-                                        disabled={deleteBranchMut.isPending}
-                                        onClick={() =>
-                                          deleteBranchMut.mutate({
-                                            repo: selectedRepoObj.name,
-                                            branch: br.name,
-                                          })
-                                        }
-                                        className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                                        onClick={() => {
+                                          if (isEditingMeta) {
+                                            setEditingBranchMeta(null);
+                                          } else {
+                                            setEditingBranchMeta(br.name);
+                                            setEditMetaTitle(meta?.title ?? br.subject ?? "");
+                                            setEditMetaDesc(meta?.description ?? "");
+                                            setEditMetaReady(
+                                              meta?.ready_status === "ready" ? "ready" : "draft",
+                                            );
+                                            setEditMetaParent(meta?.parent_branch ?? "");
+                                            setEditMetaTicket(meta?.ticket_ref ?? "");
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
                                       >
-                                        Confirm
+                                        <PencilIcon className="h-3 w-3" />
+                                        {isEditingMeta
+                                          ? "Close editor"
+                                          : meta?.title || meta?.description
+                                            ? "Edit notes"
+                                            : "Add notes"}
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => setConfirmDeleteBranch(null)}
-                                        className="rounded-md border border-border px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                        onClick={() =>
+                                          void toggleBranchDiff(
+                                            selectedRepoObj.name,
+                                            br.name,
+                                            meta?.parent_branch || null,
+                                          )
+                                        }
+                                        className="hover:text-foreground transition-colors"
                                       >
-                                        No
+                                        {diffState ? "Hide files" : "Show files"}
                                       </button>
                                     </div>
-                                  ) : (
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {br.has_ci && (
                                     <button
                                       type="button"
-                                      onClick={() => setConfirmDeleteBranch(br.name)}
-                                      title={`Delete branch ${br.name}`}
-                                      className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                                      onClick={() => {
+                                        setQueueTarget(null);
+                                        setTriggerTarget({ repo: selectedRepoObj, branch: br });
+                                        setSelectedJobsToRun([]);
+                                        setRunAllJobs(false);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
                                     >
-                                      <Trash2Icon className="h-3.5 w-3.5" />
+                                      <PlayIcon className="h-3 w-3 text-muted-foreground" />
+                                      Run CI
                                     </button>
-                                  ))}
+                                  )}
+
+                                  {!isProtected &&
+                                    (activeQ ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (activeQ.run_id) {
+                                            openRunInDag(selectedRepoObj.name, activeQ.run_id);
+                                          } else {
+                                            patchUrl({
+                                              repo: selectedRepoObj.name,
+                                              tab: "queue",
+                                              run: null,
+                                              job: null,
+                                              filter: null,
+                                            });
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/25 transition-colors"
+                                      >
+                                        <Loader2Icon className="h-3 w-3 animate-spin" />
+                                        Queue #{activeQ.id}
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setTriggerTarget(null);
+                                          setQueueTarget({ repo: selectedRepoObj, branch: br });
+                                          setQueueDeleteBranch(true);
+                                          setQueueParentBranch(meta?.parent_branch ?? "");
+                                          setQueueTicketRef(meta?.ticket_ref ?? "");
+                                          setQueueTitle(meta?.title || br.subject || "");
+                                          setQueueDescription(meta?.description ?? "");
+                                        }}
+                                        className={cn(
+                                          "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors",
+                                          isReady
+                                            ? "bg-emerald-600 text-white hover:bg-emerald-500"
+                                            : "border border-border bg-background text-foreground hover:bg-muted",
+                                        )}
+                                      >
+                                        <GitMergeIcon className="h-3 w-3" />
+                                        Approve & Queue
+                                      </button>
+                                    ))}
+
+                                  {!isProtected &&
+                                    (confirmingDel ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={deleteBranchMut.isPending}
+                                          onClick={() =>
+                                            deleteBranchMut.mutate({
+                                              repo: selectedRepoObj.name,
+                                              branch: br.name,
+                                            })
+                                          }
+                                          className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                                        >
+                                          Confirm
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteBranch(null)}
+                                          className="rounded-md border border-border px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                        >
+                                          No
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteBranch(br.name)}
+                                        title={`Delete branch ${br.name}`}
+                                        className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                                      >
+                                        <Trash2Icon className="h-3.5 w-3.5" />
+                                      </button>
+                                    ))}
+                                </div>
                               </div>
+
+                              {/* Inline Branch Metadata Editor (List view) */}
+                              {isEditingMeta && (
+                                <div className="ml-5 rounded-lg border border-border bg-background/80 p-3 space-y-2.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-medium text-foreground">
+                                      Squash & Merge Commit Message & Status
+                                    </span>
+                                    <div className="inline-flex items-center gap-1">
+                                      {(["draft", "ready"] as const).map((st) => (
+                                        <button
+                                          key={st}
+                                          type="button"
+                                          onClick={() => setEditMetaReady(st)}
+                                          className={cn(
+                                            "rounded-md px-2 py-0.5 text-[11px] border transition-colors",
+                                            editMetaReady === st
+                                              ? st === "ready"
+                                                ? "border-amber-500/50 bg-amber-500/15 text-amber-300 font-medium"
+                                                : "border-foreground/30 bg-muted text-foreground font-medium"
+                                              : "border-border text-muted-foreground hover:text-foreground",
+                                          )}
+                                        >
+                                          {st === "ready" ? "Ready for review" : "Draft"}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={editMetaTitle}
+                                    onChange={(e) => setEditMetaTitle(e.target.value)}
+                                    placeholder="Short commit subject for Squash & Merge..."
+                                    className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
+                                  />
+                                  <textarea
+                                    rows={4}
+                                    value={editMetaDesc}
+                                    onChange={(e) => setEditMetaDesc(e.target.value)}
+                                    placeholder="Why, how, simulation / test results..."
+                                    className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-mono leading-relaxed focus:outline-none focus:ring-1 focus:ring-foreground/30"
+                                  />
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <input
+                                      type="text"
+                                      value={editMetaParent}
+                                      onChange={(e) => setEditMetaParent(e.target.value)}
+                                      placeholder="Parent branch (optional, for stacks)"
+                                      className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={editMetaTicket}
+                                      onChange={(e) => setEditMetaTicket(e.target.value)}
+                                      placeholder="Ticket ref (optional, e.g. STM32N6 (#2377))"
+                                      className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-mono"
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingBranchMeta(null)}
+                                      className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={saveBranchMetaMut.isPending}
+                                      onClick={() =>
+                                        saveBranchMetaMut.mutate({
+                                          repo: selectedRepoObj.name,
+                                          branch: br.name,
+                                          title: editMetaTitle.trim() || null,
+                                          description: editMetaDesc.trim() || null,
+                                          ready_status: editMetaReady,
+                                          parent_branch: editMetaParent.trim() || null,
+                                          ticket_ref: editMetaTicket.trim() || null,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-foreground text-background px-3 py-1 text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                                    >
+                                      {saveBranchMetaMut.isPending && (
+                                        <Loader2Icon className="h-3 w-3 animate-spin" />
+                                      )}
+                                      Save
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* On-demand Diff & Commits Viewer (List view) */}
+                              {diffState && (
+                                <div className="ml-5 rounded-lg border border-border/80 bg-background/70 p-2.5 space-y-2 text-[11px]">
+                                  {diffState === "loading" ? (
+                                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                                      <Loader2Icon className="h-3 w-3 animate-spin" />
+                                      Computing diff...
+                                    </div>
+                                  ) : diffState === "error" ? (
+                                    <div className="text-rose-400">
+                                      Failed to compute branch diff.
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                                        <span>
+                                          {diffState.ahead} commit
+                                          {diffState.ahead === 1 ? "" : "s"} ·{" "}
+                                          {diffState.files_changed} file
+                                          {diffState.files_changed === 1 ? "" : "s"} (
+                                          <span className="text-emerald-400">
+                                            +{diffState.insertions}
+                                          </span>{" "}
+                                          <span className="text-rose-400">
+                                            -{diffState.deletions}
+                                          </span>
+                                          )
+                                          {diffState.diff_base &&
+                                          diffState.diff_base !== selectedRepoObj.default_branch
+                                            ? ` vs ${diffState.diff_base}`
+                                            : ""}
+                                        </span>
+                                        {(diffState.commits?.length ?? 0) > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setExpandedBranchCommits((prev) => ({
+                                                ...prev,
+                                                [diffKey]: !prev[diffKey],
+                                              }))
+                                            }
+                                            className="text-foreground/80 hover:underline"
+                                          >
+                                            {expandedBranchCommits[diffKey]
+                                              ? "Hide commits"
+                                              : `Show commits (${diffState.commits!.length})`}
+                                          </button>
+                                        )}
+                                      </div>
+                                      {expandedBranchCommits[diffKey] &&
+                                        (diffState.commits?.length ?? 0) > 0 && (
+                                          <div className="space-y-1 border-t border-border/60 pt-1.5">
+                                            {diffState.commits!.map((c) => (
+                                              <div
+                                                key={c.sha}
+                                                className="flex items-baseline gap-2"
+                                              >
+                                                <code className="font-mono text-sky-400 shrink-0">
+                                                  {c.sha}
+                                                </code>
+                                                <span className="text-foreground/90">
+                                                  {c.subject}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      {diffState.files.length > 0 && (
+                                        <div className="font-mono space-y-0.5 border-t border-border/60 pt-1.5">
+                                          {diffState.files.map((f) => (
+                                            <div
+                                              key={f.path}
+                                              className="flex items-center justify-between gap-4"
+                                            >
+                                              <span className="truncate text-foreground/90">
+                                                {f.path}
+                                              </span>
+                                              <span className="shrink-0">
+                                                <span className="text-emerald-400">
+                                                  +{f.additions}
+                                                </span>{" "}
+                                                <span className="text-rose-400">
+                                                  -{f.deletions}
+                                                </span>
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}

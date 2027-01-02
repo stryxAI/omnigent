@@ -142,6 +142,16 @@ class UpdateArtifactBody(BaseModel):
     ref: str | None = None
 
 
+class BranchMetaBody(BaseModel):
+    branch: str
+    title: str | None = None
+    description: str | None = None
+    ready_status: str | None = None
+    parent_branch: str | None = None
+    ticket_ref: str | None = None
+    source_project: str | None = None
+
+
 def create_stryx_git_router(
     *,
     auth_provider: AuthProvider | None = None,
@@ -247,15 +257,67 @@ def create_stryx_git_router(
         repo: str,
         days: int = 30,
         queue_only: bool = False,
+        ready_only: bool = False,
     ) -> dict[str, Any]:
         user_id = _require_allowed(request)
-        params: dict[str, Any] = {"days": days, "queue_only": "true" if queue_only else "false"}
+        params: dict[str, Any] = {
+            "days": days,
+            "queue_only": "true" if queue_only else "false",
+            "ready_only": "true" if ready_only else "false",
+        }
         return await _proxy(
             "GET",
             f"/v1/repos/{quote(repo, safe='')}/branches/tree",
             user_id=user_id,
             params=params,
             timeout=30.0,
+        )
+
+    @router.get("/repos/{repo}/branch-meta")
+    async def get_branch_meta(
+        request: Request,
+        repo: str,
+        branch: str,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branch-meta",
+            user_id=user_id,
+            params={"branch": branch},
+        )
+
+    @router.patch("/repos/{repo}/branch-meta")
+    async def upsert_branch_meta(
+        request: Request,
+        repo: str,
+        body: BranchMetaBody,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        return await _proxy(
+            "PATCH",
+            f"/v1/repos/{quote(repo, safe='')}/branch-meta",
+            user_id=user_id,
+            json_body=body.model_dump(exclude_unset=True),
+        )
+
+    @router.get("/repos/{repo}/branch-diff")
+    async def get_branch_diff(
+        request: Request,
+        repo: str,
+        branch: str,
+        parent: str | None = None,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"branch": branch}
+        if parent:
+            params["parent"] = parent
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branch-diff",
+            user_id=user_id,
+            params=params,
+            timeout=20.0,
         )
 
     @router.delete("/repos/{repo}/branches/{branch:path}")

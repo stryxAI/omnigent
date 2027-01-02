@@ -117,6 +117,7 @@ export interface StryxBranch {
   dag?: StryxDagNode[];
   approvals?: StryxApproval[];
   active_queue_item?: StryxBranchQueueRef | null;
+  meta?: StryxBranchMetadata | null;
 }
 
 export interface StryxBranchesPage {
@@ -224,10 +225,24 @@ export interface StryxRepoAccess {
   directory_users: StryxDirectoryUser[];
 }
 
+export interface StryxBranchMetadata {
+  repo: string;
+  branch: string;
+  title: string | null;
+  description: string | null;
+  ready_status: "draft" | "ready";
+  parent_branch: string | null;
+  ticket_ref: string | null;
+  source_project: string | null;
+  updated_by: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface StryxBranchTreeNode extends StryxBranch {
   latest_run?: { id: number; status: string; summary: string | null } | null;
   parent: string | null;
-  parent_source: "root" | "git" | "queue";
+  parent_source: "root" | "git" | "queue" | "meta";
   depth: number;
   ahead_main: number;
   behind_main: number;
@@ -243,8 +258,10 @@ export interface StryxBranchTreeResponse {
   default_branch: string;
   days: number;
   queue_only: boolean;
+  ready_only: boolean;
   total_branches: number;
   active_branches: number;
+  ready_count: number;
   stack_count: number;
   root: StryxBranchTreeNode | null;
 }
@@ -261,6 +278,7 @@ export interface StryxRepo {
   member_count?: number;
   artifact_count?: number;
   can_manage?: boolean;
+  ready_branch_count?: number;
   awaiting_approval_count?: number;
   running_queue_count?: number;
   branches?: StryxBranch[];
@@ -323,7 +341,7 @@ export async function fetchStryxRepos(): Promise<StryxRepo[]> {
 
 export async function fetchStryxRepoBranches(
   repo: string,
-  params?: { q?: string; filter?: "all" | "ci" | "queued"; limit?: number; offset?: number },
+  params?: { q?: string; filter?: "all" | "ci" | "queued" | "ready"; limit?: number; offset?: number },
 ): Promise<StryxBranchesPage> {
   const qs = new URLSearchParams();
   if (params?.q?.trim()) qs.set("q", params.q.trim());
@@ -340,17 +358,56 @@ export async function fetchStryxRepoBranches(
 
 export async function fetchStryxRepoBranchTree(
   repo: string,
-  params?: { days?: number; queueOnly?: boolean },
+  params?: { days?: number; queueOnly?: boolean; readyOnly?: boolean },
 ): Promise<StryxBranchTreeResponse> {
   const qs = new URLSearchParams();
   if (params?.days != null) qs.set("days", String(params.days));
   if (params?.queueOnly) qs.set("queue_only", "true");
+  if (params?.readyOnly) qs.set("ready_only", "true");
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const res = await authenticatedFetch(
     `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branches/tree${suffix}`,
   );
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as StryxBranchTreeResponse;
+}
+
+export async function updateStryxBranchMeta(
+  repo: string,
+  payload: {
+    branch: string;
+    title?: string | null;
+    description?: string | null;
+    ready_status?: "draft" | "ready";
+    parent_branch?: string | null;
+    ticket_ref?: string | null;
+    source_project?: string | null;
+  },
+): Promise<{ repo: string; branch: string; meta: StryxBranchMetadata }> {
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branch-meta`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as { repo: string; branch: string; meta: StryxBranchMetadata };
+}
+
+export async function fetchStryxBranchDiff(
+  repo: string,
+  branch: string,
+  parent?: string | null,
+): Promise<StryxBranchDiffSummary> {
+  const qs = new URLSearchParams({ branch });
+  if (parent) qs.set("parent", parent);
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branch-diff?${qs.toString()}`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchDiffSummary;
 }
 
 export async function deleteStryxBranch(repo: string, branch: string): Promise<void> {
