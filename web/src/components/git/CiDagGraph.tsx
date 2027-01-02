@@ -480,7 +480,7 @@ function DagJobCard({
         "group relative flex h-full w-full flex-col justify-between rounded-xl border text-left transition-all duration-150 overflow-visible px-3 py-2.5",
         mode === "select"
           ? selected
-            ? "border-primary bg-primary/15 shadow-sm shadow-primary/20 ring-1 ring-primary/40"
+            ? "border-sky-400 bg-sky-500/15 shadow-sm shadow-sky-500/15 ring-1 ring-sky-400/40"
             : impliedRequired
               ? "border-sky-400/60 border-dashed bg-sky-500/10"
               : "border-border bg-background/90 hover:border-foreground/40"
@@ -488,7 +488,7 @@ function DagJobCard({
               theme.border,
               theme.bg,
               selected
-                ? "ring-2 ring-primary border-primary shadow-md shadow-primary/15"
+                ? "ring-2 ring-foreground/60 border-foreground/50 shadow-md"
                 : clickable
                   ? "hover:border-foreground/45 hover:shadow-sm"
                   : "cursor-default",
@@ -502,9 +502,9 @@ function DagJobCard({
           "pointer-events-none absolute left-0 top-2 bottom-2 w-1 rounded-r-full",
           mode === "select"
             ? selected
-              ? "bg-primary"
+              ? "bg-sky-400"
               : impliedRequired
-                ? "bg-sky-400"
+                ? "bg-sky-400/70"
                 : "bg-border"
             : theme.accent,
         )}
@@ -517,7 +517,7 @@ function DagJobCard({
             "pointer-events-none absolute -left-[5px] top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-card",
             mode === "select"
               ? selected || impliedRequired
-                ? "bg-primary"
+                ? "bg-sky-400"
                 : "bg-zinc-500"
               : theme.accent.split(" ")[0],
           )}
@@ -529,7 +529,7 @@ function DagJobCard({
             "pointer-events-none absolute -right-[5px] top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 border-card",
             mode === "select"
               ? selected || impliedRequired
-                ? "bg-primary"
+                ? "bg-sky-400"
                 : "bg-zinc-500"
               : theme.accent.split(" ")[0],
           )}
@@ -546,7 +546,7 @@ function DagJobCard({
               className={cn(
                 "h-2.5 w-2.5 rounded-full shrink-0 border",
                 selected
-                  ? "border-primary bg-primary"
+                  ? "border-sky-400 bg-sky-400"
                   : impliedRequired
                     ? "border-sky-400 bg-sky-400/50"
                     : "border-muted-foreground/50 bg-transparent",
@@ -870,7 +870,7 @@ export function CiDagGraph(props: CiDagGraphProps) {
               className={cn(
                 "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
                 props.selectedJobName === null
-                  ? "border-primary bg-primary/15 text-primary"
+                  ? "border-foreground/30 bg-muted text-foreground"
                   : "border-border bg-background text-muted-foreground hover:text-foreground",
               )}
             >

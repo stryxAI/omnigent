@@ -1428,7 +1428,7 @@ export function GitCiPage() {
                     className={cn(
                       "w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors text-left",
                       selectedRepoName === null
-                        ? "bg-primary/15 text-foreground font-medium"
+                        ? "bg-muted/80 text-foreground font-medium ring-1 ring-foreground/15"
                         : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                     )}
                   >
@@ -1477,7 +1477,7 @@ export function GitCiPage() {
                         className={cn(
                           "w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors text-left",
                           isSelected
-                            ? "bg-primary/15 text-foreground font-medium ring-1 ring-primary/30"
+                            ? "bg-muted/80 text-foreground font-medium ring-1 ring-foreground/15"
                             : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
                         )}
                       >
@@ -2417,7 +2417,7 @@ export function GitCiPage() {
                           className={cn(
                             "rounded-md px-2.5 py-1 text-xs border transition-colors",
                             runStatusFilter === opt.id
-                              ? "border-primary bg-primary/15 text-primary font-medium"
+                              ? "border-foreground/30 bg-muted text-foreground font-medium"
                               : "border-border text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -2466,8 +2466,10 @@ export function GitCiPage() {
                                   setSelectedRunId(run.id);
                                 }}
                                 className={cn(
-                                  "w-full text-left p-3 transition-colors space-y-1.5",
-                                  selected ? "bg-primary/10" : "hover:bg-muted/40",
+                                  "w-full text-left p-3 transition-colors space-y-1.5 border-l-2",
+                                  selected
+                                    ? "bg-muted/75 border-l-foreground/75"
+                                    : "border-l-transparent hover:bg-muted/40",
                                 )}
                               >
                                 <div className="flex items-center justify-between gap-2">
@@ -2954,7 +2956,7 @@ export function GitCiPage() {
                             className={cn(
                               "rounded-md px-2.5 py-1 text-xs border transition-colors",
                               branchFilter === opt.id
-                                ? "border-primary bg-primary/15 text-primary font-medium"
+                                ? "border-foreground/30 bg-muted text-foreground font-medium"
                                 : "border-border text-muted-foreground hover:text-foreground",
                             )}
                           >
@@ -3435,7 +3437,7 @@ export function GitCiPage() {
                             className={cn(
                               "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                               artifactFilter === k
-                                ? "bg-primary/15 text-foreground"
+                                ? "bg-muted text-foreground ring-1 ring-foreground/15"
                                 : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
                             )}
                           >
