@@ -6,6 +6,7 @@ or ``*`` for all authenticated workspace users, the default).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from omnigent.errors import ErrorCode, OmnigentError
+from omnigent.factory.stryx_git_links import linked_tickets_by_branch
 from omnigent.server.auth import AuthProvider
 from omnigent.server.routes._auth_helpers import require_user
 
@@ -244,6 +246,16 @@ def create_stryx_git_router(
             timeout=20.0,
         )
 
+    def _attach_tree_tickets(
+        node: dict[str, Any] | None, links: dict[str, list[dict[str, Any]]]
+    ) -> None:
+        if not isinstance(node, dict):
+            return
+        name = str(node.get("name") or "")
+        node["linked_tickets"] = links.get(name, [])
+        for child in node.get("children") or []:
+            _attach_tree_tickets(child, links)
+
     @router.get("/repos/{repo}/branches")
     async def list_repo_branches(
         request: Request,
@@ -259,13 +271,22 @@ def create_stryx_git_router(
             params["q"] = q
         if filter:
             params["filter"] = filter
-        return await _proxy(
-            "GET",
-            f"/v1/repos/{quote(repo, safe='')}/branches",
-            user_id=user_id,
-            params=params,
-            timeout=20.0,
+        factory = getattr(request.app.state, "factory", None)
+        data, links = await asyncio.gather(
+            _proxy(
+                "GET",
+                f"/v1/repos/{quote(repo, safe='')}/branches",
+                user_id=user_id,
+                params=params,
+                timeout=20.0,
+            ),
+            asyncio.to_thread(linked_tickets_by_branch, factory, user_id, repo),
         )
+        if isinstance(data, dict) and isinstance(data.get("branches"), list):
+            for br in data["branches"]:
+                if isinstance(br, dict):
+                    br["linked_tickets"] = links.get(str(br.get("name") or ""), [])
+        return data
 
     @router.get("/repos/{repo}/branches/tree")
     async def get_repo_branch_tree(
@@ -281,13 +302,20 @@ def create_stryx_git_router(
             "queue_only": "true" if queue_only else "false",
             "ready_only": "true" if ready_only else "false",
         }
-        return await _proxy(
-            "GET",
-            f"/v1/repos/{quote(repo, safe='')}/branches/tree",
-            user_id=user_id,
-            params=params,
-            timeout=30.0,
+        factory = getattr(request.app.state, "factory", None)
+        data, links = await asyncio.gather(
+            _proxy(
+                "GET",
+                f"/v1/repos/{quote(repo, safe='')}/branches/tree",
+                user_id=user_id,
+                params=params,
+                timeout=30.0,
+            ),
+            asyncio.to_thread(linked_tickets_by_branch, factory, user_id, repo),
         )
+        if isinstance(data, dict):
+            _attach_tree_tickets(data.get("root"), links)
+        return data
 
     @router.get("/repos/{repo}/branch-meta")
     async def get_branch_meta(
@@ -364,13 +392,20 @@ def create_stryx_git_router(
         branch: str,
     ) -> dict[str, Any]:
         user_id = _require_allowed(request)
-        return await _proxy(
-            "GET",
-            f"/v1/repos/{quote(repo, safe='')}/branch-detail",
-            user_id=user_id,
-            params={"branch": branch},
-            timeout=30.0,
+        factory = getattr(request.app.state, "factory", None)
+        data, links = await asyncio.gather(
+            _proxy(
+                "GET",
+                f"/v1/repos/{quote(repo, safe='')}/branch-detail",
+                user_id=user_id,
+                params={"branch": branch},
+                timeout=30.0,
+            ),
+            asyncio.to_thread(linked_tickets_by_branch, factory, user_id, repo, branch=branch),
         )
+        if isinstance(data, dict) and isinstance(data.get("branch"), dict):
+            data["branch"]["linked_tickets"] = links.get(branch, [])
+        return data
 
     @router.get("/repos/{repo}/branch-comments")
     async def list_branch_comments_route(

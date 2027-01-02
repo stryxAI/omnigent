@@ -112,6 +112,24 @@ export interface StryxBranchReviewSummary {
   approved: number;
 }
 
+export interface StryxLinkedTicket {
+  project_id: string;
+  project_name: string;
+  ticket_id: string;
+  number: number | null;
+  ref: string;
+  title: string;
+  stage_id: string;
+  stage_name: string;
+  stage_color: string | null;
+  is_complete: boolean;
+  assignee: string | null;
+  needs_human: boolean;
+  approved: boolean;
+  updated_at: number;
+  url: string;
+}
+
 export interface StryxBranchComment {
   id: number;
   repo: string;
@@ -153,6 +171,7 @@ export interface StryxBranch {
   active_queue_item?: StryxBranchQueueRef | null;
   meta?: StryxBranchMetadata | null;
   review_summary?: StryxBranchReviewSummary | null;
+  linked_tickets?: StryxLinkedTicket[];
 }
 
 export interface StryxBranchDetailBranch extends StryxBranch {

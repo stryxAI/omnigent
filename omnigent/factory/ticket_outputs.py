@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.git_providers import resolve_pr_url
@@ -25,6 +25,43 @@ PULL_REQUEST_PATH_ALIASES = ("pull", "pull-requests", "merge_requests")
 _PULL_REQUEST_PATH = re.compile(
     rf"(.+?/(?:{'|'.join(PULL_REQUEST_PATH_ALIASES)})/[1-9][0-9]*)(?:/.*)?$"
 )
+_STRYX_REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def parse_stryx_git_branch_url(url: str) -> tuple[str, str] | None:
+    """Return ``(repo, branch)`` if *url* is a Stryx Git branch link (``/git-ci?...``)."""
+    text = (url or "").strip()
+    if not text or re.search(r"\s", text):
+        return None
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return None
+    if parts.scheme not in ("https", "http") or not parts.hostname:
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    if parts.path.rstrip("/") != "/git-ci":
+        return None
+    qs = parse_qs(parts.query, keep_blank_values=False)
+    repo = (qs.get("repo") or [""])[0].strip()
+    branch = (qs.get("branch") or [""])[0].strip()
+    if not repo or not branch or not _STRYX_REPO_RE.fullmatch(repo):
+        return None
+    return (repo, branch)
+
+
+def canonical_stryx_git_branch_url(url: str) -> str | None:
+    """Canonicalize a Stryx Git branch URL, keeping only ``tab=branches&repo=...&branch=...``."""
+    parsed_ref = parse_stryx_git_branch_url(url)
+    if parsed_ref is None:
+        return None
+    repo, branch = parsed_ref
+    parts = urlsplit(url.strip())
+    query = urlencode({"tab": "branches", "repo": repo, "branch": branch})
+    return urlunsplit(
+        parts._replace(netloc=parts.netloc.lower(), path="/git-ci", query=query, fragment="")
+    )
 
 
 def _invalid(message: str) -> OmnigentError:
@@ -49,13 +86,17 @@ def pull_request_url(url: str) -> str:
         raise _invalid(f"A pull request link has at most {OUTPUT_URL_MAX_CHARS} characters")
     if parts.username is not None or parts.password is not None or re.search(r"\s", text):
         raise _invalid("A pull request link can't hold credentials or spaces")
+    stryx_canonical = canonical_stryx_git_branch_url(text)
+    if stryx_canonical is not None:
+        return stryx_canonical
     known = resolve_pr_url(text)
     if known is not None:
         return known.url
     path = _PULL_REQUEST_PATH.match(parts.path)
     if path is None:
         raise _invalid(
-            "Link a pull request, such as https://github.com/<owner>/<repo>/pull/<number>"
+            "Link a pull request or Stryx Git branch, such as "
+            "https://stryx-os.tail199424.ts.net/git-ci?tab=branches&repo=<repo>&branch=<branch>"
         )
     trimmed = urlunsplit(
         parts._replace(netloc=parts.netloc.lower(), path=path[1], query="", fragment="")

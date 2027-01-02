@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from omnigent.factory import gitlab_status, inbox, sign_off_actions, tickets
+from omnigent.factory import gitlab_status, inbox, sign_off_actions, stryx_git_status, tickets
 from omnigent.factory.access import FactoryAccess, FactoryCaller, factory_for, require_project
 from omnigent.factory.module import gate
 from omnigent.factory.runtime import TicketActivityChange, collect_ticket_writes
@@ -709,7 +709,13 @@ def create_ticket_router(access: FactoryAccess) -> APIRouter:
         """
         linked = await run(request, caller, tickets.pull_requests, ticket_id, after=after)
         urls = [pr["url"] for pr in linked["data"]]
-        github_urls = [url for url in urls if github_pr_status.is_github_pull_request(url)]
+        stryx_urls = [url for url in urls if stryx_git_status.is_stryx_git_branch_url(url)]
+        github_urls = [
+            url
+            for url in urls
+            if url not in stryx_urls and github_pr_status.is_github_pull_request(url)
+        ]
+        other_urls = [url for url in urls if url not in stryx_urls and url not in github_urls]
 
         async def github() -> list[dict[str, Any]]:
             if not github_urls:
@@ -722,7 +728,10 @@ def create_ticket_router(access: FactoryAccess) -> APIRouter:
             )
 
         batches = await asyncio.gather(
-            github(), gitlab_status.pull_request_statuses(urls), return_exceptions=True
+            github(),
+            gitlab_status.pull_request_statuses(other_urls),
+            stryx_git_status.pull_request_statuses(stryx_urls, user_id=caller.user_id),
+            return_exceptions=True,
         )
         by_url = {
             status["url"]: status
@@ -731,7 +740,7 @@ def create_ticket_router(access: FactoryAccess) -> APIRouter:
             for status in batch
         }
         for batch, provider_urls in zip(
-            batches, (github_urls, [url for url in urls if url not in github_urls]), strict=True
+            batches, (github_urls, other_urls, stryx_urls), strict=True
         ):
             if isinstance(batch, BaseException):
                 reason = "timeout" if isinstance(batch, TimeoutError) else "provider_error"

@@ -41,7 +41,7 @@ import { PageScroll } from "@/components/PageScroll";
 import { BranchDetailView } from "@/components/git/BranchDetailView";
 import { CiDagGraph } from "@/components/git/CiDagGraph";
 import { useDocumentTitle } from "@/lib/documentTitle";
-import { useSearchParams } from "@/lib/routing";
+import { Link, useSearchParams } from "@/lib/routing";
 import {
   cancelStryxQueueItem,
   createStryxRepo,
@@ -72,6 +72,7 @@ import {
   type StryxBranchReviewSummary,
   type StryxBranchTreeNode,
   type StryxCiRun,
+  type StryxLinkedTicket,
   type StryxMergeQueueItem,
   type StryxRepo,
 } from "@/lib/stryxGitApi";
@@ -158,7 +159,10 @@ function filterBranchTree(
   if (!query) {
     return { ...node, children: filteredChildren };
   }
-  const hay = `${node.name} ${node.sha} ${node.author} ${node.subject} ${node.meta?.title ?? ""} ${node.meta?.description ?? ""} ${node.meta?.ticket_ref ?? ""} ${node.meta?.source_project ?? ""}`.toLowerCase();
+  const ticketHay = (node.linked_tickets ?? [])
+    .map((t) => `${t.project_name} ${t.ref} ${t.title} ${t.stage_name} ${t.assignee ?? ""}`)
+    .join(" ");
+  const hay = `${node.name} ${node.sha} ${node.author} ${node.subject} ${node.meta?.title ?? ""} ${node.meta?.description ?? ""} ${node.meta?.ticket_ref ?? ""} ${node.meta?.source_project ?? ""} ${ticketHay}`.toLowerCase();
   if (hay.includes(query) || filteredChildren.length > 0) {
     return { ...node, children: filteredChildren };
   }
@@ -490,6 +494,47 @@ function ReviewSummaryPill({
       <MessageSquareIcon className="h-2.5 w-2.5" />
       {summary.total}
     </button>
+  );
+}
+
+function LinkedTicketPills({ tickets }: { tickets?: StryxLinkedTicket[] }) {
+  if (!tickets || tickets.length === 0) return null;
+  return (
+    <>
+      {tickets.map((t) => (
+        <Link
+          key={`${t.project_id}:${t.ticket_id}`}
+          to={t.url}
+          title={`${t.project_name} · ${t.ref}: ${t.title} (${t.stage_name}${t.assignee ? ` · ${t.assignee}` : ""})`}
+          className={cn(
+            "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+            t.needs_human
+              ? "border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+              : t.approved
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                : t.is_complete
+                  ? "border-border bg-muted/60 text-muted-foreground hover:text-foreground"
+                  : "border-violet-500/35 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25",
+          )}
+        >
+          <span className="opacity-80">{t.project_name}</span>
+          <span className="font-mono">{t.ref}</span>
+          <span className="opacity-60">·</span>
+          <span>{t.stage_name}</span>
+          {t.assignee && (
+            <>
+              <span className="opacity-60">→</span>
+              <span>{shortUser(t.assignee)}</span>
+            </>
+          )}
+          {t.needs_human && (
+            <span className="rounded bg-amber-500/30 px-1 text-[9px] text-amber-100">
+              human
+            </span>
+          )}
+        </Link>
+      ))}
+    </>
   );
 }
 
@@ -3209,6 +3254,7 @@ export function GitCiPage() {
                                               openBranchDetail(selectedRepoObj.name, node.name)
                                             }
                                           />
+                                          <LinkedTicketPills tickets={node.linked_tickets} />
                                           {meta?.source_project && (
                                             <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
                                               {meta.source_project}
@@ -3507,6 +3553,7 @@ export function GitCiPage() {
                                         openBranchDetail(selectedRepoObj.name, br.name)
                                       }
                                     />
+                                    <LinkedTicketPills tickets={br.linked_tickets} />
                                     {meta?.source_project && (
                                       <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
                                         {meta.source_project}

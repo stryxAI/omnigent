@@ -4,9 +4,12 @@ import {
   AlertTriangleIcon,
   ArrowLeftIcon,
   CheckCircle2Icon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
+  CopyIcon,
+  ExternalLinkIcon,
   FileCode2Icon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
@@ -21,9 +24,11 @@ import {
   ReplyIcon,
   SendIcon,
   ShieldCheckIcon,
+  TicketIcon,
   Trash2Icon,
   XCircleIcon,
 } from "lucide-react";
+import { Link } from "@/lib/routing";
 import {
   createStryxBranchComment,
   deleteStryxBranchComment,
@@ -238,6 +243,7 @@ export function BranchDetailView({
 
   // Confirm branch delete
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedBranchUrl, setCopiedBranchUrl] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: ["stryx-git-branch-detail", repo.name, branchName],
@@ -474,16 +480,96 @@ export function BranchDetailView({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void detailQuery.refetch()}
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"
-          title="Refresh branch details"
-        >
-          <RefreshCwIcon className={cn("h-3 w-3", detailQuery.isFetching && "animate-spin")} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const qs = new URLSearchParams({
+                tab: "branches",
+                repo: repo.name,
+                branch: br.name,
+              });
+              const fullUrl =
+                typeof window !== "undefined"
+                  ? `${window.location.origin}/git-ci?${qs.toString()}`
+                  : `/git-ci?${qs.toString()}`;
+              void navigator.clipboard.writeText(fullUrl).then(() => {
+                setCopiedBranchUrl(true);
+                setTimeout(() => setCopiedBranchUrl(false), 1800);
+              });
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"
+            title="Copy canonical branch link (paste into an Omnigent Factory ticket output)"
+          >
+            {copiedBranchUrl ? (
+              <CheckIcon className="h-3 w-3 text-emerald-400" />
+            ) : (
+              <CopyIcon className="h-3 w-3" />
+            )}
+            {copiedBranchUrl ? "Link copied" : "Copy link"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void detailQuery.refetch()}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"
+            title="Refresh branch details"
+          >
+            <RefreshCwIcon className={cn("h-3 w-3", detailQuery.isFetching && "animate-spin")} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {/* Linked Omnigent Factory Tickets (multi-project) */}
+      {br.linked_tickets && br.linked_tickets.length > 0 && (
+        <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.04] px-3.5 py-2.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-violet-300">
+            <TicketIcon className="h-3.5 w-3.5" />
+            Linked Omnigent Ticket{br.linked_tickets.length > 1 ? "s" : ""} (
+            {br.linked_tickets.length})
+          </div>
+          <div className="space-y-1.5">
+            {br.linked_tickets.map((t) => (
+              <Link
+                key={`${t.project_id}:${t.ticket_id}`}
+                to={t.url}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/70 px-3 py-2 text-xs hover:border-violet-400/50 hover:bg-muted/40 transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
+                    {t.project_name}
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-foreground">
+                    {t.ref}
+                  </span>
+                  <span className="text-foreground/90 truncate">{t.title}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-foreground">
+                    {t.stage_name}
+                  </span>
+                  {t.assignee && (
+                    <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-muted-foreground">
+                      → {shortUser(t.assignee)}
+                    </span>
+                  )}
+                  {t.needs_human && (
+                    <span className="rounded-full border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                      Needs human
+                    </span>
+                  )}
+                  {t.approved && (
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                      Approved
+                    </span>
+                  )}
+                  <ExternalLinkIcon className="h-3 w-3 text-muted-foreground" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Stacked children bar (if other branches build on top of this one) */}
       {br.children.length > 0 && (
