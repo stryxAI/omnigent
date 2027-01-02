@@ -509,7 +509,7 @@ def build_home_pvc_manifest(
 
 def _is_local_registry_image(image: str) -> bool:
     """Return True for private/local registry images that should always refresh tags."""
-    return image.startswith(("127.0.0.1:", "localhost:", "100.88.200.21:"))
+    return image.startswith(("127.0.0.1:", "localhost:", "100.87.215.14:"))
 
 
 _SAFE_PLUGIN_URL_RE = re.compile(r"^(?:https://|git@)[A-Za-z0-9._:/@~+-]+$")
