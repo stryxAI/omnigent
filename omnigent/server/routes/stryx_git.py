@@ -241,6 +241,23 @@ def create_stryx_git_router(
             timeout=20.0,
         )
 
+    @router.get("/repos/{repo}/branches/tree")
+    async def get_repo_branch_tree(
+        request: Request,
+        repo: str,
+        days: int = 30,
+        queue_only: bool = False,
+    ) -> dict[str, Any]:
+        user_id = _require_allowed(request)
+        params: dict[str, Any] = {"days": days, "queue_only": "true" if queue_only else "false"}
+        return await _proxy(
+            "GET",
+            f"/v1/repos/{quote(repo, safe='')}/branches/tree",
+            user_id=user_id,
+            params=params,
+            timeout=30.0,
+        )
+
     @router.delete("/repos/{repo}/branches/{branch:path}")
     async def delete_repo_branch(request: Request, repo: str, branch: str) -> dict[str, Any]:
         user_id = _require_allowed(request)

@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRightIcon,
   BanIcon,
   CheckCircle2Icon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -13,9 +14,11 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
+  GitForkIcon,
   GitMergeIcon,
   KeyRoundIcon,
   LayersIcon,
+  ListIcon,
   Loader2Icon,
   LockIcon,
   PackageIcon,
@@ -51,6 +54,7 @@ import {
   fetchStryxRepoAccess,
   fetchStryxRepoArtifacts,
   fetchStryxRepoBranches,
+  fetchStryxRepoBranchTree,
   fetchStryxRepos,
   fetchStryxRunLogs,
   fetchStryxRuns,
@@ -66,6 +70,7 @@ import {
   useStryxGitAccess,
   type StryxArtifact,
   type StryxBranch,
+  type StryxBranchTreeNode,
   type StryxCiRun,
   type StryxMergeQueueItem,
   type StryxRepo,
@@ -75,6 +80,8 @@ import { cn } from "@/lib/utils";
 type ActiveTab = "queue" | "ci" | "branches" | "artifacts" | "tokens";
 type RunStatusFilter = "all" | "active" | "failed" | "passed";
 type BranchFilterKind = "all" | "ci" | "queued";
+type BranchViewMode = "tree" | "list";
+type BranchTreeWindow = "14" | "30" | "60" | "queue";
 type ArtifactFilterKind = "all" | "pinned" | "main";
 type TokenFilterKind = "active" | "revoked" | "all";
 
@@ -125,6 +132,55 @@ function parseTokenFilter(raw: string | null): TokenFilterKind {
     return raw as TokenFilterKind;
   }
   return "active";
+}
+
+function parseBranchViewMode(raw: string | null): BranchViewMode {
+  return raw === "list" ? "list" : "tree";
+}
+
+function filterBranchTree(
+  node: StryxBranchTreeNode,
+  query: string,
+  stacksOnly: boolean,
+  isRoot: boolean,
+): StryxBranchTreeNode | null {
+  const rawChildren = isRoot && stacksOnly
+    ? node.children.filter((c) => c.children.length > 0)
+    : node.children;
+  const filteredChildren: StryxBranchTreeNode[] = [];
+  for (const ch of rawChildren) {
+    const kept = filterBranchTree(ch, query, false, false);
+    if (kept) filteredChildren.push(kept);
+  }
+  if (isRoot) {
+    return { ...node, children: filteredChildren };
+  }
+  if (!query) {
+    return { ...node, children: filteredChildren };
+  }
+  const hay = `${node.name} ${node.sha} ${node.author} ${node.subject}`.toLowerCase();
+  if (hay.includes(query) || filteredChildren.length > 0) {
+    return { ...node, children: filteredChildren };
+  }
+  return null;
+}
+
+function flattenBranchTreeNames(root: StryxBranchTreeNode | null): string[] {
+  if (!root) return [];
+  const out: string[] = [];
+  const walk = (n: StryxBranchTreeNode) => {
+    out.push(n.name);
+    for (const c of n.children) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+function countTreeNodes(node: StryxBranchTreeNode | null): number {
+  if (!node) return 0;
+  let total = 1;
+  for (const c of node.children) total += countTreeNodes(c);
+  return total;
 }
 
 const BRANCHES_PAGE_SIZE = 50;
@@ -415,6 +471,8 @@ export function GitCiPage() {
     activeTab === "ci" ? parseRunStatusFilter(searchParams.get("filter")) : "all";
   const branchFilter =
     activeTab === "branches" ? parseBranchFilter(searchParams.get("filter")) : "all";
+  const branchViewMode =
+    activeTab === "branches" ? parseBranchViewMode(searchParams.get("view")) : "tree";
   const artifactFilter =
     activeTab === "artifacts" ? parseArtifactFilter(searchParams.get("filter")) : "all";
   const tokenFilter =
@@ -451,6 +509,7 @@ export function GitCiPage() {
         run: tab === "ci" ? undefined : null,
         job: tab === "ci" ? undefined : null,
         filter: null,
+        view: null,
         ...(tab === "tokens" ? { access: null } : {}),
         ...extra,
       });
@@ -501,6 +560,13 @@ export function GitCiPage() {
     [patchUrl],
   );
 
+  const setBranchViewMode = useCallback(
+    (mode: BranchViewMode) => {
+      patchUrl({ view: mode === "tree" ? null : mode }, { replace: true });
+    },
+    [patchUrl],
+  );
+
   const setArtifactFilter = useCallback(
     (f: ArtifactFilterKind) => {
       patchUrl({ filter: f === "all" ? null : f }, { replace: true });
@@ -523,6 +589,9 @@ export function GitCiPage() {
   const [repoSearch, setRepoSearch] = useState("");
   const [runSearch, setRunSearch] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
+  const [branchTreeWindow, setBranchTreeWindow] = useState<BranchTreeWindow>("30");
+  const [branchStacksOnly, setBranchStacksOnly] = useState(false);
+  const [collapsedTreeBranches, setCollapsedTreeBranches] = useState<Record<string, boolean>>({});
   const [tokenSearch, setTokenSearch] = useState("");
   const [branchOffset, setBranchOffset] = useState(0);
   const [confirmDeleteBranch, setConfirmDeleteBranch] = useState<string | null>(null);
@@ -646,7 +715,11 @@ export function GitCiPage() {
       branchFilter,
       branchOffset,
     ],
-    enabled: hasAccess && activeTab === "branches" && effectiveBranchesRepoName != null,
+    enabled:
+      hasAccess &&
+      activeTab === "branches" &&
+      branchViewMode === "list" &&
+      effectiveBranchesRepoName != null,
     queryFn: () =>
       fetchStryxRepoBranches(effectiveBranchesRepoName!, {
         q: branchSearch.trim() || undefined,
@@ -656,6 +729,36 @@ export function GitCiPage() {
       }),
     staleTime: 5_000,
   });
+
+  const branchTreeQuery = useQuery({
+    queryKey: [
+      "stryx-git-branch-tree",
+      effectiveBranchesRepoName ?? "__none__",
+      branchTreeWindow,
+    ],
+    enabled:
+      hasAccess &&
+      activeTab === "branches" &&
+      branchViewMode === "tree" &&
+      effectiveBranchesRepoName != null,
+    queryFn: () =>
+      fetchStryxRepoBranchTree(effectiveBranchesRepoName!, {
+        days: branchTreeWindow === "queue" ? 30 : Number(branchTreeWindow),
+        queueOnly: branchTreeWindow === "queue",
+      }),
+    staleTime: 10_000,
+  });
+
+  const filteredBranchTreeRoot = useMemo(() => {
+    const root = branchTreeQuery.data?.root ?? null;
+    if (!root) return null;
+    return filterBranchTree(root, branchSearch.trim().toLowerCase(), branchStacksOnly, true);
+  }, [branchTreeQuery.data, branchSearch, branchStacksOnly]);
+
+  const treeBranchNames = useMemo(
+    () => flattenBranchTreeNames(branchTreeQuery.data?.root ?? null),
+    [branchTreeQuery.data],
+  );
 
   const tokensQuery = useQuery({
     queryKey: ["stryx-git-tokens"],
@@ -903,6 +1006,7 @@ export function GitCiPage() {
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-tree"] });
     },
   });
 
@@ -945,6 +1049,7 @@ export function GitCiPage() {
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-tree"] });
     },
   });
 
@@ -954,6 +1059,7 @@ export function GitCiPage() {
     onSuccess: () => {
       setConfirmDeleteBranch(null);
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-branches"] });
+      void queryClient.invalidateQueries({ queryKey: ["stryx-git-branch-tree"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-repos"] });
       void queryClient.invalidateQueries({ queryKey: ["stryx-git-queue"] });
     },
@@ -1254,7 +1360,10 @@ export function GitCiPage() {
                 void reposQuery.refetch();
                 void queueQuery.refetch();
                 if (activeTab === "ci") void runsQuery.refetch();
-                if (activeTab === "branches") void branchesQuery.refetch();
+                if (activeTab === "branches") {
+                  void branchesQuery.refetch();
+                  void branchTreeQuery.refetch();
+                }
                 if (activeTab === "artifacts") void artifactsQuery.refetch();
                 if (activeTab === "tokens") void tokensQuery.refetch();
               }}
@@ -2938,6 +3047,11 @@ export function GitCiPage() {
                                       b.name !== queueTarget.branch.name,
                                   )
                                   .map((b) => b.name),
+                                ...treeBranchNames.filter(
+                                  (bname) =>
+                                    bname !== queueTarget.repo.default_branch &&
+                                    bname !== queueTarget.branch.name,
+                                ),
                               ]),
                             ).map((bname) => {
                               const inQ = allQueueItems.some(
@@ -3011,9 +3125,38 @@ export function GitCiPage() {
                     </div>
                   )}
 
-                  {/* Branch Search + Filter Toolbar */}
+                  {/* Branch View Toggle + Search + Filter Toolbar */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[240px]">
+                    <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[260px]">
+                      <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setBranchViewMode("tree")}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors",
+                            branchViewMode === "tree"
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <GitForkIcon className="h-3.5 w-3.5" />
+                          Tree
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBranchViewMode("list")}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors",
+                            branchViewMode === "list"
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <ListIcon className="h-3.5 w-3.5" />
+                          List
+                        </button>
+                      </div>
+
                       <div className="relative flex-1 max-w-md">
                         <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                         <input
@@ -3028,35 +3171,92 @@ export function GitCiPage() {
                         />
                       </div>
 
-                      <div className="inline-flex items-center gap-1">
-                        {(
-                          [
-                            { id: "all", label: "All" },
-                            { id: "ci", label: "With CI" },
-                            { id: "queued", label: "Queued" },
-                          ] as const
-                        ).map((opt) => (
+                      {branchViewMode === "tree" ? (
+                        <div className="inline-flex items-center gap-1 flex-wrap">
+                          {(
+                            [
+                              { id: "14", label: "14d" },
+                              { id: "30", label: "30d" },
+                              { id: "60", label: "60d" },
+                              { id: "queue", label: "Queue only" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setBranchTreeWindow(opt.id)}
+                              className={cn(
+                                "rounded-md px-2.5 py-1 text-xs border transition-colors",
+                                branchTreeWindow === opt.id
+                                  ? "border-foreground/30 bg-muted text-foreground font-medium"
+                                  : "border-border text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
                           <button
-                            key={opt.id}
                             type="button"
-                            onClick={() => {
-                              setBranchFilter(opt.id);
-                              setBranchOffset(0);
-                            }}
+                            onClick={() => setBranchStacksOnly((v) => !v)}
                             className={cn(
-                              "rounded-md px-2.5 py-1 text-xs border transition-colors",
-                              branchFilter === opt.id
-                                ? "border-foreground/30 bg-muted text-foreground font-medium"
+                              "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs border transition-colors ml-1",
+                              branchStacksOnly
+                                ? "border-sky-400/50 bg-sky-500/15 text-sky-300 font-medium"
                                 : "border-border text-muted-foreground hover:text-foreground",
                             )}
+                            title="Show only multi-branch stacks"
                           >
-                            {opt.label}
+                            <LayersIcon className="h-3 w-3" />
+                            Stacks only
+                            {branchTreeQuery.data ? (
+                              <span className="font-mono text-[10px] opacity-80">
+                                ({branchTreeQuery.data.stack_count})
+                              </span>
+                            ) : null}
                           </button>
-                        ))}
-                      </div>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1">
+                          {(
+                            [
+                              { id: "all", label: "All" },
+                              { id: "ci", label: "With CI" },
+                              { id: "queued", label: "Queued" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setBranchFilter(opt.id);
+                                setBranchOffset(0);
+                              }}
+                              className={cn(
+                                "rounded-md px-2.5 py-1 text-xs border transition-colors",
+                                branchFilter === opt.id
+                                  ? "border-foreground/30 bg-muted text-foreground font-medium"
+                                  : "border-border text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
-                    {branchesPage && (
+                    {branchViewMode === "tree" && branchTreeQuery.data ? (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>
+                          {Math.max(0, countTreeNodes(filteredBranchTreeRoot) - 1)} active shown
+                          {" · "}
+                          {branchTreeQuery.data.stack_count} stack
+                          {branchTreeQuery.data.stack_count === 1 ? "" : "s"}
+                          {" · "}
+                          {branchTreeQuery.data.total_branches} total
+                        </span>
+                      </div>
+                    ) : branchViewMode === "list" && branchesPage ? (
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <span>
                           {totalFilteredBranches === 0
@@ -3094,15 +3294,323 @@ export function GitCiPage() {
                           </div>
                         )}
                       </div>
-                    )}
+                    ) : null}
                   </div>
 
-                  {/* Branches Table */}
+                  {/* Branches Content: Topological Tree OR Paginated List */}
                   <div className="rounded-xl border border-border bg-card overflow-hidden">
                     {!selectedRepoObj ? (
                       <div className="p-6 text-xs text-muted-foreground text-center">
                         Select a repository from the left sidebar.
                       </div>
+                    ) : branchViewMode === "tree" ? (
+                      branchTreeQuery.isLoading ? (
+                        <div className="p-6 text-xs text-muted-foreground flex items-center gap-2">
+                          <Loader2Icon className="h-4 w-4 animate-spin" />
+                          Computing branch topology for {selectedRepoObj.name}...
+                        </div>
+                      ) : branchTreeQuery.isError ? (
+                        <div className="p-4 text-xs text-rose-300">
+                          Error: {String(branchTreeQuery.error)}
+                        </div>
+                      ) : !filteredBranchTreeRoot ? (
+                        <div className="p-6 text-xs text-muted-foreground text-center">
+                          No active branches found.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-border/50">
+                          {(() => {
+                            const rows: ReactNode[] = [];
+                            const defBranch = branchTreeQuery.data?.default_branch ?? selectedRepoObj.default_branch;
+                            const renderNode = (
+                              node: StryxBranchTreeNode,
+                              ancestorsLast: boolean[],
+                              isLast: boolean,
+                            ) => {
+                              const isProtected = Boolean(node.is_protected);
+                              const activeQ = node.active_queue_item ?? null;
+                              const confirmingDel = confirmDeleteBranch === node.name;
+                              const hasChildren = node.children.length > 0;
+                              const collapsed = Boolean(collapsedTreeBranches[node.name]);
+                              const isStackedChild = node.depth >= 2;
+                              const isStackRoot = node.depth === 1 && hasChildren;
+
+                              rows.push(
+                                <div
+                                  key={node.name}
+                                  className={cn(
+                                    "flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs transition-colors",
+                                    node.depth === 0
+                                      ? "bg-muted/35 font-medium"
+                                      : isStackRoot || isStackedChild
+                                        ? "bg-sky-500/[0.025] hover:bg-muted/35"
+                                        : "hover:bg-muted/25",
+                                  )}
+                                >
+                                  <div className="min-w-0 flex-1 flex items-start gap-1">
+                                    {/* Visual tree indentation & connectors */}
+                                    {node.depth > 0 && (
+                                      <div className="flex items-stretch shrink-0 select-none self-stretch">
+                                        {ancestorsLast.map((ancLast, idx) => (
+                                          <span
+                                            key={idx}
+                                            className="w-5 shrink-0 flex justify-center"
+                                          >
+                                            {!ancLast && (
+                                              <span className="w-px bg-border/80 h-full block" />
+                                            )}
+                                          </span>
+                                        ))}
+                                        <span className="w-5 shrink-0 relative flex items-center justify-center text-muted-foreground/70 font-mono text-[11px]">
+                                          {isLast ? "└─" : "├─"}
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    {/* Collapse toggle for nodes with children */}
+                                    {hasChildren && node.depth > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCollapsedTreeBranches((prev) => ({
+                                            ...prev,
+                                            [node.name]: !prev[node.name],
+                                          }))
+                                        }
+                                        className="mt-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
+                                        title={collapsed ? "Expand stack" : "Collapse stack"}
+                                      >
+                                        {collapsed ? (
+                                          <ChevronRightIcon className="h-3.5 w-3.5" />
+                                        ) : (
+                                          <ChevronDownIcon className="h-3.5 w-3.5" />
+                                        )}
+                                      </button>
+                                    ) : (
+                                      <span className="mt-0.5 p-0.5 shrink-0">
+                                        <GitBranchIcon
+                                          className={cn(
+                                            "h-3.5 w-3.5",
+                                            node.depth === 0
+                                              ? "text-emerald-400"
+                                              : isStackRoot || isStackedChild
+                                                ? "text-sky-400"
+                                                : "text-muted-foreground",
+                                          )}
+                                        />
+                                      </span>
+                                    )}
+
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-mono font-medium text-foreground">
+                                          {node.name}
+                                        </span>
+                                        {isProtected && (
+                                          <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                            <LockIcon className="h-2.5 w-2.5" />
+                                            protected
+                                          </span>
+                                        )}
+                                        {node.depth > 0 && (
+                                          <span
+                                            className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px]"
+                                            title={
+                                              isStackedChild
+                                                ? `+${node.ahead_parent} commits above ${node.parent} (+${node.ahead_main} / -${node.behind_main} vs ${defBranch})`
+                                                : `+${node.ahead_main} ahead / -${node.behind_main} behind ${defBranch}`
+                                            }
+                                          >
+                                            <span className="text-emerald-400">
+                                              +{node.ahead_parent}
+                                            </span>
+                                            {isStackedChild && node.behind_parent > 0 ? (
+                                              <span className="text-amber-300">
+                                                -{node.behind_parent} vs parent
+                                              </span>
+                                            ) : node.depth === 1 && node.behind_main > 0 ? (
+                                              <span className="text-muted-foreground">
+                                                -{node.behind_main}
+                                              </span>
+                                            ) : null}
+                                          </span>
+                                        )}
+                                        {hasChildren && node.depth > 0 && collapsed && (
+                                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
+                                            +{node.subtree_size - 1} stacked
+                                          </span>
+                                        )}
+                                        {node.parent_source === "queue" && isStackedChild && (
+                                          <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300">
+                                            queued on {node.parent}
+                                          </span>
+                                        )}
+                                        <code className="text-[11px] text-muted-foreground">
+                                          {node.sha.slice(0, 8)}
+                                        </code>
+                                        {node.latest_run ? (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openRunInDag(selectedRepoObj.name, node.latest_run!.id)
+                                            }
+                                            className="hover:opacity-85"
+                                            title={`Open CI Run #${node.latest_run.id}`}
+                                          >
+                                            <StatusBadge status={node.latest_run.status} compact />
+                                          </button>
+                                        ) : node.has_ci ? (
+                                          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
+                                            .stryx-ci
+                                          </span>
+                                        ) : null}
+                                        <span className="text-[11px] text-muted-foreground">
+                                          · {node.author} · {formatDateTime(node.committed_at)}
+                                        </span>
+                                      </div>
+                                      <div className="truncate text-[11px] text-muted-foreground">
+                                        {node.subject}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {node.has_ci && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setQueueTarget(null);
+                                          setTriggerTarget({ repo: selectedRepoObj, branch: node });
+                                          setSelectedJobsToRun([]);
+                                          setRunAllJobs(false);
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                                      >
+                                        <PlayIcon className="h-3 w-3 text-primary" />
+                                        Run CI
+                                      </button>
+                                    )}
+
+                                    {!isProtected &&
+                                      (activeQ ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (activeQ.run_id) {
+                                              openRunInDag(selectedRepoObj.name, activeQ.run_id);
+                                            } else {
+                                              patchUrl({
+                                                repo: selectedRepoObj.name,
+                                                tab: "queue",
+                                                run: null,
+                                                job: null,
+                                                filter: null,
+                                              });
+                                            }
+                                          }}
+                                          className={cn(
+                                            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                                            activeQ.status === "awaiting_approval"
+                                              ? "border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                                              : "border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25",
+                                          )}
+                                        >
+                                          {activeQ.status === "awaiting_approval" ? (
+                                            <ShieldCheckIcon className="h-3 w-3" />
+                                          ) : (
+                                            <Loader2Icon className="h-3 w-3 animate-spin" />
+                                          )}
+                                          {activeQ.status === "awaiting_approval"
+                                            ? "Needs Approval"
+                                            : `Queue #${activeQ.id}`}
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setTriggerTarget(null);
+                                            setQueueTarget({ repo: selectedRepoObj, branch: node });
+                                            setQueueDeleteBranch(true);
+                                            setQueueParentBranch(
+                                              node.parent && node.parent !== defBranch
+                                                ? node.parent
+                                                : "",
+                                            );
+                                            setQueueTicketRef("");
+                                            setQueueTitle(node.subject || "");
+                                            setQueueDescription("");
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                                        >
+                                          <GitMergeIcon className="h-3 w-3 text-primary" />
+                                          Submit Merge
+                                        </button>
+                                      ))}
+
+                                    {!isProtected &&
+                                      (confirmingDel ? (
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={deleteBranchMut.isPending}
+                                            onClick={() =>
+                                              deleteBranchMut.mutate({
+                                                repo: selectedRepoObj.name,
+                                                branch: node.name,
+                                              })
+                                            }
+                                            className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                                          >
+                                            Confirm
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteBranch(null)}
+                                            className="rounded-md border border-border px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                                          >
+                                            No
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteBranch(node.name)}
+                                          title={`Delete branch ${node.name}`}
+                                          className="rounded-md border border-transparent p-1 text-muted-foreground hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400 transition-colors"
+                                        >
+                                          <Trash2Icon className="h-3.5 w-3.5" />
+                                        </button>
+                                      ))}
+                                  </div>
+                                </div>,
+                              );
+
+                              if (!collapsed && node.children.length > 0) {
+                                const nextAncestors =
+                                  node.depth === 0 ? [] : [...ancestorsLast, isLast];
+                                node.children.forEach((ch, idx) => {
+                                  renderNode(ch, nextAncestors, idx === node.children.length - 1);
+                                });
+                              }
+                            };
+
+                            renderNode(filteredBranchTreeRoot, [], true);
+                            if (rows.length === 1) {
+                              rows.push(
+                                <div
+                                  key="__empty"
+                                  className="p-6 text-xs text-muted-foreground text-center"
+                                >
+                                  {branchStacksOnly
+                                    ? "No multi-branch stacks match the current window/filter."
+                                    : "No active branches match the current filter."}
+                                </div>,
+                              );
+                            }
+                            return rows;
+                          })()}
+                        </div>
+                      )
                     ) : branchesQuery.isLoading ? (
                       <div className="p-6 text-xs text-muted-foreground flex items-center gap-2">
                         <Loader2Icon className="h-4 w-4 animate-spin" />

@@ -224,6 +224,31 @@ export interface StryxRepoAccess {
   directory_users: StryxDirectoryUser[];
 }
 
+export interface StryxBranchTreeNode extends StryxBranch {
+  latest_run?: { id: number; status: string; summary: string | null } | null;
+  parent: string | null;
+  parent_source: "root" | "git" | "queue";
+  depth: number;
+  ahead_main: number;
+  behind_main: number;
+  ahead_parent: number;
+  behind_parent: number;
+  subtree_size: number;
+  max_subtree_committed_at: number | null;
+  children: StryxBranchTreeNode[];
+}
+
+export interface StryxBranchTreeResponse {
+  repo: string;
+  default_branch: string;
+  days: number;
+  queue_only: boolean;
+  total_branches: number;
+  active_branches: number;
+  stack_count: number;
+  root: StryxBranchTreeNode | null;
+}
+
 export interface StryxRepo {
   name: string;
   clone_url: string;
@@ -311,6 +336,21 @@ export async function fetchStryxRepoBranches(
   );
   if (!res.ok) throw new Error(await readError(res));
   return (await res.json()) as StryxBranchesPage;
+}
+
+export async function fetchStryxRepoBranchTree(
+  repo: string,
+  params?: { days?: number; queueOnly?: boolean },
+): Promise<StryxBranchTreeResponse> {
+  const qs = new URLSearchParams();
+  if (params?.days != null) qs.set("days", String(params.days));
+  if (params?.queueOnly) qs.set("queue_only", "true");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await authenticatedFetch(
+    `/v1/stryx-git/repos/${encodeURIComponent(repo)}/branches/tree${suffix}`,
+  );
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as StryxBranchTreeResponse;
 }
 
 export async function deleteStryxBranch(repo: string, branch: string): Promise<void> {
